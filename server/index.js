@@ -1546,20 +1546,13 @@ function renderSecurityOtpHtml({ storeName, title, subtitle, otp, userName, user
               <div style="height:1px;background-color:#e4e6eb;margin-bottom:24px;"></div>
 
               <!-- Meta-style Exact Body Copy -->
-              <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#1c1e21;">
+              <p style="margin:0 0 18px;font-size:15px;line-height:1.5;color:#1c1e21;">
                 Please use the verification code below to verify that the email address belongs to you.
               </p>
 
               <!-- Exact string that Gmail's AI/Regex One-Time Code Parser matches to trigger top card -->
-              <div style="margin:22px 0 24px;font-size:16px;font-weight:600;color:#1c1e21;">
-                Verification code: <strong style="font-size:22px;font-weight:800;color:#1c1e21;letter-spacing:2px;">${cleanOtp}</strong>
-              </div>
-
-              <!-- Large selectable code block with Meta styling -->
-              <div style="margin:20px 0 24px;">
-                <div style="display:inline-block;background-color:#f0f2f5;border:1px solid #dadde1;border-radius:8px;padding:14px 24px;user-select:all;-webkit-user-select:all;">
-                  <span style="font-size:34px;font-weight:700;letter-spacing:8px;color:#1c1e21;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,monospace;user-select:all;-webkit-user-select:all;">${cleanOtp}</span>
-                </div>
+              <div style="margin:20px 0 24px;font-size:16px;font-weight:600;color:#1c1e21;">
+                Verification code: <span style="display:inline-block;background-color:#f0f2f5;border:1px solid #dadde1;border-radius:6px;padding:8px 18px;font-size:26px;font-weight:700;letter-spacing:6px;color:#1c1e21;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;vertical-align:middle;margin-left:8px;user-select:all;-webkit-user-select:all;">${cleanOtp}</span>
               </div>
 
               <p style="margin:0 0 24px;font-size:13px;color:#65676b;line-height:1.4;">
@@ -1599,6 +1592,29 @@ function renderAdminVerificationHtml(otp) {
   </div>
 </body>
 </html>`;
+}
+
+async function sendSecurityOtpEmail({ to, otp, userName, storeName, expiresMin = 10, note, customSubject }) {
+  const cleanOtp = String(otp || '').trim();
+  const brand = storeName || 'Secrate';
+  const html = renderSecurityOtpHtml({
+    storeName: brand,
+    otp: cleanOtp,
+    userName,
+    userEmail: to,
+    expiresMin,
+    note,
+  });
+  const text = `Please use the verification code below to verify that the email address belongs to you.\n\nVerification code: ${cleanOtp}\n\nThis code expires in ${expiresMin} minutes. Never share this verification code with anyone.\n\n${brand}`;
+  return sendEmail(to, customSubject || `Verify your business email`, html, {
+    text,
+    isSecurityOtp: true,
+    headers: {
+      'Auto-Submitted': 'auto-generated',
+      'X-Auto-Response-Suppress': 'All',
+      'X-Entity-Ref-ID': `otp-${Date.now()}-${cleanOtp}`,
+    }
+  });
 }
 
 function getClientIp(req) {
@@ -1715,20 +1731,14 @@ app.post('/api/admin/login', async (req, res) => {
 
     console.log(`[Admin Security OTP] Generated login verification code for ${user.username} (${targetEmail}): ${otp}`);
 
-    const emailRes = await sendEmail(
-      targetEmail,
-      `Verify your business email`,
-      renderSecurityOtpHtml({
-        storeName,
-        title: 'Admin Login Verification',
-        subtitle: `Hi <strong>${user.name || user.username}</strong>, enter this 6-digit verification code to sign in to your <strong>${storeName}</strong> account:`,
-        otp,
-        userName: user.name || user.username,
-        userEmail: targetEmail,
-        expiresMin: 10,
-        note: 'Never share this verification code with anyone.'
-      })
-    );
+    const emailRes = await sendSecurityOtpEmail({
+      to: targetEmail,
+      otp,
+      userName: user.name || user.username,
+      storeName,
+      expiresMin: 10,
+      note: 'Never share this verification code with anyone.',
+    });
 
     if (!emailRes.ok) {
       console.warn(`[OTP] Direct delivery to ${targetEmail} failed (${emailRes.error}).`);
@@ -1736,20 +1746,15 @@ app.post('/api/admin/login', async (req, res) => {
       if (isResendSandbox && targetEmail !== getOwnerEmail()) {
         const ownerEmail = getOwnerEmail();
         console.log(`[OTP] Forwarding staff ${user.username} verification code to owner: ${ownerEmail}`);
-        await sendEmail(
-          ownerEmail,
-          `[Staff: ${user.name || user.username}] Verify your business email`,
-          renderSecurityOtpHtml({
-            storeName,
-            title: `Staff Login Verification (${user.name || user.username})`,
-            subtitle: `Staff <strong>${user.name || user.username}</strong> (${targetEmail}) is signing in. Verification code:`,
-            otp,
-            userName: user.name || user.username,
-            userEmail: targetEmail,
-            expiresMin: 10,
-            note: 'Provide this code to your staff member to authorize sign in.'
-          })
-        );
+        await sendSecurityOtpEmail({
+          to: ownerEmail,
+          otp,
+          userName: user.name || user.username,
+          storeName,
+          expiresMin: 10,
+          note: 'Provide this code to your staff member to authorize sign in.',
+          customSubject: `[Staff: ${user.name || user.username}] Verify your business email`,
+        });
       } else {
         return res.status(503).json({
           error: isResendSandbox
@@ -1967,20 +1972,14 @@ app.post('/api/admin/resend-otp', async (req, res) => {
   const st = getSettings();
   const storeName = (st.storeName && st.storeName !== 'dot.') ? st.storeName : 'TimeBoost';
 
-  const emailRes = await sendEmail(
-    pending.email,
-    `Verify your business email`,
-    renderSecurityOtpHtml({
-      storeName,
-      title: 'Admin Login Verification',
-      subtitle: `Hi <strong>${pending.name || pending.username}</strong>, here is your new 6-digit verification code:`,
-      otp,
-      userName: pending.name || pending.username,
-      userEmail: pending.email,
-      expiresMin: 10,
-      note: 'Never share this verification code with anyone.'
-    })
-  );
+  const emailRes = await sendSecurityOtpEmail({
+    to: pending.email,
+    otp,
+    userName: pending.name || pending.username,
+    storeName,
+    expiresMin: 10,
+    note: 'Never share this verification code with anyone.',
+  });
 
   if (!emailRes.ok) {
     return res.status(503).json({
@@ -3460,6 +3459,8 @@ async function sendEmail(to, subject, html, opts = {}) {
         subject,
         html: finalHtml,
       };
+      if (opts.text) mailOptions.text = opts.text;
+      if (opts.headers) mailOptions.headers = opts.headers;
       if (opts.cc) mailOptions.cc = opts.cc;
       if (opts.bcc) mailOptions.bcc = opts.bcc;
       const attachments = Array.isArray(opts.attachments) ? opts.attachments.map((a) => ({
@@ -3526,6 +3527,8 @@ async function sendEmail(to, subject, html, opts = {}) {
         resendHtml = resendHtml.replace(/cid:store_emblem/g, 'https://secrate.shop/uploads/secrate_mail_emblem.png');
       }
       const payload = { from, to, subject, html: resendHtml };
+      if (opts.text) payload.text = opts.text;
+      if (opts.headers) payload.headers = opts.headers;
       if (opts.cc) payload.cc = opts.cc;
       if (opts.bcc) payload.bcc = opts.bcc;
       let r = await fetch('https://api.resend.com/emails', {
