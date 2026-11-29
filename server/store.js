@@ -286,8 +286,80 @@ function writeSafe(extPath, persistentPath, stdPath, val, backupPrefix = null, b
   }
 }
 
-export function getSettings() {
-  const base = { ...DEFAULT_SETTINGS };
+export function resolveStoreBrand(reqOrHost) {
+  let host = '';
+  if (typeof reqOrHost === 'string') {
+    host = reqOrHost.toLowerCase().trim();
+  } else if (reqOrHost && typeof reqOrHost.get === 'function') {
+    host = (reqOrHost.get('host') || reqOrHost.hostname || '').toLowerCase().trim();
+  } else if (reqOrHost && reqOrHost.headers) {
+    host = (reqOrHost.headers['x-forwarded-host'] || reqOrHost.headers.host || '').toLowerCase().trim();
+  }
+
+  // If host is empty or loopback (e.g. background job, WhatsApp webhook, SMS event), detect from environment
+  if (!host || host.includes('localhost') || host.includes('127.0.0.1')) {
+    if (process.env.STORE_BRAND) {
+      host = process.env.STORE_BRAND.toLowerCase();
+    } else if (process.env.PERSISTENT_DATA_DIR && process.env.PERSISTENT_DATA_DIR.includes('metrroma')) {
+      host = 'metrroma.com';
+    } else if (process.env.PORT === '3002') {
+      host = 'metrroma.com';
+    } else if (existsSync('/var/www/secrate_persistent_data') || existsSync('/var/www/secrate') || (typeof __dir !== 'undefined' && __dir.includes('secrate'))) {
+      host = 'secrate.shop';
+    } else {
+      const saved = readSafe(EXT_SETTINGS, PERSISTENT_SETTINGS, SETTINGS, {}, BACKUP_SETTINGS);
+      const sName = String(saved.storeName || '').toLowerCase();
+      if (sName.includes('secrate')) host = 'secrate.shop';
+      else if (sName.includes('metr')) host = 'metrroma.com';
+      else if (sName.includes('time') || sName.includes('boost')) host = 'timingboost.xyz';
+    }
+  }
+
+  if (host.includes('secrate')) {
+    return {
+      name: 'Secrate',
+      upperName: 'SECRATE',
+      domain: 'secrate.shop',
+      url: 'https://secrate.shop',
+      logo: '/uploads/logo_secrate_rich.webp',
+      logoPng: '/uploads/secrate_mail_logo.png',
+      emblem: '/uploads/secrate_mail_emblem.png',
+      prefix: 'secrate',
+      tagline: 'For your personal world.'
+    };
+  }
+
+  if (host.includes('metrroma') || host.includes('metromaa')) {
+    return {
+      name: 'METRROMA',
+      upperName: 'METRROMA',
+      domain: 'metrroma.com',
+      url: 'https://metrroma.com',
+      logo: '/logo_metrroma.png',
+      logoPng: '/logo_metrroma.png',
+      emblem: '/logo_metrroma.png',
+      prefix: 'metrroma',
+      tagline: 'For your personal world.'
+    };
+  }
+
+  // Default to TimeBoost (timingboost.xyz)
+  return {
+    name: 'TimeBoost',
+    upperName: 'TIMEBOOST',
+    domain: 'timingboost.xyz',
+    url: 'https://timingboost.xyz',
+    logo: '/uploads/logo_timeboost.svg',
+    logoPng: '/uploads/logo_timeboost.png',
+    emblem: '/uploads/logo_timeboost.png',
+    prefix: 'timeboost',
+    tagline: 'For your personal world.'
+  };
+}
+
+export function getSettings(reqOrHost) {
+  const brand = resolveStoreBrand(reqOrHost);
+  const base = { ...DEFAULT_SETTINGS, storeName: brand.name };
   const saved = readSafe(EXT_SETTINGS, PERSISTENT_SETTINGS, SETTINGS, {}, BACKUP_SETTINGS);
   const savedAppearance = saved.appearance && typeof saved.appearance === 'object' && !Array.isArray(saved.appearance) ? saved.appearance : {};
   const savedHomeContent = saved.homeContent && typeof saved.homeContent === 'object' && !Array.isArray(saved.homeContent) ? saved.homeContent : {};
@@ -296,8 +368,18 @@ export function getSettings() {
   const savedTextOverrides = savedSiteContent.textOverrides && typeof savedSiteContent.textOverrides === 'object' && !Array.isArray(savedSiteContent.textOverrides) ? savedSiteContent.textOverrides : {};
   const savedInfoPages = savedSiteContent.infoPages && typeof savedSiteContent.infoPages === 'object' && !Array.isArray(savedSiteContent.infoPages) ? savedSiteContent.infoPages : {};
   const defaultSiteContent = DEFAULT_SETTINGS.siteContent;
+
+  let resolvedStoreName = saved.storeName || brand.name;
+  if (resolvedStoreName === 'dot.' || resolvedStoreName === 'Dot Store' ||
+      (brand.name === 'Secrate' && resolvedStoreName.toLowerCase().includes('time')) ||
+      (brand.name === 'TimeBoost' && resolvedStoreName.toLowerCase().includes('secrate')) ||
+      (brand.name === 'METRROMA' && !resolvedStoreName.toLowerCase().includes('metr'))) {
+    resolvedStoreName = brand.name;
+  }
+
   return {
     ...base, ...saved,
+    storeName: resolvedStoreName,
     appearance: { ...base.appearance, ...savedAppearance },
     homeContent: {
       en: { ...(savedHomeContent.en || {}) },

@@ -23,7 +23,7 @@ try {
   GoogleGenAI = _genai.GoogleGenAI;
 } catch (_) {}
 try { dns.setDefaultResultOrder('ipv4first'); } catch {}
-import { getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit } from './store.js';
+import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
 import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq } from './whatsapp_ai_agent.js';
@@ -517,7 +517,8 @@ app.delete('/api/colors/:id', (req, res) => {
 });
 
 app.get('/api/settings', (req, res) => {
-  const publicSettings = { ...getSettings() };
+  const brand = resolveStoreBrand(req);
+  const publicSettings = { ...getSettings(req) };
   delete publicSettings.ownerPassword;
 
   // Auto Code Brain: When called from a custom-tracked landing page (/page/:slug or /l/:slug),
@@ -671,7 +672,8 @@ app.put('/api/settings', adminAuth, requireRole('owner', 'manager'), (req, res) 
 
 app.post('/api/app-apk', adminAuth, requireRole('owner', 'manager'), express.raw({ type: ['application/vnd.android.package-archive', 'application/octet-stream'], limit: '50mb' }), (req, res) => {
   if (!Buffer.isBuffer(req.body) || req.body.length < 8 || req.body.length > 50 * 1024 * 1024) return res.status(400).json({ error: 'APK file is empty or too large.' });
-  const filename = String(req.query.filename || 'TimeBoost-Admin.apk').replace(/[^a-zA-Z0-9._-]/g, '-').slice(-100);
+  const brand = resolveStoreBrand(req);
+  const filename = String(req.query.filename || `${brand.name}-Admin.apk`).replace(/[^a-zA-Z0-9._-]/g, '-').slice(-100);
   if (!filename.toLowerCase().endsWith('.apk')) return res.status(400).json({ error: 'Please upload an .apk file.' });
   const savedName = `admin-${Date.now()}-${filename}`;
   writeFileSync(join(PRIVATE_APK_DIR, savedName), req.body, { mode: 0o600 });
@@ -748,17 +750,18 @@ function escapeXmlFeed(str) {
     .replace(/'/g, '&apos;');
 }
 
-function generateFacebookXmlFeed() {
+function generateFacebookXmlFeed(req) {
+  const brand = resolveStoreBrand(req);
   const catalog = getCatalog();
   const products = (catalog.products || []).filter((p) => !p.seoExclude);
-  const settings = getSettings();
-  const storeName = settings.storeName || 'TimeBoost';
+  const settings = getSettings(req);
+  const storeName = settings.storeName || brand.name;
 
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
   xml += `<rss xmlns:g="http://base.google.com/ns/1.0" version="2.0">\n`;
   xml += `  <channel>\n`;
   xml += `    <title><![CDATA[${storeName} Product Catalog]]></title>\n`;
-  xml += `    <link>https://timingboost.xyz</link>\n`;
+  xml += `    <link>${brand.url}</link>\n`;
   xml += `    <description><![CDATA[Official Live Product Catalog for ${storeName}]]></description>\n`;
 
   for (const p of products) {
@@ -766,15 +769,15 @@ function generateFacebookXmlFeed() {
     const title = p.name || 'Product';
     const rawDesc = p.desc || p.shortDesc || p.seoDesc || p.name || '';
     const desc = rawDesc.replace(/<[^>]*>?/gm, ' ').replace(/\s+/g, ' ').trim();
-    const link = `https://timingboost.xyz/product/${encodeURIComponent(p.slug || p.id)}`;
-    const imageLink = buildFeedAbsoluteUrl(p.image || (p.images && p.images[0]) || '/uploads/logo_timeboost.png');
+    const link = `${brand.url}/product/${encodeURIComponent(p.slug || p.id)}`;
+    const imageLink = buildFeedAbsoluteUrl(p.image || (p.images && p.images[0]) || brand.logoPng);
     const isOutOfStock = (p.stock != null && p.stock <= 0) || p.soldOut === true;
     const availability = isOutOfStock ? 'out of stock' : 'in stock';
 
     const originalPrice = p.compareAt && p.compareAt > p.price ? p.compareAt : p.price;
     const priceStr = `${Number(originalPrice || 0).toFixed(2)} BDT`;
     const salePriceStr = p.compareAt && p.compareAt > p.price ? `${Number(p.price || 0).toFixed(2)} BDT` : '';
-    const brand = 'TimeBoost';
+    const brandName = storeName;
     const category = p.category || 'Health & Beauty';
 
     xml += `    <item>\n`;
@@ -790,7 +793,7 @@ function generateFacebookXmlFeed() {
         }
       }
     }
-    xml += `      <g:brand><![CDATA[${brand}]]></g:brand>\n`;
+    xml += `      <g:brand><![CDATA[${brandName}]]></g:brand>\n`;
     xml += `      <g:condition>new</g:condition>\n`;
     xml += `      <g:availability>${availability}</g:availability>\n`;
     xml += `      <g:price>${priceStr}</g:price>\n`;
@@ -808,9 +811,12 @@ function generateFacebookXmlFeed() {
   return xml;
 }
 
-function generateFacebookCsvFeed() {
+function generateFacebookCsvFeed(req) {
+  const brand = resolveStoreBrand(req);
   const catalog = getCatalog();
   const products = (catalog.products || []).filter((p) => !p.seoExclude);
+  const settings = getSettings(req);
+  const storeName = settings.storeName || brand.name;
   const rows = [
     ['id', 'title', 'description', 'availability', 'condition', 'price', 'sale_price', 'link', 'image_link', 'brand', 'google_product_category'].join(',')
   ];
@@ -826,27 +832,27 @@ function generateFacebookCsvFeed() {
     const originalPrice = p.compareAt && p.compareAt > p.price ? p.compareAt : p.price;
     const price = `"${Number(originalPrice || 0).toFixed(2)} BDT"`;
     const salePrice = p.compareAt && p.compareAt > p.price ? `"${Number(p.price || 0).toFixed(2)} BDT"` : '""';
-    const link = `"https://timingboost.xyz/product/${encodeURIComponent(p.slug || p.id)}"`;
-    const imageLink = `"${buildFeedAbsoluteUrl(p.image || (p.images && p.images[0]) || '/uploads/logo_timeboost.png')}"`;
-    const brand = '"TimeBoost"';
+    const link = `"${brand.url}/product/${encodeURIComponent(p.slug || p.id)}"`;
+    const imageLink = `"${buildFeedAbsoluteUrl(p.image || (p.images && p.images[0]) || brand.logoPng)}"`;
+    const brandCol = `"${storeName.replace(/"/g, '""')}"`;
     const cat = '"Health & Beauty"';
 
-    rows.push([id, title, desc, availability, condition, price, salePrice, link, imageLink, brand, cat].join(','));
+    rows.push([id, title, desc, availability, condition, price, salePrice, link, imageLink, brandCol, cat].join(','));
   }
 
   return rows.join('\n');
 }
 
-app.get(['/api/feed/facebook.xml', '/api/feed/facebook', '/feed/facebook.xml', '/catalog.xml', '/products.xml'], (_req, res) => {
+app.get(['/api/feed/facebook.xml', '/api/feed/facebook', '/feed/facebook.xml', '/catalog.xml', '/products.xml'], (req, res) => {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=600, s-maxage=1800');
-  res.send(generateFacebookXmlFeed());
+  res.send(generateFacebookXmlFeed(req));
 });
 
-app.get(['/api/feed/facebook.csv', '/feed/facebook.csv'], (_req, res) => {
+app.get(['/api/feed/facebook.csv', '/feed/facebook.csv'], (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=600, s-maxage=1800');
-  res.send(generateFacebookCsvFeed());
+  res.send(generateFacebookCsvFeed(req));
 });
 
 // ---- checkout (cash on delivery) ----
@@ -1519,9 +1525,10 @@ const requireSaikaPermission = (req, res, next) => {
   return res.status(403).json({ ok: false, error: 'সাইকা এআই ব্যবহারের জন্য স্টোর ওনারের পারমিশন আবশ্যক।' });
 };
 
-function renderSecurityOtpHtml({ storeName, title, subtitle, otp, userName, userEmail, expiresMin = 10, note }) {
+function renderSecurityOtpHtml({ storeName, title, subtitle, otp, userName, userEmail, expiresMin = 10, note, req }) {
+  const brandObj = resolveStoreBrand(req || storeName);
   const cleanOtp = String(otp || '').trim();
-  const brandName = storeName || 'Secrate';
+  const brandName = storeName || brandObj.name;
 
   return `<!DOCTYPE html>
 <html>
@@ -1621,9 +1628,10 @@ function renderAdminVerificationHtml(otp) {
 </html>`;
 }
 
-async function sendSecurityOtpEmail({ to, otp, userName, storeName, expiresMin = 10, note, customSubject }) {
+async function sendSecurityOtpEmail({ to, otp, userName, storeName, expiresMin = 10, note, customSubject, req }) {
+  const brandObj = resolveStoreBrand(req || storeName);
   const cleanOtp = String(otp || '').trim();
-  const brand = storeName || 'Secrate';
+  const brand = storeName || brandObj.name;
   const html = renderSecurityOtpHtml({
     storeName: brand,
     otp: cleanOtp,
@@ -1631,11 +1639,13 @@ async function sendSecurityOtpEmail({ to, otp, userName, storeName, expiresMin =
     userEmail: to,
     expiresMin,
     note,
+    req,
   });
   const text = `Please use the verification code below to verify that the email address belongs to you.\n\nVerification code: ${cleanOtp}\n\nThis code expires in ${expiresMin} minutes. Never share this verification code with anyone.\n\n${brand}`;
   return sendEmail(to, customSubject || `${cleanOtp} is your ${brand} verification code`, html, {
     text,
     isSecurityOtp: true,
+    req,
     headers: {
       'Auto-Submitted': 'auto-generated',
       'X-Auto-Response-Suppress': 'All',
@@ -1753,8 +1763,8 @@ app.post('/api/admin/login', async (req, res) => {
 
     const otp = String(Math.floor(100000 + Math.random() * 900000));
     const tempToken = 't_' + randomBytes(16).toString('hex');
-    const st = getSettings();
-    const storeName = (st.storeName && st.storeName !== 'dot.') ? st.storeName : 'TimeBoost';
+    const brand = resolveStoreBrand(req);
+    const storeName = brand.name;
 
     console.log(`[Admin Security OTP] Generated login verification code for ${user.username} (${targetEmail}): ${otp}`);
 
@@ -1765,6 +1775,7 @@ app.post('/api/admin/login', async (req, res) => {
       storeName,
       expiresMin: 10,
       note: 'Never share this verification code with anyone.',
+      req,
     });
 
     if (!emailRes.ok) {
@@ -1781,6 +1792,7 @@ app.post('/api/admin/login', async (req, res) => {
           expiresMin: 10,
           note: 'Provide this code to your staff member to authorize sign in.',
           customSubject: `[Staff: ${user.name || user.username}] Verify your business email`,
+          req,
         });
       } else {
         return res.status(503).json({
@@ -2009,8 +2021,8 @@ app.post('/api/admin/resend-otp', async (req, res) => {
 
   console.log(`[Admin Security OTP] Resending new login verification code for ${pending.username} (${pending.email}): ${otp}`);
 
-  const st = getSettings();
-  const storeName = (st.storeName && st.storeName !== 'dot.') ? st.storeName : 'Secrate';
+  const brand = resolveStoreBrand(req);
+  const storeName = brand.name;
 
   const emailRes = await sendSecurityOtpEmail({
     to: pending.email,
@@ -2019,6 +2031,7 @@ app.post('/api/admin/resend-otp', async (req, res) => {
     storeName,
     expiresMin: 10,
     note: 'Never share this verification code with anyone.',
+    req,
   });
 
   if (!emailRes.ok) {
@@ -2048,8 +2061,8 @@ app.post('/api/admin/forgot-password', async (req, res) => {
   }
   const otp = String(Math.floor(100000 + Math.random() * 900000));
   const resetToken = 'r_' + randomBytes(16).toString('hex');
-  const st = getSettings();
-  const storeName = st.storeName || 'Store';
+  const brand = resolveStoreBrand(req);
+  const storeName = brand.name;
 
   pendingPasswordResets.set(resetToken, {
     username: user.username,
@@ -2069,8 +2082,10 @@ app.post('/api/admin/forgot-password', async (req, res) => {
       userName: user.name || user.username,
       userEmail: targetEmail,
       expiresMin: 15,
-      note: "If you did not request this password reset, your account remains secure and you can safely ignore this email."
-    })
+      note: "If you did not request this password reset, your account remains secure and you can safely ignore this email.",
+      req,
+    }),
+    { req }
   );
 
   res.json({ ok: true, resetToken, emailMasked: maskEmail(targetEmail) });
@@ -2190,14 +2205,15 @@ app.post('/api/admin/users', adminAuth, requireRole('owner'), async (req, res) =
 
   // Send onboarding email to new staff member
   if (email) {
-    const host = req.get('host') || 'dot.metromaa.com';
+    const brand = resolveStoreBrand(req);
+    const host = req.get('host') || brand.domain;
     const loginUrl = `${req.protocol}://${host}/admin`;
     sendEmail(
       email,
-      `Welcome to TimeBoost Admin Team — Your Login Credentials`,
+      `Welcome to ${brand.name} Admin Team — Your Login Credentials`,
       `
       <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:520px;margin:0 auto;padding:28px;background:#17120E;color:#ECE4D8;border-radius:18px;border:1px solid rgba(231,180,134,0.3);">
-        <div style="font-size:24px;font-weight:700;margin-bottom:6px;color:#ECE4D8;">dot<span style="color:#E7B486;">.</span> <span style="font-size:14px;color:#A99E8E;font-weight:400;">staff onboarding</span></div>
+        <div style="font-size:24px;font-weight:700;margin-bottom:6px;color:#ECE4D8;">${brand.name.toLowerCase()}<span style="color:#E7B486;">.</span> <span style="font-size:14px;color:#A99E8E;font-weight:400;">staff onboarding</span></div>
         <p style="color:#A99E8E;font-size:14px;margin:12px 0 20px;">Hi <b>${name}</b>, your admin account has been created with the role of <b>${role.toUpperCase()}</b>.</p>
         <div style="background:rgba(231,180,134,0.08);border:1px solid rgba(231,180,134,0.25);border-radius:14px;padding:20px;margin:18px 0;line-height:1.7;">
           <div style="margin-bottom:8px;"><span style="color:#A99E8E;font-size:13px;">Login URL:</span><br><a href="${loginUrl}" style="color:#E7B486;font-weight:600;word-break:break-all;">${loginUrl}</a></div>
@@ -2206,7 +2222,8 @@ app.post('/api/admin/users', adminAuth, requireRole('owner'), async (req, res) =
         </div>
         <p style="color:#6F665A;font-size:12px;line-height:1.5;">🔒 Security Notice: Your session automatically expires every 30 days. When signing in, you will be prompted for an email OTP verification.</p>
       </div>
-      `
+      `,
+      { req }
     ).catch(() => {});
   }
 
@@ -2250,8 +2267,9 @@ app.post('/api/admin/users/:id/test-otp', adminAuth, requireRole('owner'), async
   if (!u.email || !u.email.includes('@')) {
     return res.status(400).json({ error: 'এই স্টাফের কোনো ইমেইল ঠিকানা সেভ করা নেই।' });
   }
-  const st = getSettings();
-  const storeName = (st.storeName && st.storeName !== 'dot.') ? st.storeName : 'TimeBoost';
+  const brand = resolveStoreBrand(req);
+  const st = getSettings(req);
+  const storeName = (st.storeName && st.storeName !== 'dot.' && st.storeName !== 'Dot Store') ? st.storeName : brand.name;
   const sampleOtp = String(Math.floor(100000 + Math.random() * 900000));
   const out = await sendEmail(
     u.email,
@@ -2264,8 +2282,10 @@ app.post('/api/admin/users/:id/test-otp', adminAuth, requireRole('owner'), async
       userName: u.name || u.username,
       userEmail: u.email,
       expiresMin: 10,
-      note: 'This was a test triggered by the Store Owner to confirm direct staff OTP delivery.'
-    })
+      note: 'This was a test triggered by the Store Owner to confirm direct staff OTP delivery.',
+      req,
+    }),
+    { req }
   );
   if (!out.ok) {
     return res.status(400).json({ error: out.error || 'Could not deliver test email' });
@@ -3453,8 +3473,9 @@ function fillTpl(tpl, map) { return String(tpl || '').replace(/\{(\w+)\}/g, (_, 
 async function sendEmail(to, subject, html, opts = {}) {
   const e = getIntegrations().email;
   if (!e || !e.enabled) return { ok: false, error: 'email not configured or disabled' };
-  const st = getSettings() || {};
-  const defaultBrand = (st.storeName && st.storeName !== 'dot.') ? st.storeName : 'SECRATE';
+  const brand = resolveStoreBrand(opts?.req);
+  const st = getSettings(opts?.req) || {};
+  const defaultBrand = (st.storeName && st.storeName !== 'dot.' && st.storeName !== 'Dot Store') ? st.storeName : brand.name;
   const fromName = (opts.fromName && opts.fromName !== 'dot.') ? opts.fromName : ((e.fromName && e.fromName !== 'dot.') ? e.fromName : defaultBrand);
 
   // Wrap with branded store email template if raw HTML is provided
@@ -3464,7 +3485,7 @@ async function sendEmail(to, subject, html, opts = {}) {
       contentHtml: finalHtml,
       subject,
       storeName: defaultBrand,
-      siteUrl: 'https://secrate.shop',
+      siteUrl: brand.url,
       phone: st.phone || '',
       whatsapp: st.whatsapp || '',
       logoUrl: 'cid:store_logo',
@@ -3649,8 +3670,9 @@ async function notifyOrder(o, kind) {
       sendSMS(o.customer.phone, fillTpl(tpl, map)).catch(() => {});
     }
     if (ig.email.enabled && o.customer?.email) {
-      const st = getSettings() || {};
-      const storeName = (st.storeName && st.storeName !== 'dot.') ? st.storeName : 'SECRATE';
+      const brand = resolveStoreBrand(o?.siteDomain || o?.domain);
+      const st = getSettings(brand.domain) || {};
+      const storeName = (st.storeName && st.storeName !== 'dot.' && st.storeName !== 'Dot Store') ? st.storeName : brand.name;
       const subj = kind === 'placed' ? `${storeName} — Order #${o.id} Confirmation` : `${storeName} — Order #${o.id} Status: ${o.status}`;
       const itemsList = Array.isArray(o.items) && o.items.length > 0 ? `
         <div style="margin: 16px 0; padding: 12px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0;">
@@ -5432,12 +5454,14 @@ app.post('/api/admin/tracking/test', adminAuth, requireRole('owner', 'manager'),
 app.post('/api/admin/sms/test', adminAuth, requireRole('owner', 'manager'), async (req, res) => {
   const phone = String(req.body?.phone || '').trim();
   if (!BD_PHONE.test(phone)) return res.status(400).json({ error: 'enter a valid bd phone number' });
-  res.json(await sendSMS(phone, 'TimeBoost test sms — your SMS integration works ✓'));
+  const brand = resolveStoreBrand(req);
+  res.json(await sendSMS(phone, `${brand.name} test sms — your SMS integration works ✓`));
 });
 app.post('/api/admin/email/test', adminAuth, requireRole('owner', 'manager'), async (req, res) => {
   const to = String(req.body?.to || '').trim();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return res.status(400).json({ error: 'enter a valid email address' });
-  res.json(await sendEmail(to, 'TimeBoost test email ✓', '<p>Your TimeBoost email integration works.</p>'));
+  const brand = resolveStoreBrand(req);
+  res.json(await sendEmail(to, `${brand.name} test email ✓`, `<p>Your ${brand.name} email integration works.</p>`, { req }));
 });
 app.post('/api/admin/courier/book', adminAuth, (req, res) => {
   const { orderId, accountId, courierName } = req.body || {};
@@ -6576,10 +6600,11 @@ async function runServerCampaignWorker() {
       const subtleVariations = [' ✨', ' 🛍️', ' 🌸', ' 🚀', ' 🌟', ''];
       const variation = subtleVariations[serverCampaign.sentCount % subtleVariations.length];
 
+      const brand = resolveStoreBrand();
       const personalizedMsg = ((serverCampaign.caption || '') + variation)
         .replace(/\\n/g, '\n')
         .replace(/\{name\}/g, target.name || 'সম্মানিত গ্রাহক')
-        .replace(/\{store\}/g, 'TimeBoost')
+        .replace(/\{store\}/g, brand.name)
         .replace(/\{phone\}/g, target.phone);
 
       try {
@@ -6900,8 +6925,9 @@ app.get('/api/admin/whatsapp/export-contacts', adminAuth, requireRole('owner', '
       ]);
     });
 
+    const brand = resolveStoreBrand(req);
     const csvContent = '\uFEFF' + rows.map(r => r.join(',')).join('\r\n');
-    const filename = `TimeBoost_Contacts_Backup_${type}_${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `${brand.name}_Contacts_Backup_${type}_${new Date().toISOString().slice(0, 10)}.csv`;
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -7411,7 +7437,8 @@ app.post('/api/customer/send-otp', async (req, res) => {
   if (email) customerOtpCache.set(email.toLowerCase(), otpPayload);
   if (phone) customerOtpCache.set(phone, otpPayload);
 
-  const storeName = getSettings().storeName || 'TimeBoost';
+  const brand = resolveStoreBrand(req);
+  const storeName = getSettings(req).storeName || brand.name;
   let emailSent = false;
 
   // Send Code via Email API
@@ -7444,7 +7471,7 @@ app.post('/api/customer/send-otp', async (req, res) => {
 </html>`.trim();
 
     try {
-      const emailRes = await sendEmail(email, `${storeName} ${mode === 'signup' ? 'Registration' : 'Login'} Code: ${code}`, emailHtml);
+      const emailRes = await sendEmail(email, `${storeName} ${mode === 'signup' ? 'Registration' : 'Login'} Code: ${code}`, emailHtml, { req });
       if (emailRes && emailRes.ok) emailSent = true;
     } catch (err) {
       console.warn('[Customer OTP] Email send error:', err.message);
@@ -7813,8 +7840,10 @@ if (existsSync(dist)) {
         targetCategory = (getCatalog().categories || []).find((category) => category.slug?.toLowerCase() === parts[1].toLowerCase()) || null;
       }
 
+      const brandObj = resolveStoreBrand(req);
+
       if (targetProduct) {
-        const pTitle = String(targetProduct.seoTitle || `${targetProduct.name} — TimeBoost`).slice(0, 70);
+        const pTitle = String(targetProduct.seoTitle || `${targetProduct.name} — ${brandObj.name}`).slice(0, 70);
         const pDesc = String(targetProduct.seoDesc || targetProduct.shortDesc || targetProduct.desc || targetProduct.name).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
         const pImg = absoluteUrl(targetProduct.image || (targetProduct.images && targetProduct.images[0]));
         const pUrl = `${baseUrl}/product/${encodeURIComponent(targetProduct.slug || targetProduct.id)}`;
@@ -7822,11 +7851,11 @@ if (existsSync(dist)) {
         const productJsonLd = {
           '@context': 'https://schema.org', '@type': 'Product',
           name: targetProduct.name, description: pDesc, image: [pImg], url: pUrl,
-          sku: targetProduct.sku || undefined, brand: { '@type': 'Brand', name: 'TimeBoost' },
+          sku: targetProduct.sku || undefined, brand: { '@type': 'Brand', name: brandObj.name },
           offers: {
             '@type': 'Offer', url: pUrl, priceCurrency: 'BDT', price: Number(targetProduct.price || 0),
             availability: targetProduct.soldOut || Number(targetProduct.stock) === 0 ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
-            itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name: 'TimeBoost' },
+            itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name: brandObj.name },
           },
         };
 
@@ -7852,8 +7881,8 @@ if (existsSync(dist)) {
           .replace(/<link rel="canonical" href="[^"]*"\s*\/?\s*>/i, `<link rel="canonical" href="${htmlEscape(pUrl)}" />`)
           .replace('</head>', `${extraTags}\n</head>`);
       } else if (targetCategory) {
-        const title = `${targetCategory.name} — TimeBoost`;
-        const description = String(targetCategory.blurb || `Shop ${targetCategory.name} from METRROMA. Authentic products with delivery across Bangladesh.`).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+        const title = `${targetCategory.name} — ${brandObj.name}`;
+        const description = String(targetCategory.blurb || `Shop ${targetCategory.name} from ${brandObj.name}. Authentic products with delivery across Bangladesh.`).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
         const url = `${baseUrl}/categories/${encodeURIComponent(targetCategory.slug)}`;
         const categoryProducts = (getCatalog().products || []).filter((product) => product.category === targetCategory.slug && !product.archived && product.status !== 'draft' && product.published !== false);
         const listJsonLd = {
@@ -7949,12 +7978,13 @@ if (existsSync(dist)) {
         const landingPreloadScript = `<script>window.__AUTO_BRAIN__ = ${JSON.stringify(autoBrainPayload)}; window.__LANDING_TRACKING__ = ${JSON.stringify(trackingPayload)}; window.__ALLOWED_PIXELS__ = ${JSON.stringify(allowedPixels)};${activeLandingGtm ? ' window.__ALLOWED_GTM__ = true;' : ' window.__BLOCKED_GTM__ = true;'}</script>`;
         html = html.replace('<head>', `<head>\n    ${landingPreloadScript}`);
       } else {
-        const s = getSettings();
+        const brandObj = resolveStoreBrand(req);
+        const s = getSettings(req);
         const brand = (s.storeName && s.storeName !== 'dot.' && s.storeName !== 'Dot Store')
           ? s.storeName
-          : (req.hostname && req.hostname.includes('secrate') ? 'SECRATE' : (req.hostname && req.hostname.includes('metr') ? 'METRROMA' : 'TimeBoost'));
+          : brandObj.name;
         const customTitle = (s.siteTitle || s.metaTitle || '').trim();
-        const finalTitle = customTitle || `${brand} — For your personal world.`;
+        const finalTitle = customTitle || `${brand} — ${brandObj.tagline || 'For your personal world.'}`;
         html = html
           .replace(/<title>[\s\S]*?<\/title>/i, `<title>${htmlEscape(finalTitle)}</title>`)
           .replace(/<meta property="og:title" content="[^"]*"/i, `<meta property="og:title" content="${htmlEscape(finalTitle)}"`)
@@ -9072,11 +9102,12 @@ async function executeAiCallToolAsync(name, args, session) {
   }
 
   if (name === 'send_email_report') {
+    const brand = resolveStoreBrand();
     const settings = getSettings() || {};
-    const targetEmail = String(args?.toEmail || args?.recipient || settings.email || 'admin@secrate.shop').trim();
+    const targetEmail = String(args?.toEmail || args?.recipient || settings.email || `admin@${brand.domain}`).trim();
     const fromEmail = String(args?.fromEmail || args?.sender || '').trim();
-    const fromName = String(args?.fromName || settings.storeName || 'Saika AI').trim();
-    const subject = String(args?.subject || 'সাইকার এক্সিকিউটিভ রিপোর্ট - ' + (settings.storeName || 'Secrate')).trim();
+    const fromName = String(args?.fromName || settings.storeName || brand.name || 'Saika AI').trim();
+    const subject = String(args?.subject || 'সাইকার এক্সিকিউটিভ রিপোর্ট - ' + (settings.storeName || brand.name)).trim();
     const body = String(args?.message || args?.htmlContent || '').trim();
     try {
       const htmlContent = `<div style="font-family: Arial, sans-serif; padding: 20px; line-height: 1.6; color: #1e293b; background: #f8fafc; border-radius: 8px;">
@@ -9443,7 +9474,8 @@ async function runAiVoiceBrain(session, userMessage) {
   const apiKey = getStoreGeminiApiKey();
   const tel = getTelephonySettings();
   const aiCfg = tel.aiCalling || {};
-  const storeName = getSettings()?.storeName || 'Secrate';
+  const brand = resolveStoreBrand();
+  const storeName = getSettings()?.storeName || brand.name;
   const avail = getHelpCenterAvailability();
   const helpCenterStatusText = avail.available.length > 0
     ? `Available online agents: ${avail.available.map((a) => `${a.name} (Ext ${a.ext})`).join(', ')}`
@@ -9633,8 +9665,9 @@ app.get('/api/ai-call/config', (_req, res) => {
   try {
     const tel = getTelephonySettings();
     const ai = tel.aiCalling || {};
-    const storeSettings = getSettings() || {};
-    const storeName = storeSettings.storeName || 'Secrate';
+    const brand = resolveStoreBrand(_req);
+    const storeSettings = getSettings(_req) || {};
+    const storeName = storeSettings.storeName || brand.name;
     const apiKey = getStoreGeminiApiKey();
     const hasApiKey = !!apiKey && !aiKeyBlockedReason;
     const avail = getHelpCenterAvailability();
@@ -10035,8 +10068,9 @@ app.post('/api/admin/ai-copilot/tts', adminAuth, async (req, res) => {
 });
 
 function buildAiCopilotBriefing() {
+  const brand = resolveStoreBrand();
   const settings = getSettings() || {};
-  const storeName = settings.storeName || 'Secrate';
+  const storeName = settings.storeName || brand.name;
   const orders = getOrders() || [];
   const catalog = getCatalog()?.products || [];
   const staffData = getStaffMonitoringData() || { staff: [] };
@@ -11307,7 +11341,8 @@ if (WebSocketServer) {
       return;
     }
 
-    const storeName = getSettings()?.storeName || 'Secrate';
+    const brand = resolveStoreBrand();
+  const storeName = getSettings()?.storeName || brand.name;
     const avail = getHelpCenterAvailability();
     const helpCenterStatusText = avail.available.length > 0
       ? `Available online agents: ${avail.available.map((a) => `${a.name} (Ext ${a.ext})`).join(', ')}`
@@ -11758,7 +11793,8 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
 }
 
 httpServer.listen(PORT, HOST, () => {
-  console.log(`TimeBoost api on http://${HOST}:${PORT}`);
+  const brand = resolveStoreBrand();
+  console.log(`${brand.name} api on http://${HOST}:${PORT}`);
   // Start automated background courier status sync (initial run after 10s, then every 5 mins)
   setTimeout(() => {
     runBackgroundCourierSync().catch(() => {});
@@ -11768,10 +11804,11 @@ httpServer.listen(PORT, HOST, () => {
 
 
 export function formatStaffDailyReport(monitoringData) {
+  const brand = resolveStoreBrand();
   const staffList = monitoringData.staff || [];
   const dateStr = monitoringData.date;
   
-  let msg = `📊 *[TimeBoost] স্টাফ দৈনিক পারফরম্যান্স রিপোর্ট*\n`;
+  let msg = `📊 *[${brand.name}] স্টাফ দৈনিক পারফরম্যান্স রিপোর্ট*\n`;
   msg += `📅 তারিখ: ${dateStr}\n`;
   msg += `⏰ সময়: রাত ১১:০০ টা\n`;
   msg += `━━━━━━━━━━━━━━━━━━━━\n\n`;

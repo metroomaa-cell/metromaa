@@ -252,7 +252,8 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
       if (cfg.gaId) initGA4(cfg.gaId);
     });
 
-    const brand = typeof window !== 'undefined' && window.location.hostname.includes('secrate') ? 'Secrate' : 'TimeBoost';
+    const h = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+    const brand = h.includes('secrate') ? 'Secrate' : (h.includes('metrroma') || h.includes('metromaa') ? 'METRROMA' : 'TimeBoost');
     const rawTitle = cfg.mode === 'html' ? (cfg.title || cfg.headline) : (cfg.headline || cfg.title);
     const lTitle = `${rawTitle} — ${brand}`;
     document.title = lTitle;

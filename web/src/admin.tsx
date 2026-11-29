@@ -24,20 +24,33 @@ function getAdminSiteDomain() {
   if (typeof window === 'undefined') return 'store';
   return window.location.hostname.replace(/^www\./, '') || 'store';
 }
+function getAdminDomainBrand() {
+  if (typeof window === 'undefined') return { name: 'Store', domain: 'store.com', prefix: 'store', url: 'https://store.com' };
+  const h = window.location.hostname.toLowerCase();
+  if (h.includes('secrate')) {
+    return { name: 'Secrate', domain: 'secrate.shop', prefix: 'secrate', url: 'https://secrate.shop' };
+  }
+  if (h.includes('metrroma') || h.includes('metromaa')) {
+    return { name: 'METRROMA', domain: 'metrroma.com', prefix: 'metrroma', url: 'https://metrroma.com' };
+  }
+  return { name: 'TimeBoost', domain: 'timingboost.xyz', prefix: 'timeboost', url: 'https://timingboost.xyz' };
+}
 function getAdminSiteBrand() {
+  const def = getAdminDomainBrand();
   try {
-    const cached = localStorage.getItem('metromaa_cached_settings');
+    const cached = localStorage.getItem('metromaa_cached_settings') || localStorage.getItem('metrroma_settings_cache');
     if (cached) {
       const parsed = JSON.parse(cached);
-      if (parsed?.storeName && parsed.storeName !== 'dot.') return String(parsed.storeName);
+      if (parsed?.storeName && parsed.storeName !== 'dot.' && parsed.storeName !== 'Dot Store') {
+        const s = String(parsed.storeName);
+        if (def.name === 'Secrate' && s.toLowerCase().includes('time')) return 'Secrate';
+        if (def.name === 'TimeBoost' && s.toLowerCase().includes('secrate')) return 'TimeBoost';
+        if (def.name === 'METRROMA' && !s.toLowerCase().includes('metr')) return 'METRROMA';
+        return s;
+      }
     }
   } catch {}
-  if (typeof window === 'undefined') return 'Store';
-  const h = window.location.hostname.toLowerCase();
-  if (h.includes('secrate')) return 'Secrate';
-  if (h.includes('metrroma') || h.includes('metromaa')) return 'Metrroma';
-  if (h.includes('timingboost') || h.includes('timeboost')) return 'TimeBoost';
-  return 'Store';
+  return def.name;
 }
 function qrSvg(text: string) {
   try { const qr = qrcode(0, 'M'); qr.addData(text); qr.make(); return qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); }
@@ -489,9 +502,10 @@ function exportCSV(
   orders: any[],
   prodMap?: Record<string, any>,
   landingMap?: Record<string, any>,
-  filePrefix = 'timeboost-orders'
+  filePrefix?: string
 ) {
-  return exportOrdersExcel(orders, prodMap, landingMap, filePrefix);
+  const pfx = filePrefix || `${getAdminDomainBrand().prefix}-orders`;
+  return exportOrdersExcel(orders, prodMap, landingMap, pfx);
 }
 
 export function getBase64ByteSize(b64: string): number {
@@ -1535,10 +1549,11 @@ td.chk,th.chk{width:26px}td.chk i{display:inline-block;width:15px;height:15px;bo
 @media print{.pg{page-break-inside:avoid;break-inside:avoid;page-break-after:avoid;break-after:avoid;padding:14mm}.pg+.pg{page-break-before:always;break-before:page}@page{size:A4;margin:0}}`;
 
 function invoiceBody(o: any) {
+  const storeDisplayName = getAdminSiteBrand();
   const rows = o.items.map((it: any, i: number) => `<tr><td class="c">${i + 1}</td><td><div style="display:flex;align-items:center;gap:8px">${it.image ? `<img src="${it.image}" style="width:28px;height:28px;border-radius:4px;object-fit:cover;border:1px solid #eee;flex:none"/>` : ''}<span>${it.name}</span></div></td><td class="c">${it.qty}</td><td class="r">৳${it.price ?? Math.round(it.subtotal / it.qty)}</td><td class="r">৳${it.subtotal}</td></tr>`).join('');
   const cour = o.courier && o.courier.name ? `<div class="col"><div class="lbl">Courier</div><p class="nm">${o.courier.name}</p>${o.courier.consignment ? `<p>Tracking: ${o.courier.consignment}</p>` : ''}</div>` : '';
   const disc = o.discount ? `<div class="totrow"><span>Discount${o.coupon ? ' (' + o.coupon + ')' : ''}</span><span>&minus;৳${o.discount}</span></div>` : '';
-  return `<div class="pg"><div class="doc-top"><div><div class="brand">TimeBoost</div><div class="brand-sub">For your personal world.</div></div><div class="doc-meta"><div class="doc-title">INVOICE</div><div class="doc-id">${o.id}</div><div class="doc-date">${new Date(o.createdAt).toLocaleString()}</div></div></div><div class="cols"><div class="col"><div class="lbl">Deliver to</div><p class="nm">${o.customer.name}</p><p>${o.customer.phone}</p><p>${o.customer.address}${o.customer.area ? ' (' + o.customer.area + ' dhaka)' : ''}</p></div><div class="col"><div class="lbl">Payment</div><span class="pay">Cash on delivery</span></div>${cour}</div><table><thead><tr><th class="c">#</th><th>Item</th><th class="c">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table><div class="totbox"><div class="totrow"><span>Subtotal</span><span>৳${o.itemsTotal ?? o.total}</span></div><div class="totrow"><span>Delivery</span><span>${o.delivery ? '৳' + o.delivery : 'Free'}</span></div>${disc}<div class="totrow grand"><span>Total (COD)</span><span>৳${o.total}</span></div></div><div class="foot">Thank you for shopping with TimeBoost. &middot; Every order ships in plain, discreet packaging.<br>This is a computer-generated invoice and needs no signature.</div></div>`;
+  return `<div class="pg"><div class="doc-top"><div><div class="brand">${storeDisplayName}</div><div class="brand-sub">For your personal world.</div></div><div class="doc-meta"><div class="doc-title">INVOICE</div><div class="doc-id">${o.id}</div><div class="doc-date">${new Date(o.createdAt).toLocaleString()}</div></div></div><div class="cols"><div class="col"><div class="lbl">Deliver to</div><p class="nm">${o.customer.name}</p><p>${o.customer.phone}</p><p>${o.customer.address}${o.customer.area ? ' (' + o.customer.area + ' dhaka)' : ''}</p></div><div class="col"><div class="lbl">Payment</div><span class="pay">Cash on delivery</span></div>${cour}</div><table><thead><tr><th class="c">#</th><th>Item</th><th class="c">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table><div class="totbox"><div class="totrow"><span>Subtotal</span><span>৳${o.itemsTotal ?? o.total}</span></div><div class="totrow"><span>Delivery</span><span>${o.delivery ? '৳' + o.delivery : 'Free'}</span></div>${disc}<div class="totrow grand"><span>Total (COD)</span><span>৳${o.total}</span></div></div><div class="foot">Thank you for shopping with ${storeDisplayName}. &middot; Every order ships in plain, discreet packaging.<br>This is a computer-generated invoice and needs no signature.</div></div>`;
 }
 function resolveItemSku(it: any, order?: any): string {
   const rawSku = String(it?.sku || '').trim();
@@ -1596,10 +1611,9 @@ function resolveCourierBrand(rawName: string): string {
 function slipBody(o: any) {
   // Dynamic store logo from live website settings
   const rawLogo = liveStoreSettings.logo || '';
-  const storeName = liveStoreSettings.storeName || (typeof window !== 'undefined' && window.location.hostname.includes('metrroma') ? 'METROMA' : 'TimeBoost');
+  const storeDisplayName = getAdminSiteBrand();
   const fullLogoUrl = rawLogo ? (rawLogo.startsWith('http') ? rawLogo : (typeof window !== 'undefined' ? window.location.origin : '') + rawLogo) : '';
 
-  const storeDisplayName = liveStoreSettings.storeName || ((typeof window !== 'undefined' && window.location.hostname.includes('metrroma')) ? 'METROMA' : 'TimeBoost');
   const brandBlockHtml = `<div class="brand-name" style="font-size:16px;font-weight:900;letter-spacing:-0.4px;color:#000000;line-height:1;">${storeDisplayName}</div>`;
 
   const dateStr = o.createdAt ? new Date(o.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
@@ -1782,7 +1796,8 @@ function printSlips(list: any[]) {
   }
 
   const slipsHtml = bodyChunks.join('');
-  const filename = sortedList.length === 1 ? `timeboost-slip-${sortedList[0].id}.pdf` : `timeboost-slips-${sortedList.length}-orders-sku-sorted.pdf`;
+  const pfx = getAdminDomainBrand().prefix;
+  const filename = sortedList.length === 1 ? `${pfx}-slip-${sortedList[0].id}.pdf` : `${pfx}-slips-${sortedList.length}-orders-sku-sorted.pdf`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><base href="${origin}/"><title>${filename}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800;900&display=swap"><style id="dynamicSlipStyle">${SLIP_PRINT_CSS}</style><style>
   .top-toolbar { position: sticky; top: 0; left: 0; right: 0; background: #0f172a; color: #ffffff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); z-index: 999999; font-family: 'Inter', 'Hind Siliguri', sans-serif; flex-wrap: wrap; }
   .top-toolbar .info { font-size: 13px; font-weight: 600; color: #cbd5e1; }
@@ -2326,12 +2341,7 @@ function QuickWhatsAppModal() {
 }
 
 function getAdminDefaultStore() {
-  if (typeof window === 'undefined') return 'Store';
-  const h = window.location.hostname.toLowerCase();
-  if (h.includes('secrate')) return 'Secrate';
-  if (h.includes('metrroma') || h.includes('metromaa')) return 'Metrroma';
-  if (h.includes('timingboost') || h.includes('timeboost')) return 'TimeBoost';
-  return 'Store';
+  return getAdminSiteBrand();
 }
 
 function applyAdminSettings(
@@ -2340,7 +2350,14 @@ function applyAdminSettings(
   setBrandIcon: (v: string) => void,
   setBrandLogo: (v: string) => void
 ) {
-  const name = s?.storeName || getAdminDefaultStore();
+  const def = getAdminDomainBrand();
+  let name = s?.storeName || def.name;
+  if (name === 'dot.' || name === 'Dot Store' ||
+      (def.name === 'Secrate' && name.toLowerCase().includes('time')) ||
+      (def.name === 'TimeBoost' && name.toLowerCase().includes('secrate')) ||
+      (def.name === 'METRROMA' && !name.toLowerCase().includes('metr'))) {
+    name = def.name;
+  }
   setStore(name);
   const icon = s?.favicon && !s.favicon.includes('img_mvsqgtsqxzgig') && !s.favicon.includes('img_mvddqd311xu5c') ? s.favicon : '';
   const logo = s?.logo && !s.logo.includes('img_mvsqgtsqxzgig') && !s.logo.includes('img_mvddqd311xu5c') ? s.logo : '';
@@ -7699,10 +7716,11 @@ function OrdersAdmin({
   useEffect(() => {
     const handleSync = () => syncAllCouriers();
     const handleExport = () => {
+      const pfx = getAdminDomainBrand().prefix;
       if (pickedOrders.length > 0) {
-        exportCSV(pickedOrders, prodMap, landingMap, `secrate-selected-${pickedOrders.length}-orders`);
+        exportCSV(pickedOrders, prodMap, landingMap, `${pfx}-selected-${pickedOrders.length}-orders`);
       } else {
-        exportCSV(shown, prodMap, landingMap, filter !== 'all' ? `secrate-${filter}-orders` : 'secrate-orders');
+        exportCSV(shown, prodMap, landingMap, filter !== 'all' ? `${pfx}-${filter}-orders` : `${pfx}-orders`);
       }
     };
     const handleImport = () => setShowImportModal(true);
@@ -8183,7 +8201,7 @@ function OrdersAdmin({
             </select></label>
           </div>
           <div className="sa-bulk-output-actions" aria-label="Export and print selected orders">
-            <button type="button" className="sa-bulk-action export" onClick={() => exportCSV(pickedOrders, prodMap, landingMap, `secrate-selected-${pickedOrders.length}-orders`)} title="Download selected orders as CSV">↓ <span>{adminTranslate("Export CSV")}</span><small>{pickedOrders.length}</small></button>
+            <button type="button" className="sa-bulk-action export" onClick={() => exportCSV(pickedOrders, prodMap, landingMap, `${getAdminDomainBrand().prefix}-selected-${pickedOrders.length}-orders`)} title="Download selected orders as CSV">↓ <span>{adminTranslate("Export CSV")}</span><small>{pickedOrders.length}</small></button>
             <button type="button" className="sa-bulk-action pdf" onClick={() => handleSafePrint(pickedOrders, 'pdf')} title="Download delivery slips as PDF">▤ <span>Download PDF</span></button>
             <button type="button" className="sa-bulk-action" onClick={() => handleSafePrint(pickedOrders, 'slips')}>▤ <span>{adminTranslate("Print slips")}</span></button>
             <button type="button" className="sa-bulk-action" onClick={() => handleSafePrint(pickedOrders, 'invoices')}>▤ <span>{adminTranslate("Print invoices")}</span></button>
@@ -10294,11 +10312,12 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
 
   const sendWhatsAppTemplate = (type: 'confirm' | 'missed' | 'address') => {
     setShowWhatsAppTemplates(false);
+    const domainBrand = getAdminDomainBrand();
     let msg = '';
     if (type === 'confirm') {
-      msg = `আসসালামু আলাইকুম ${custName ? `${custName} স্যার/ম্যাম` : 'স্যার/ম্যাম'}! secrate.shop থেকে আপনার অর্ডার #${String(o.orderNumber || o.id).replace(/^DOT-/i, '')} নিশ্চিত করা হয়েছে।\n\nপণ্য: ${items[0]?.name || 'অর্ডারকৃত পণ্য'} ${items[0]?.qty ? `(${items[0].qty}টি)` : ''}\nমোট মূল্য: ৳${grandTotal} (ক্যাশ অন ডেলিভারি)\nডেলিভারি ঠিকানা: ${custAddress}\n\nআগামী ২-৩ কর্মদিবসের মধ্যে ডেলিভারি পেয়ে যাবেন। ধন্যবাদ!`;
+      msg = `আসসালামু আলাইকুম ${custName ? `${custName} স্যার/ম্যাম` : 'স্যার/ম্যাম'}! ${domainBrand.domain} থেকে আপনার অর্ডার #${String(o.orderNumber || o.id).replace(/^DOT-/i, '')} নিশ্চিত করা হয়েছে।\n\nপণ্য: ${items[0]?.name || 'অর্ডারকৃত পণ্য'} ${items[0]?.qty ? `(${items[0].qty}টি)` : ''}\nমোট মূল্য: ৳${grandTotal} (ক্যাশ অন ডেলিভারি)\nডেলিভারি ঠিকানা: ${custAddress}\n\nআগামী ২-৩ কর্মদিবসের মধ্যে ডেলিভারি পেয়ে যাবেন। ধন্যবাদ!`;
     } else if (type === 'missed') {
-      msg = `আসসালামু আলাইকুম ${custName ? `${custName} স্যার/ম্যাম` : 'স্যার/ম্যাম'}! secrate.shop থেকে আপনার অর্ডারের জন্য কল দেওয়া হয়েছিল কিন্তু আপনাকে ফোনে পাওয়া যায়নি।\n\nঅর্ডারটি ডেলিভারি পেতে চাইলে অনুগ্রহ করে এই মেসেজে 'হ্যাঁ' লিখে রিপ্লাই দিন অথবা আমাদের সাথে যোগাযোগ করুন। ধন্যবাদ!`;
+      msg = `আসসালামু আলাইকুম ${custName ? `${custName} স্যার/ম্যাম` : 'স্যার/ম্যাম'}! ${domainBrand.domain} থেকে আপনার অর্ডারের জন্য কল দেওয়া হয়েছিল কিন্তু আপনাকে ফোনে পাওয়া যায়নি।\n\nঅর্ডারটি ডেলিভারি পেতে চাইলে অনুগ্রহ করে এই মেসেজে 'হ্যাঁ' লিখে রিপ্লাই দিন অথবা আমাদের সাথে যোগাযোগ করুন। ধন্যবাদ!`;
     } else if (type === 'address') {
       msg = `আসসালামু আলাইকুম ${custName ? `${custName} স্যার/ম্যাম` : 'স্যার/ম্যাম'}! আপনার অর্ডারের পার্সেল দ্রুত পৌঁছাতে অনুগ্রহ করে আপনার পূর্ণাঙ্গ ঠিকানা, থানা, জেলা ও নিকটস্থ পরিচিত স্থান লিখে জানান। ধন্যবাদ!`;
     }
@@ -10505,7 +10524,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
             onClick={() => {
               const pm: Record<string, any> = {};
               (Array.isArray(allProducts) ? allProducts : []).forEach((p) => { if (p?.id) pm[p.id] = p; });
-              exportCSV([o], pm, undefined, `secrate-order-${o.id}`);
+              exportCSV([o], pm, undefined, `${getAdminDomainBrand().prefix}-order-${o.id}`);
             }}
             title="Download CSV for this order"
             style={{ height: 32, padding: '0 12px', borderRadius: 7 }}
@@ -17341,7 +17360,7 @@ function SettingsAdmin({ initialTab = 'store' }: { initialTab?: 'brand' | 'slide
                 <div style={{ textAlign: 'center', color: '#64748b' }}>
                   <div style={{ fontSize: 24, marginBottom: 4 }}>🖼️</div>
                   <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>No logo image uploaded yet</div>
-                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>Storefront displays styled text: <strong>{f.storeName || 'TimeBoost'}</strong></div>
+                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>Storefront displays styled text: <strong>{f.storeName || getAdminDefaultStore()}</strong></div>
                 </div>
               )}
             </div>
@@ -17473,7 +17492,7 @@ function SettingsAdmin({ initialTab = 'store' }: { initialTab?: 'brand' | 'slide
                   <span style={{ fontSize: 14 }}>🌐</span>
                 )}
                 <span style={{ fontSize: 12, color: '#e2e8f0', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {f.siteTitle || `${f.storeName || 'TimeBoost'} — Online Store`}
+                  {f.siteTitle || `${f.storeName || getAdminDefaultStore()} — Online Store`}
                 </span>
                 <span style={{ color: '#71717a', fontSize: 11, marginLeft: 'auto' }}>×</span>
               </div>
@@ -20545,17 +20564,17 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
           {(ig.email.provider || 'resend') === 'resend' ? (
             <>
               <label style={{ gridColumn: '1 / -1' }}>Resend API Key<input type="password" value={ig.email.resendApiKey || ''} onChange={(e) => setEmail('resendApiKey', e.target.value)} placeholder="re_..." /></label>
-              <label>From Name<input value={ig.email.fromName || ''} onChange={(e) => setEmail('fromName', e.target.value)} placeholder="TimeBoost" /></label>
-              <label>From Email<input value={ig.email.fromEmail || ''} onChange={(e) => setEmail('fromEmail', e.target.value)} placeholder="admin@timingboost.xyz" /></label>
+              <label>From Name<input value={ig.email.fromName || ''} onChange={(e) => setEmail('fromName', e.target.value)} placeholder={getAdminDefaultStore()} /></label>
+              <label>From Email<input value={ig.email.fromEmail || ''} onChange={(e) => setEmail('fromEmail', e.target.value)} placeholder={`admin@${getAdminDomainBrand().domain}`} /></label>
             </>
           ) : (
             <>
               <label>SMTP host<input value={ig.email.host || ''} onChange={(e) => setEmail('host', e.target.value)} placeholder="smtp.hostinger.com" /></label>
               <label>Port<input value={ig.email.port ?? ''} onChange={(e) => setEmail('port', e.target.value)} placeholder="587" /></label>
-              <label>{adminTranslate("Username")}<input value={ig.email.user || ''} onChange={(e) => setEmail('user', e.target.value)} placeholder="support@timingboost.xyz" /></label>
+              <label>{adminTranslate("Username")}<input value={ig.email.user || ''} onChange={(e) => setEmail('user', e.target.value)} placeholder={`support@${getAdminDomainBrand().domain}`} /></label>
               <label>{adminTranslate("Password")}<input type="password" value={ig.email.pass || ''} onChange={(e) => setEmail('pass', e.target.value)} placeholder={ig.email.hasPass ? 'saved — leave to keep' : ''} /></label>
-              <label>From name<input value={ig.email.fromName || ''} onChange={(e) => setEmail('fromName', e.target.value)} placeholder="TimeBoost" /></label>
-              <label>From email<input value={ig.email.fromEmail || ''} onChange={(e) => setEmail('fromEmail', e.target.value)} placeholder="support@timingboost.xyz" /></label>
+              <label>From name<input value={ig.email.fromName || ''} onChange={(e) => setEmail('fromName', e.target.value)} placeholder={getAdminDefaultStore()} /></label>
+              <label>From email<input value={ig.email.fromEmail || ''} onChange={(e) => setEmail('fromEmail', e.target.value)} placeholder={`support@${getAdminDomainBrand().domain}`} /></label>
               <label className="sa-chk"><input type="checkbox" checked={!!ig.email.secure} onChange={(e) => setEmail('secure', e.target.checked)} /> Use SSL (port 465)</label>
             </>
           )}
@@ -22598,7 +22617,7 @@ function WhatsAppLiveInboxCard({ connected }: { connected: boolean }) {
           <div className="wa-inbox-list-head">
             <div className="wa-user-bar">
               <span className="wa-user-avatar-ring">
-                <WhatsAppInboxAvatar phone="store-owner" name="Secrate" />
+                <WhatsAppInboxAvatar phone="store-owner" name={getAdminDefaultStore()} />
                 <span className="wa-user-avatar-dot" />
               </span>
               <div className="wa-user-info">
@@ -22704,7 +22723,7 @@ function WhatsAppLiveInboxCard({ connected }: { connected: boolean }) {
               })
             )}
           </div>
-          <div className="wa-inbox-list-foot">{adminTranslate("Real-time sync • Secrate Admin")}</div>
+          <div className="wa-inbox-list-foot">{adminTranslate(`Real-time sync • ${getAdminDefaultStore()} Admin`)}</div>
         </aside>
 
         {/* Main Chat Canvas */}
@@ -33550,7 +33569,7 @@ function CustomersAdmin() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `timeboost_customers_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `${getAdminDomainBrand().prefix}_customers_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -35186,7 +35205,7 @@ function StaffAdmin() {
         port: 465,
         secure: true,
         user: smtpGmail.trim(),
-        fromName: 'TimeBoost',
+        fromName: emailCfg?.fromName || getAdminDefaultStore(),
         fromEmail: smtpGmail.trim(),
       };
       if (smtpAppPass.trim()) {

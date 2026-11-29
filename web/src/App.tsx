@@ -24,8 +24,11 @@ function getSiteBrandDefaults() {
 
 function resolveBrandName(storeName?: string | null) {
   const def = getSiteBrandDefaults();
-  if (!storeName || storeName === 'dot.') return def.name;
+  if (!storeName || storeName === 'dot.' || storeName === 'Dot Store') return def.name;
   if (storeName === 'METRROMA' && !def.isMetrroma) return def.name;
+  if (def.name === 'SECRATE' && storeName.toLowerCase().includes('time')) return def.name;
+  if (def.name === 'TimeBoost' && storeName.toLowerCase().includes('secrate')) return def.name;
+  if (def.isMetrroma && !storeName.toLowerCase().includes('metr')) return def.name;
   return storeName;
 }
 
@@ -936,16 +939,7 @@ function SmartWhatsAppChat() {
   const route = useRoute();
   const language = useStoreLanguage();
   const [num, setNum] = useState('');
-  const [brand, setBrand] = useState(() => {
-    const cached = getCachedSettings()?.storeName;
-    if (cached && cached !== 'dot.' && cached !== 'METRROMA') return cached;
-    if (typeof window !== 'undefined') {
-      const h = window.location.hostname.toLowerCase();
-      if (h.includes('secrate')) return 'Secrate';
-      if (h.includes('metrroma')) return 'Metrroma';
-    }
-    return 'TimeBoost';
-  });
+  const [brand, setBrand] = useState(() => resolveBrandName(getCachedSettings()?.storeName));
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [showTooltip, setShowTooltip] = useState(true);
