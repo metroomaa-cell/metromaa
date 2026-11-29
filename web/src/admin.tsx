@@ -4050,20 +4050,10 @@ function Video1OtpVerify({
 }) {
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [activeIdx, setActiveIdx] = useState<number>(0);
-  const [stage, setStage] = useState<'input' | 'floating' | 'imploding' | 'success'>('input');
+  const [isVerified, setIsVerified] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [authResult, setAuthResult] = useState<{ token: string; expiresAt?: number } | null>(null);
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
-
-  const float3DPositions = [
-    { x: -75, y: -45, z: 90, rx: 25, ry: -30 },
-    { x: -28, y: -65, z: 65, rx: -20, ry: 25 },
-    { x: 30, y: -60, z: 95, rx: 30, ry: -25 },
-    { x: 78, y: -40, z: 75, rx: -25, ry: 35 },
-    { x: -45, y: 45, z: 80, rx: 20, ry: 40 },
-    { x: 50, y: 48, z: 90, rx: -30, ry: -30 },
-  ];
 
   const playChime = () => {
     try {
@@ -4088,7 +4078,7 @@ function Video1OtpVerify({
   };
 
   const handleVerify = async (code: string) => {
-    if (code.length !== 6 || busy) return;
+    if (code.length !== 6 || busy || isVerified) return;
     setBusy(true);
     setErr('');
     try {
@@ -4100,26 +4090,17 @@ function Video1OtpVerify({
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'Verification code is invalid');
 
-      setAuthResult({ token: d.token, expiresAt: d.expiresAt });
-
-      // Step 1: 3D Floating Numbers
-      setStage('floating');
+      // Success! Instant feedback and smooth dashboard entry
+      setIsVerified(true);
       playChime();
 
-      // Step 2: Numbers converge & implode into neon green particle orb
-      setTimeout(() => setStage('imploding'), 850);
-
-      // Step 3: Blooms into Success checkmark
-      setTimeout(() => setStage('success'), 1600);
-
-      // Auto-continue after 3.2s
       setTimeout(() => {
         onSuccess(d.token, d.expiresAt);
-      }, 3400);
+      }, 550);
 
     } catch (e: any) {
       setErr(e.message || 'Verification failed');
-      setStage('input');
+      setIsVerified(false);
     } finally {
       setBusy(false);
     }
@@ -4142,6 +4123,7 @@ function Video1OtpVerify({
   };
 
   const onDigitChange = (idx: number, val: string) => {
+    if (isVerified) return;
     const digitsOnly = val.replace(/\D/g, '');
     if (digitsOnly.length > 1) {
       applyCode(digitsOnly);
@@ -4163,6 +4145,7 @@ function Video1OtpVerify({
   };
 
   const onKeyDown = (idx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isVerified) return;
     if (e.key === 'Backspace') {
       if (!digits[idx] && idx > 0) {
         const next = [...digits];
@@ -4194,6 +4177,7 @@ function Video1OtpVerify({
   };
 
   const handlePasteClipboard = async () => {
+    if (isVerified) return;
     let text = '';
     try {
       if (navigator.clipboard && navigator.clipboard.readText) {
@@ -4206,197 +4190,127 @@ function Video1OtpVerify({
     applyCode(text);
   };
 
-  const replay = () => {
-    setStage('floating');
-    playChime();
-    setTimeout(() => setStage('imploding'), 850);
-    setTimeout(() => setStage('success'), 1600);
-  };
-
   return (
     <div className="v1-card">
       <div className="v1-ambient-glow" />
 
-      {stage === 'input' && (
-        <>
-          <div className="v1-badge-pill">
-            <span className="v1-pulse-dot" />
-            <span>{adminTranslate("Two-Step Verification")}</span>
-          </div>
+      <div className="v1-badge-pill">
+        <span className="v1-pulse-dot" />
+        <span>{adminTranslate("Two-Step Verification")}</span>
+      </div>
 
-          <div className="v1-shield-wrapper">
-            <div className="v1-shield-aura" />
-            <div className="v1-shield-ring" />
-            <div className="v1-shield-core">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ width: 28, height: 28 }}>
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                <rect x="9" y="11" width="6" height="5" rx="1" fill="currentColor" fillOpacity="0.2" />
-                <path d="M10 11V9a2 2 0 1 1 4 0v2" />
-              </svg>
-            </div>
-          </div>
-
-          <h2 className="v1-title">{adminTranslate("Enter Verification Code")}</h2>
-          <p className="v1-subtitle">
-            We've sent a 6-digit security code to
-            <span className="v1-email-tag">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 13, height: 13 }}>
-                <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
-                <polyline points="22,6 12,13 2,6" />
-              </svg>
-              {maskedEmail}
-            </span>
-          </p>
-
-          <div className="v1-inputs-wrap" onPaste={onPaste}>
-            {digits.map((d, i) => (
-              <Fragment key={i}>
-                {i === 3 && <div className="v1-inputs-divider" aria-hidden="true" />}
-                <div
-                  className={'v1-digit-box' + (activeIdx === i ? ' active' : '') + (d ? ' filled' : '')}
-                  onClick={() => {
-                    setActiveIdx(i);
-                    inputRefs.current[i]?.focus();
-                  }}
-                >
-                  <input
-                    ref={(el) => (inputRefs.current[i] = el)}
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    autoComplete={i === 0 ? 'one-time-code' : 'off'}
-                    value={d}
-                    autoFocus={i === 0}
-                    onFocus={() => setActiveIdx(i)}
-                    onChange={(e) => onDigitChange(i, e.target.value)}
-                    onKeyDown={(e) => onKeyDown(i, e)}
-                    onPaste={onPaste}
-                  />
-                  <span className="v1-digit-num">{d}</span>
-                  {activeIdx === i && !d && <span className="v1-caret" />}
-                </div>
-              </Fragment>
-            ))}
-          </div>
-
-          <div className="v1-quick-actions">
-            <button type="button" className="v1-paste-btn" onClick={handlePasteClipboard}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
-                <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-              </svg>
-              Paste code
-            </button>
-          </div>
-
-          {err && <div className="err2 v1-error-shake" style={{ marginBottom: 14 }}>{err}</div>}
-
-          <button
-            className="v1-verify-btn"
-            disabled={busy || digits.join('').length !== 6}
-            onClick={() => handleVerify(digits.join(''))}
-          >
-            {busy ? (
-              <span className="v1-spinner-label">
-                <span className="v1-btn-spinner" /> Verifying…
-              </span>
-            ) : (
-              <span>{adminTranslate("Verify & Continue →")}</span>
-            )}
-          </button>
-
-          <div className="v1-footer-row">
-            <a className="v1-back-link" onClick={onBack}>
-              ← Back to login
-            </a>
-            <div className="v1-resend-wrap">
-              {countdown > 0 ? (
-                <span className="v1-timer-badge">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
-                    <circle cx="12" cy="12" r="10" />
-                    <polyline points="12 6 12 12 16 14" />
-                  </svg>
-                  Resend in {countdown}s
-                </span>
-              ) : (
-                <button type="button" className="v1-resend-active-btn" onClick={onResend}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
-                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-                  </svg>
-                  Resend code
-                </button>
-              )}
-            </div>
-          </div>
-        </>
-      )}
-
-      {(stage === 'floating' || stage === 'imploding') && (
-        <div className="v1-arena-3d">
-          {digits.map((d, i) => {
-            const pos = float3DPositions[i] || { x: 0, y: 0, z: 0, rx: 0, ry: 0 };
-            return (
-              <span
-                key={i}
-                className={'v1-float-num' + (stage === 'imploding' ? ' imploding' : '')}
-                style={{
-                  transform: stage === 'floating'
-                    ? `translate3d(${pos.x}px, ${pos.y}px, ${pos.z}px) rotateX(${pos.rx}deg) rotateY(${pos.ry}deg)`
-                    : 'translate3d(0, 0, 0) scale(0)',
-                }}
-              >
-                {d || '•'}
-              </span>
-            );
-          })}
-
-          {stage === 'imploding' && (
-            <div className="v1-orb-wrapper">
-              <div className="v1-orb-core" />
-              <div className="v1-orb-ring-1" />
-              <div className="v1-orb-ring-2" />
-            </div>
-          )}
+      <div className="v1-shield-wrapper">
+        <div className="v1-shield-aura" />
+        <div className="v1-shield-ring" />
+        <div className="v1-shield-core">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ width: 28, height: 28 }}>
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <rect x="9" y="11" width="6" height="5" rx="1" fill="currentColor" fillOpacity="0.2" />
+            <path d="M10 11V9a2 2 0 1 1 4 0v2" />
+          </svg>
         </div>
-      )}
+      </div>
 
-      {stage === 'success' && (
-        <div className="v1-success-wrap">
-          <div className="v1-icon-card">
-            <svg className="v1-sparkle sp1" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0L14.59 9.41L24 12L14.59 14.59L12 24L9.41 14.59L0 12L9.41 9.41L12 0Z"/></svg>
-            <svg className="v1-sparkle sp2" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0L14.59 9.41L24 12L14.59 14.59L12 24L9.41 14.59L0 12L9.41 9.41L12 0Z"/></svg>
-            <svg className="v1-sparkle sp3" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0L14.59 9.41L24 12L14.59 14.59L12 24L9.41 14.59L0 12L9.41 9.41L12 0Z"/></svg>
-            <svg className="v1-sparkle sp4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0L14.59 9.41L24 12L14.59 14.59L12 24L9.41 14.59L0 12L9.41 9.41L12 0Z"/></svg>
-            <svg viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" style={{ width: 34, height: 34 }}>
-              <polyline points="20 6 9 17 4 12" style={{ strokeDasharray: 40, animation: 'v1CheckDraw 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards' }} />
-            </svg>
-          </div>
+      <h2 className="v1-title">{adminTranslate("Enter Verification Code")}</h2>
+      <p className="v1-subtitle">
+        We've sent a 6-digit security code to
+        <span className="v1-email-tag">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 13, height: 13 }}>
+            <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+            <polyline points="22,6 12,13 2,6" />
+          </svg>
+          {maskedEmail}
+        </span>
+      </p>
 
-          <h2 className="v1-title" style={{ fontSize: 21 }}>{adminTranslate("Verified successfully")}</h2>
-          <p className="v1-subtitle" style={{ margin: '0 0 10px' }}>Your identity has been verified.</p>
-
-          <div className="v1-badge">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" style={{ width: 15, height: 15 }}>
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-            </svg>
-            Verified and secure
-          </div>
-
-          <button
-            className="v1-continue-btn"
+      {/* 6 Clean, Minimal, Symmetrical Code Input Boxes */}
+      <div className="v1-inputs-wrap" onPaste={onPaste}>
+        {digits.map((d, i) => (
+          <div
+            key={i}
+            className={'v1-digit-box' + (isVerified ? ' verified-box' : activeIdx === i ? ' active' : '') + (d ? ' filled' : '')}
             onClick={() => {
-              if (authResult) onSuccess(authResult.token, authResult.expiresAt);
+              if (isVerified) return;
+              setActiveIdx(i);
+              inputRefs.current[i]?.focus();
             }}
           >
-            Continue
-          </button>
+            <input
+              ref={(el) => (inputRefs.current[i] = el)}
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              disabled={isVerified}
+              autoComplete={i === 0 ? 'one-time-code' : 'off'}
+              value={d}
+              autoFocus={i === 0}
+              onFocus={() => setActiveIdx(i)}
+              onChange={(e) => onDigitChange(i, e.target.value)}
+              onKeyDown={(e) => onKeyDown(i, e)}
+              onPaste={onPaste}
+            />
+            <span className="v1-digit-num">{d}</span>
+            {activeIdx === i && !d && !isVerified && <span className="v1-caret" />}
+          </div>
+        ))}
+      </div>
 
-          <button className="v1-replay-btn" onClick={replay}>
-            REPLAY ANIMATION
-          </button>
+      <div className="v1-quick-actions">
+        <button type="button" className="v1-paste-btn" onClick={handlePasteClipboard} disabled={isVerified}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
+            <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
+            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+          </svg>
+          Paste code
+        </button>
+      </div>
+
+      {err && <div className="err2 v1-error-shake" style={{ marginBottom: 14 }}>{err}</div>}
+
+      <button
+        className={'v1-verify-btn' + (isVerified ? ' verified' : '')}
+        disabled={busy || digits.join('').length !== 6 || isVerified}
+        onClick={() => handleVerify(digits.join(''))}
+      >
+        {isVerified ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" style={{ width: 18, height: 18 }}>
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+            Verified! Redirecting…
+          </span>
+        ) : busy ? (
+          <span className="v1-spinner-label">
+            <span className="v1-btn-spinner" /> Verifying…
+          </span>
+        ) : (
+          <span>{adminTranslate("Verify & Continue →")}</span>
+        )}
+      </button>
+
+      <div className="v1-footer-row">
+        <a className="v1-back-link" onClick={onBack}>
+          ← Back to login
+        </a>
+        <div className="v1-resend-wrap">
+          {countdown > 0 ? (
+            <span className="v1-timer-badge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+              Resend in {countdown}s
+            </span>
+          ) : (
+            <button type="button" className="v1-resend-active-btn" onClick={onResend} disabled={isVerified}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
+                <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
+              </svg>
+              Resend code
+            </button>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
