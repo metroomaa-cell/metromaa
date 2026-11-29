@@ -1521,19 +1521,23 @@ function renderSecurityOtpHtml({ storeName, title, subtitle, otp, userName, user
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#ffffff;border-radius:8px;border:1px solid #dadde1;box-shadow:0 1px 3px rgba(0,0,0,0.08);overflow:hidden;text-align:left;">
           <tr>
             <td style="padding:36px 36px 30px;">
-              <!-- Meta/Facebook Style Header -->
+              <!-- Store Brand Style Header -->
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:20px;">
                 <tr>
                   <td style="vertical-align:middle;">
-                    <div style="font-size:21px;font-weight:700;color:#1877f2;letter-spacing:-0.02em;display:inline-flex;align-items:center;gap:8px;">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="#1877f2" style="display:inline-block;vertical-align:middle;margin-right:6px;">
-                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15h-2v-6h2v6zm4 0h-2v-6h2v6zm-2-8c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/>
-                      </svg>
-                      <span>Please verify your email address</span>
-                    </div>
+                    <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td style="vertical-align:middle;padding-right:12px;">
+                          <img src="cid:store_emblem" alt="${brandName}" width="32" height="32" style="display:block;width:32px;height:32px;border-radius:8px;object-fit:contain;" />
+                        </td>
+                        <td style="vertical-align:middle;">
+                          <span style="font-size:21px;font-weight:700;color:#7c3aed;letter-spacing:-0.02em;">Please verify your email address</span>
+                        </td>
+                      </tr>
+                    </table>
                   </td>
                   <td align="right" style="vertical-align:middle;">
-                    <span style="font-size:14px;font-weight:700;color:#4b4f56;letter-spacing:0.5px;">${brandName}</span>
+                    <span style="font-size:14px;font-weight:800;color:#1c1e21;letter-spacing:0.5px;">${brandName}</span>
                   </td>
                 </tr>
               </table>
@@ -1567,7 +1571,7 @@ function renderSecurityOtpHtml({ storeName, title, subtitle, otp, userName, user
 
               <!-- Footer -->
               <p style="margin:0 0 6px;font-size:12px;color:#65676b;line-height:1.4;">
-                This message was sent to <a href="mailto:${userEmail}" style="color:#1877f2;text-decoration:none;">${userEmail}</a> at your request.
+                This message was sent to <a href="mailto:${userEmail}" style="color:#7c3aed;text-decoration:none;">${userEmail}</a> at your request.
               </p>
               <p style="margin:0;font-size:11px;color:#8a8d91;line-height:1.4;">
                 ${brandName}, Attention: Security & Verification Support.<br>
@@ -3469,6 +3473,9 @@ async function sendEmail(to, subject, html, opts = {}) {
           join(UPLOADS, filename),
           join(__dir, 'uploads', filename),
           join(__dir, '..', 'uploads', filename),
+          '/var/www/dot/uploads/' + filename,
+          '/var/www/secrate/uploads/' + filename,
+          join(process.cwd(), 'uploads', filename),
         ];
         return candidates.find((p) => existsSync(p)) || null;
       };
