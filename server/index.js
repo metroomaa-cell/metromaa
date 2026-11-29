@@ -23,7 +23,7 @@ try {
   GoogleGenAI = _genai.GoogleGenAI;
 } catch (_) {}
 try { dns.setDefaultResultOrder('ipv4first'); } catch {}
-import { getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome } from './store.js';
+import { getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
 import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq } from './whatsapp_ai_agent.js';
@@ -2909,6 +2909,137 @@ app.put('/api/landings/:id', adminAuth, requireRole('owner', 'manager'), (req, r
 app.delete('/api/landings/:id', adminAuth, requireRole('owner', 'manager'), (req, res) => {
   if (!deleteLanding(req.params.id)) return res.status(404).json({ error: 'Landing page not found' });
   res.json({ ok: true });
+});
+
+// ---- Internal Staff & Admin Team Messenger ----
+app.get('/api/staff-chat/messages', adminAuth, (req, res) => {
+  try {
+    const channel = req.query.channel || 'general';
+    const since = Number(req.query.since) || 0;
+    const limit = Number(req.query.limit) || 80;
+    const username = req.admin?.username || 'owner';
+
+    const result = getStaffChatMessages({ channel, since, limit, username });
+
+    const mon = getStaffMonitoringData('today');
+    const users = getUsers() || [];
+    const activeStaff = [
+      { username: 'owner', name: 'Owner', role: 'owner', online: true },
+      ...users.map((u) => {
+        const monUser = (mon.staff || []).find((s) => s.username === u.username);
+        const isOnline = monUser
+          ? monUser.status === 'active' || (Date.now() - new Date(monUser.lastActive || 0).getTime() < 5 * 60 * 1000)
+          : false;
+        return {
+          username: u.username,
+          name: u.name || u.username,
+          role: u.role || 'staff',
+          online: isOnline,
+        };
+      }),
+    ];
+
+    res.json({
+      ...result,
+      activeStaff,
+      currentUser: {
+        username: req.admin?.username || 'owner',
+        name: req.admin?.name || req.admin?.username || 'Owner',
+        role: req.admin?.role || 'owner',
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/staff-chat/messages', adminAuth, (req, res) => {
+  try {
+    const { text, channel = 'general', mentions = [] } = req.body || {};
+    if (!text || !String(text).trim()) {
+      return res.status(400).json({ error: 'Message text cannot be empty' });
+    }
+
+    const sender = {
+      username: req.admin?.username || 'owner',
+      name: req.admin?.name || req.admin?.username || 'Owner',
+      role: req.admin?.role || 'owner',
+    };
+
+    const msg = addStaffChatMessage({ sender, text, channel, mentions });
+
+    if (msg && Array.isArray(msg.mentions) && msg.mentions.length > 0) {
+      const myUsername = (req.admin?.username || 'owner').toLowerCase();
+      const users = getUsers() || [];
+      const allKnownUsers = ['owner', ...users.map((u) => u.username.toLowerCase())];
+
+      for (const rawM of msg.mentions) {
+        const m = rawM.toLowerCase();
+        if (m === myUsername) continue;
+        if (m === 'all' || m === 'everyone') {
+          for (const u of allKnownUsers) {
+            if (u !== myUsername) {
+              addStaffNotification({
+                targetUsername: u,
+                type: 'chat_mention',
+                title: `💬 @${sender.name} mentioned everyone in Team Chat`,
+                message: msg.text.slice(0, 100),
+                channel: msg.channel,
+              });
+            }
+          }
+        } else if (allKnownUsers.includes(m)) {
+          addStaffNotification({
+            targetUsername: m,
+            type: 'chat_mention',
+            title: `💬 @${sender.name} mentioned you in Team Chat`,
+            message: msg.text.slice(0, 100),
+            channel: msg.channel,
+          });
+        }
+      }
+    }
+
+    res.json({ success: true, message: msg });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/staff-chat/read', adminAuth, (req, res) => {
+  try {
+    const { channel = 'general', upToEpoch = Date.now() } = req.body || {};
+    const username = req.admin?.username || 'owner';
+    const result = markStaffChatRead({ username, channel, upToEpoch });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/staff-chat/members', adminAuth, (_req, res) => {
+  try {
+    const mon = getStaffMonitoringData('today');
+    const users = getUsers() || [];
+    const members = [
+      { username: 'owner', name: 'Owner', role: 'owner', online: true },
+      ...users.map((u) => {
+        const monUser = (mon.staff || []).find((s) => s.username === u.username);
+        const isOnline = monUser
+          ? monUser.status === 'active' || (Date.now() - new Date(monUser.lastActive || 0).getTime() < 5 * 60 * 1000)
+          : false;
+        return {
+          username: u.username,
+          name: u.name || u.username,
+          role: u.role || 'staff',
+          online: isOnline,
+        };
+      }),
+    ];
+    res.json({ members });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ---- IP Telephony, Call Logs & Voice Audit ----

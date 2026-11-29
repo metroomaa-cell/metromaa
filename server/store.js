@@ -3571,3 +3571,162 @@ export function clearAllCustomMailAddresses() {
   saveCustomMailAddresses([]);
   return { ok: true, list: [] };
 }
+
+// ==========================================
+// INTERNAL STAFF & ADMIN TEAM MESSENGER
+// ==========================================
+const STAFF_CHAT_FILE = join(EXTERNAL_DIR, 'staff_chat.json');
+
+export function getStaffChatMessages({ channel = 'general', since = 0, limit = 80, username = '' } = {}) {
+  let list = [];
+  try {
+    if (existsSync(STAFF_CHAT_FILE)) {
+      list = JSON.parse(readFileSync(STAFF_CHAT_FILE, 'utf8'));
+    }
+  } catch (_) { list = []; }
+  if (!Array.isArray(list)) list = [];
+
+  let filtered = list;
+  if (channel && channel !== 'all') {
+    if (channel.startsWith('dm:')) {
+      const parts = channel.split(':').slice(1);
+      filtered = list.filter((m) => {
+        if (!m.channel || !m.channel.startsWith('dm:')) return false;
+        const mParts = m.channel.split(':').slice(1);
+        return parts.length === 2 && mParts.includes(parts[0]) && mParts.includes(parts[1]);
+      });
+    } else {
+      filtered = list.filter((m) => (m.channel || 'general') === channel);
+    }
+  }
+
+  if (since > 0) {
+    filtered = filtered.filter((m) => (Number(m.createdAtEpoch) || 0) > since);
+  }
+
+  let unreadCount = 0;
+  let unreadMentions = 0;
+  if (username) {
+    const uLower = username.toLowerCase();
+    for (const msg of list) {
+      if (msg.sender?.username?.toLowerCase() === uLower) continue;
+      const read = Array.isArray(msg.readBy) && msg.readBy.some((r) => r.toLowerCase() === uLower);
+      if (!read) {
+        if (msg.channel?.startsWith('dm:')) {
+          const dmUsers = msg.channel.split(':').slice(1).map((x) => x.toLowerCase());
+          if (!dmUsers.includes(uLower)) continue;
+        }
+        unreadCount++;
+        const mentions = (msg.mentions || []).map((m) => String(m).toLowerCase());
+        if (mentions.includes(uLower) || mentions.includes('all') || mentions.includes('everyone')) {
+          unreadMentions++;
+        }
+      }
+    }
+  }
+
+  const sorted = filtered.sort((a, b) => (Number(a.createdAtEpoch) || 0) - (Number(b.createdAtEpoch) || 0));
+  const paged = sorted.slice(-Math.min(limit, 200));
+
+  return {
+    messages: paged,
+    unreadCount,
+    unreadMentions,
+    total: list.length,
+    serverTime: Date.now()
+  };
+}
+
+export function addStaffChatMessage({ sender, text, channel = 'general', mentions = [] }) {
+  let list = [];
+  try {
+    if (existsSync(STAFF_CHAT_FILE)) {
+      list = JSON.parse(readFileSync(STAFF_CHAT_FILE, 'utf8'));
+    }
+  } catch (_) { list = []; }
+  if (!Array.isArray(list)) list = [];
+
+  const cleanText = String(text || '').trim().slice(0, 3000);
+  if (!cleanText) return null;
+
+  let normalizedChannel = channel || 'general';
+  if (normalizedChannel.startsWith('dm:')) {
+    const parts = normalizedChannel.split(':').slice(1).sort();
+    normalizedChannel = 'dm:' + parts.join(':');
+  }
+
+  const detectedMentions = new Set((mentions || []).map((m) => String(m).toLowerCase().replace(/^@/, '')));
+  const mentionMatches = cleanText.match(/@([a-zA-Z0-9_\u0980-\u09FF-]+)/g) || [];
+  for (const m of mentionMatches) {
+    detectedMentions.add(m.slice(1).toLowerCase());
+  }
+
+  const nowEpoch = Date.now();
+  const message = {
+    id: 'msg_' + nowEpoch.toString(36) + '_' + Math.random().toString(36).slice(2, 7),
+    channel: normalizedChannel,
+    sender: {
+      username: String(sender?.username || 'staff').slice(0, 50),
+      name: String(sender?.name || sender?.username || 'Staff').slice(0, 80),
+      role: String(sender?.role || 'staff').slice(0, 30)
+    },
+    text: cleanText,
+    mentions: Array.from(detectedMentions),
+    createdAt: new Date(nowEpoch).toISOString(),
+    createdAtEpoch: nowEpoch,
+    readBy: [String(sender?.username || 'staff')]
+  };
+
+  list.push(message);
+  if (list.length > 2000) {
+    list = list.slice(-2000);
+  }
+
+  try {
+    writeFileSync(STAFF_CHAT_FILE, JSON.stringify(list, null, 2));
+  } catch (err) {
+    console.error('[StaffChat] Error saving message:', err.message);
+  }
+
+  return message;
+}
+
+export function markStaffChatRead({ username, channel = 'general', upToEpoch = Date.now() }) {
+  if (!username) return { ok: false };
+  let list = [];
+  try {
+    if (existsSync(STAFF_CHAT_FILE)) {
+      list = JSON.parse(readFileSync(STAFF_CHAT_FILE, 'utf8'));
+    }
+  } catch (_) { list = []; }
+  if (!Array.isArray(list) || list.length === 0) return { ok: true, marked: 0 };
+
+  const uLower = username.toLowerCase();
+  let normalizedChannel = channel || 'general';
+  if (normalizedChannel.startsWith('dm:')) {
+    const parts = normalizedChannel.split(':').slice(1).sort();
+    normalizedChannel = 'dm:' + parts.join(':');
+  }
+
+  let marked = 0;
+  for (const m of list) {
+    if (m.channel === normalizedChannel || channel === 'all') {
+      if ((Number(m.createdAtEpoch) || 0) <= upToEpoch) {
+        if (!Array.isArray(m.readBy)) m.readBy = [];
+        if (!m.readBy.some((r) => r.toLowerCase() === uLower)) {
+          m.readBy.push(username);
+          marked++;
+        }
+      }
+    }
+  }
+
+  if (marked > 0) {
+    try {
+      writeFileSync(STAFF_CHAT_FILE, JSON.stringify(list, null, 2));
+    } catch (_) {}
+  }
+
+  return { ok: true, marked };
+}
+

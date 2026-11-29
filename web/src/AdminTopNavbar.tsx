@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { setStoreLanguage } from './language';
+import { StaffChatModal, playTeamChatChime } from './StaffChatModal';
 
 export interface AdminTopNavbarProps {
   searchQuery?: string;
@@ -225,10 +226,39 @@ export function AdminTopNavbar({
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [messageOpen, setMessageOpen] = useState(false);
+  const [staffChatOpen, setStaffChatOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [unreadMentions, setUnreadMentions] = useState(0);
   const profileRef = useRef<HTMLDivElement>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
   const messageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchChatUnread = async () => {
+      try {
+        const tok = localStorage.getItem('dot_admin') || '';
+        if (!tok) return;
+        const res = await fetch('/api/staff-chat/messages?limit=1', {
+          headers: { 'Authorization': `Bearer ${tok}`, 'x-admin-token': tok },
+        });
+        if (!res.ok || !mounted) return;
+        const data = await res.json();
+        const unread = Number(data.unreadCount) || 0;
+        const mentions = Number(data.unreadMentions) || 0;
+        setUnreadChatCount(unread);
+        setUnreadMentions(mentions);
+      } catch (_) {}
+    };
+
+    fetchChatUnread();
+    const interval = setInterval(fetchChatUnread, staffChatOpen ? 12000 : 6000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, [staffChatOpen]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -529,46 +559,39 @@ export function AdminTopNavbar({
           )}
         </div>
 
-        {/* Feedback / Support */}
-        <div className="sa-nav-dropdown-wrap" ref={feedbackRef} style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className="sa-nav-icon-btn"
-            onClick={() => setFeedbackOpen((v) => !v)}
-            title="Feedback & Support"
-          >
-            <svg viewBox="0 0 24 24" width={17} height={17} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-          </button>
-          {feedbackOpen && (
-            <div className="sa-nav-dropdown" style={{ width: 280, right: 0 }}>
-              <div style={{ padding: '8px 12px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)', fontWeight: 700, fontSize: 13, color: '#f1f5f9', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span>💬</span>
-                <span>Feedback & Support</span>
-              </div>
-              <div style={{ padding: '12px', fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.5 }}>
-                <p style={{ margin: '0 0 10px' }}>সরাসরি সাপোর্ট বা ফিডব্যাকের জন্য আমাদের সাথে যোগাযোগ করুন:</p>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <a
-                    href="https://wa.me/8801884179112"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '7px 10px', background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.25)', color: '#4ade80', borderRadius: 6, textDecoration: 'none', fontSize: 12, fontWeight: 600 }}
-                  >
-                    <span>💬 WhatsApp Support</span>
-                  </a>
-                  <a
-                    href="mailto:support@secrate.shop"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '7px 10px', background: 'rgba(167,139,250,0.12)', border: '1px solid rgba(167,139,250,0.25)', color: '#c4b5fd', borderRadius: 6, textDecoration: 'none', fontSize: 12, fontWeight: 600 }}
-                  >
-                    <span>📧 support@secrate.shop</span>
-                  </a>
-                </div>
-              </div>
-            </div>
+        {/* Internal Team Messenger with Live Unread & Mentions */}
+        <button
+          type="button"
+          className="sa-nav-icon-btn"
+          onClick={() => {
+            setStaffChatOpen(true);
+            setUnreadChatCount(0);
+            setUnreadMentions(0);
+          }}
+          title={
+            adminLanguage === 'en'
+              ? (unreadChatCount > 0 ? `${unreadChatCount} new team messages (${unreadMentions} mentions)` : 'Team Messenger (Staff & Admin Chat)')
+              : (unreadChatCount > 0 ? `${unreadChatCount}টি নতুন টিম মেসেজ (${unreadMentions}টি মেনশন)` : 'টিম মেসেঞ্জার (স্টাফ ও এডমিন চ্যাট)')
+          }
+          style={{ position: 'relative' }}
+        >
+          <svg viewBox="0 0 24 24" width={17} height={17} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          {unreadChatCount > 0 && (
+            <span
+              className="sa-nav-badge"
+              style={{
+                background: unreadMentions > 0 ? 'linear-gradient(135deg, #eab308, #f59e0b)' : 'linear-gradient(135deg, #8b5cf6, #ec4899)',
+                color: unreadMentions > 0 ? '#000' : '#fff',
+                fontWeight: 800,
+                boxShadow: unreadMentions > 0 ? '0 0 8px rgba(234, 179, 8, 0.8)' : '0 0 8px rgba(139, 92, 246, 0.6)',
+              }}
+            >
+              {unreadMentions > 0 ? `@${unreadMentions}` : unreadChatCount > 9 ? '9+' : unreadChatCount}
+            </span>
           )}
-        </div>
+        </button>
 
         {/* Notification Bell with Badge */}
         <button
@@ -701,6 +724,18 @@ export function AdminTopNavbar({
           )}
         </div>
       </div>
+
+      {/* Internal Staff & Admin Team Messenger Modal */}
+      <StaffChatModal
+        isOpen={staffChatOpen}
+        onClose={() => setStaffChatOpen(false)}
+        currentUser={user}
+        adminLanguage={adminLanguage}
+        onOrderClick={(orderId) => {
+          setStaffChatOpen(false);
+          window.dispatchEvent(new CustomEvent('orders-set-search', { detail: orderId }));
+        }}
+      />
     </header>
   );
 }
