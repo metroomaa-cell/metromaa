@@ -229,10 +229,23 @@ export function AdminTopNavbar({
   const [staffChatOpen, setStaffChatOpen] = useState(false);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [unreadMentions, setUnreadMentions] = useState(0);
+  const [incomingToastMsg, setIncomingToastMsg] = useState<any>(null);
+  const lastSeenChatMsgIdRef = useRef<string>('');
   const profileRef = useRef<HTMLDivElement>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
   const messageRef = useRef<HTMLDivElement>(null);
+
+  const myUsername = (user?.username || 'owner').toLowerCase();
+
+  // Request browser notification permission once
+  const requestBrowserNotification = () => {
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    } catch (_) {}
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -249,16 +262,54 @@ export function AdminTopNavbar({
         const mentions = Number(data.unreadMentions) || 0;
         setUnreadChatCount(unread);
         setUnreadMentions(mentions);
+
+        // Check for new incoming message from another staff member
+        if (data.latestMessage && data.latestMessage.id) {
+          const isFromOther = data.latestMessage.sender?.username?.toLowerCase() !== myUsername;
+          if (lastSeenChatMsgIdRef.current && data.latestMessage.id !== lastSeenChatMsgIdRef.current && isFromOther) {
+            const msgMentions = (data.latestMessage.mentions || []).map((m: string) => String(m).toLowerCase());
+            const isMention = msgMentions.includes(myUsername) || msgMentions.includes('all') || msgMentions.includes('everyone');
+
+            // 1. Play audio chime
+            playTeamChatChime(isMention);
+
+            // 2. Trigger floating in-app toast popup if chat is closed
+            if (!staffChatOpen) {
+              setIncomingToastMsg(data.latestMessage);
+            }
+
+            // 3. Trigger native desktop notification
+            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+              try {
+                const title = isMention
+                  ? `🔔 @${data.latestMessage.sender?.name || 'Staff'} mentioned you`
+                  : `💬 ${data.latestMessage.sender?.name || 'Staff'} (Team Chat)`;
+                new Notification(title, {
+                  body: data.latestMessage.text.slice(0, 140),
+                  icon: '/logo_metrroma.png',
+                });
+              } catch (_) {}
+            }
+          }
+          lastSeenChatMsgIdRef.current = data.latestMessage.id;
+        }
       } catch (_) {}
     };
 
     fetchChatUnread();
-    const interval = setInterval(fetchChatUnread, staffChatOpen ? 12000 : 6000);
+    const interval = setInterval(fetchChatUnread, staffChatOpen ? 8000 : 4000);
     return () => {
       mounted = false;
       clearInterval(interval);
     };
-  }, [staffChatOpen]);
+  }, [staffChatOpen, myUsername]);
+
+  // Auto-dismiss floating toast after 7 seconds
+  useEffect(() => {
+    if (!incomingToastMsg) return;
+    const t = setTimeout(() => setIncomingToastMsg(null), 7000);
+    return () => clearTimeout(t);
+  }, [incomingToastMsg]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -564,9 +615,11 @@ export function AdminTopNavbar({
           type="button"
           className="sa-nav-icon-btn"
           onClick={() => {
+            requestBrowserNotification();
             setStaffChatOpen(true);
             setUnreadChatCount(0);
             setUnreadMentions(0);
+            setIncomingToastMsg(null);
           }}
           title={
             adminLanguage === 'en'
@@ -736,6 +789,93 @@ export function AdminTopNavbar({
           window.dispatchEvent(new CustomEvent('orders-set-search', { detail: orderId }));
         }}
       />
+
+      {/* Floating In-App Chat Toast Popup */}
+      {incomingToastMsg && (
+        <div
+          role="alert"
+          onClick={() => {
+            setIncomingToastMsg(null);
+            setStaffChatOpen(true);
+            setUnreadChatCount(0);
+            setUnreadMentions(0);
+          }}
+          style={{
+            position: 'fixed',
+            top: 64,
+            right: 20,
+            zIndex: 99998,
+            maxWidth: 360,
+            background: 'linear-gradient(135deg, #1c1538 0%, #0d0a1a 100%)',
+            border: '1.5px solid #8b5cf6',
+            boxShadow: '0 12px 35px rgba(0,0,0,0.65), 0 0 20px rgba(139, 92, 246, 0.35)',
+            borderRadius: 14,
+            padding: '12px 14px',
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 10,
+            cursor: 'pointer',
+            animation: 'slideInRight 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
+          }}
+        >
+          <div
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              background: 'linear-gradient(135deg, #8b5cf6, #ec4899)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 16,
+              flexShrink: 0,
+            }}
+          >
+            💬
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+              <strong style={{ fontSize: 13, color: '#f8fafc', fontWeight: 700 }}>
+                {incomingToastMsg.sender?.name || incomingToastMsg.sender?.username}
+              </strong>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIncomingToastMsg(null);
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#94a3b8',
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  padding: 2,
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <div
+              style={{
+                fontSize: 12.5,
+                color: '#cbd5e1',
+                lineHeight: 1.4,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {incomingToastMsg.text}
+            </div>
+            <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 10.5, color: '#a78bfa', fontWeight: 600 }}>
+                {adminLanguage === 'en' ? 'Click to open & reply →' : 'ক্লিক করে রিপ্লাই দিন →'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

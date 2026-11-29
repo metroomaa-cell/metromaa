@@ -2968,34 +2968,52 @@ app.post('/api/staff-chat/messages', adminAuth, (req, res) => {
 
     const msg = addStaffChatMessage({ sender, text, channel, mentions });
 
-    if (msg && Array.isArray(msg.mentions) && msg.mentions.length > 0) {
+    if (msg) {
       const myUsername = (req.admin?.username || 'owner').toLowerCase();
       const users = getUsers() || [];
       const allKnownUsers = ['owner', ...users.map((u) => u.username.toLowerCase())];
 
-      for (const rawM of msg.mentions) {
-        const m = rawM.toLowerCase();
-        if (m === myUsername) continue;
-        if (m === 'all' || m === 'everyone') {
-          for (const u of allKnownUsers) {
-            if (u !== myUsername) {
-              addStaffNotification({
-                targetUsername: u,
-                type: 'chat_mention',
-                title: `💬 @${sender.name} mentioned everyone in Team Chat`,
-                message: msg.text.slice(0, 100),
-                channel: msg.channel,
-              });
-            }
-          }
-        } else if (allKnownUsers.includes(m)) {
+      // Direct message notification
+      if (msg.channel && msg.channel.startsWith('dm:')) {
+        const dmUsers = msg.channel.split(':').slice(1).map((x) => x.toLowerCase());
+        const otherUser = dmUsers.find((u) => u !== myUsername);
+        if (otherUser) {
           addStaffNotification({
-            targetUsername: m,
-            type: 'chat_mention',
-            title: `💬 @${sender.name} mentioned you in Team Chat`,
+            targetUsername: otherUser,
+            type: 'chat_dm',
+            title: `💬 New DM from ${sender.name}`,
             message: msg.text.slice(0, 100),
             channel: msg.channel,
           });
+        }
+      }
+
+      // Mentions notification
+      if (Array.isArray(msg.mentions) && msg.mentions.length > 0) {
+        for (const rawM of msg.mentions) {
+          const m = rawM.toLowerCase();
+          if (m === myUsername) continue;
+          if (m === 'all' || m === 'everyone') {
+            for (const u of allKnownUsers) {
+              if (u !== myUsername) {
+                addStaffNotification({
+                  targetUsername: u,
+                  type: 'chat_mention',
+                  title: `💬 @${sender.name} mentioned everyone in Team Chat`,
+                  message: msg.text.slice(0, 100),
+                  channel: msg.channel,
+                });
+              }
+            }
+          } else if (allKnownUsers.includes(m)) {
+            addStaffNotification({
+              targetUsername: m,
+              type: 'chat_mention',
+              title: `💬 @${sender.name} mentioned you in Team Chat`,
+              message: msg.text.slice(0, 100),
+              channel: msg.channel,
+            });
+          }
         }
       }
     }

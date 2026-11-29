@@ -3630,6 +3630,7 @@ export function getStaffChatMessages({ channel = 'general', since = 0, limit = 8
 
   return {
     messages: paged,
+    latestMessage: list[list.length - 1] || null,
     unreadCount,
     unreadMentions,
     total: list.length,
