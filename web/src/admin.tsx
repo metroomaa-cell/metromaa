@@ -4403,7 +4403,7 @@ function Login({ onDone }: { onDone: () => void }) {
   const [mode, setMode] = useState<'login' | 'otp' | 'forgot' | 'reset'>('login');
   const [brand, setBrand] = useState<{ name: string; icon: string }>({ name: getAdminDefaultStore(), icon: '' });
   const [email, setEmail] = useState('');
-  const [u, setU] = useState('owner');
+  const [u, setU] = useState('');
   const [p, setP] = useState('');
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -4536,11 +4536,10 @@ function Login({ onDone }: { onDone: () => void }) {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    📧 {adminTranslate("Registered Email")}
+                    {adminTranslate("Registered Email")}
                   </label>
                   <input
                     type="email"
-                    placeholder="admin@secrate.shop"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     autoComplete="email"
@@ -4549,10 +4548,9 @@ function Login({ onDone }: { onDone: () => void }) {
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    👤 {adminTranslate("Secret Username")}
+                    {adminTranslate("Secret Username")}
                   </label>
                   <input
-                    placeholder="Username (e.g. owner)"
                     value={u}
                     onChange={(e) => setU(e.target.value)}
                     autoComplete="username"
@@ -4561,11 +4559,10 @@ function Login({ onDone }: { onDone: () => void }) {
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    🔑 {adminTranslate("Password")}
+                    {adminTranslate("Password")}
                   </label>
                   <input
                     type="password"
-                    placeholder="••••••••"
                     value={p}
                     onChange={(e) => setP(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && submitLogin()}
@@ -4580,8 +4577,7 @@ function Login({ onDone }: { onDone: () => void }) {
               {err && <div className="err2" style={{ marginBottom: 12 }}>{err}</div>}
               {successMsg && <div style={{ color: '#4ade80', fontSize: 13, marginBottom: 12 }}>{successMsg}</div>}
               <button className="sa-btn full" disabled={busy || !email.trim() || !u.trim() || !p} onClick={submitLogin}>{busy ? 'Authenticating…' : 'Sign in'}</button>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'center', fontSize: 11, color: '#94a3b8', marginTop: 14, background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.2)', padding: '6px 10px', borderRadius: 6 }}>
-                <span>🛡️</span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#94a3b8', marginTop: 14, background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.2)', padding: '6px 10px', borderRadius: 6, textAlign: 'center' }}>
                 <span>Triple-Lock Authentication: Email + Username + Password + Email OTP</span>
               </div>
             </>
