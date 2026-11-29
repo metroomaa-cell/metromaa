@@ -4052,8 +4052,38 @@ function Video1OtpVerify({
   const [activeIdx, setActiveIdx] = useState<number>(0);
   const [isVerified, setIsVerified] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [resending, setResending] = useState(false);
   const [err, setErr] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  const handleResend = async () => {
+    if (resending || isVerified || countdown > 0) return;
+    setResending(true);
+    setErr('');
+    setSuccessMsg('');
+    try {
+      const r = await fetch('/api/admin/resend-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tempToken })
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        if (d.error && (d.error.includes('expired') || d.error.includes('again') || d.error.includes('Session'))) {
+          throw new Error('Verification session expired. Please click "← Back to login" to sign in again.');
+        }
+        throw new Error(d.error || 'Failed to resend code');
+      }
+      setSuccessMsg('✓ A new verification code has been sent to your email!');
+      await onResend();
+      setTimeout(() => setSuccessMsg(''), 5000);
+    } catch (e: any) {
+      setErr(e.message || 'Resend failed. Please click "← Back to login" to sign in again.');
+    } finally {
+      setResending(false);
+    }
+  };
 
   const playChime = () => {
     try {
@@ -4265,6 +4295,22 @@ function Video1OtpVerify({
         </button>
       </div>
 
+      {successMsg && (
+        <div style={{
+          color: '#34d399',
+          fontSize: 13,
+          fontWeight: 600,
+          textAlign: 'center',
+          marginBottom: 14,
+          background: 'rgba(16, 185, 129, 0.12)',
+          border: '1px solid rgba(16, 185, 129, 0.3)',
+          borderRadius: 8,
+          padding: '8px 12px'
+        }}>
+          {successMsg}
+        </div>
+      )}
+
       {err && <div className="err2 v1-error-shake" style={{ marginBottom: 14 }}>{err}</div>}
 
       <button
@@ -4302,11 +4348,24 @@ function Video1OtpVerify({
               Resend in {countdown}s
             </span>
           ) : (
-            <button type="button" className="v1-resend-active-btn" onClick={onResend} disabled={isVerified}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
-                <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-              </svg>
-              Resend code
+            <button
+              type="button"
+              className="v1-resend-active-btn"
+              onClick={handleResend}
+              disabled={isVerified || resending}
+            >
+              {resending ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span className="v1-btn-spinner" style={{ width: 11, height: 11 }} /> Resending…
+                </span>
+              ) : (
+                <>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
+                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
+                  </svg>
+                  Resend code
+                </>
+              )}
             </button>
           )}
         </div>
@@ -4379,17 +4438,7 @@ function Login({ onDone }: { onDone: () => void }) {
 
   // Resend OTP
   const resendOtp = async () => {
-    if (countdown > 0) return;
-    setBusy(true); setErr('');
-    try {
-      const r = await fetch('/api/admin/resend-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tempToken }) });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'Failed to resend code');
-      setCountdown(60);
-      setSuccessMsg('A new verification code has been sent!');
-      setTimeout(() => setSuccessMsg(''), 4000);
-    } catch (e: any) { setErr(e.message || 'Resend failed'); }
-    finally { setBusy(false); }
+    setCountdown(60);
   };
 
   // Forgot password request

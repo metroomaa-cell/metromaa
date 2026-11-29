@@ -1363,6 +1363,32 @@ const ADMIN_SESSIONS_FILE = join(getPersistentDataDirectory(), 'admin_sessions.j
 const sessions = new Map(); // SHA-256 token hash -> { role, name, username, email, expiresAt }
 const pendingOtps = new Map(); // tempToken -> { username, role, name, otp, email, expiresAt }
 const pendingPasswordResets = new Map(); // resetToken -> { username, email, otp, expiresAt }
+const PENDING_OTPS_FILE = join(getPersistentDataDirectory(), 'pending_otps.json');
+
+function persistPendingOtps() {
+  try {
+    const now = Date.now();
+    const valid = {};
+    for (const [k, v] of pendingOtps.entries()) {
+      if (v && v.expiresAt > now) valid[k] = v;
+    }
+    const tempFile = `${PENDING_OTPS_FILE}.${process.pid}.tmp`;
+    writeFileSync(tempFile, JSON.stringify(valid), { mode: 0o600 });
+    renameSync(tempFile, PENDING_OTPS_FILE);
+  } catch (_) {}
+}
+
+function loadPendingOtps() {
+  try {
+    if (!existsSync(PENDING_OTPS_FILE)) return;
+    const data = JSON.parse(readFileSync(PENDING_OTPS_FILE, 'utf8'));
+    const now = Date.now();
+    for (const [k, v] of Object.entries(data)) {
+      if (v && v.expiresAt > now) pendingOtps.set(k, v);
+    }
+    console.log(`[Auth] Restored ${pendingOtps.size} pending OTP session(s).`);
+  } catch (_) {}
+}
 
 function sessionKey(token) {
   return createHash('sha256').update(String(token || '')).digest('hex');
@@ -1472,6 +1498,7 @@ function adminAuth(req, res, next) {
   next();
 }
 loadAdminSessions();
+loadPendingOtps();
 function requireRole(...roles) {
   return (req, res, next) => { if (!req.admin || !roles.includes(req.admin.role)) return res.status(403).json({ error: 'your role cannot do this' }); next(); };
 }
@@ -1773,6 +1800,7 @@ app.post('/api/admin/login', async (req, res) => {
       allowedProducts: Array.isArray(user.allowedProducts) ? user.allowedProducts : [],
       expiresAt: Date.now() + 10 * 60 * 1000 // 10 minutes
     });
+    persistPendingOtps();
 
     return res.json({
       otpRequired: true,
@@ -1824,12 +1852,16 @@ app.post('/api/admin/verify-otp', (req, res) => {
   if (!pending) return res.status(400).json({ error: 'Session expired. Please sign in again.' });
   if (Date.now() > pending.expiresAt) {
     pendingOtps.delete(tempToken);
+  persistPendingOtps();
+    persistPendingOtps();
     return res.status(400).json({ error: 'OTP expired. Please request a new code.' });
   }
   if (String(pending.otp).trim() !== String(otp).trim()) {
     pending.attempts = (pending.attempts || 0) + 1;
     if (pending.attempts >= 5) {
       pendingOtps.delete(tempToken);
+  persistPendingOtps();
+      persistPendingOtps();
       addLoginAudit({
         username: pending.username,
         email: pending.email,
@@ -1865,6 +1897,7 @@ app.post('/api/admin/verify-otp', (req, res) => {
     return res.status(503).json({ error: 'Secure session storage is unavailable. Please contact the store administrator.' });
   }
   pendingOtps.delete(tempToken);
+  persistPendingOtps();
 
   addLoginAudit({
     username: pending.username,
@@ -1961,16 +1994,23 @@ app.get('/api/admin/security/audit-logs', adminAuth, (_req, res) => {
 // 3. Resend OTP
 app.post('/api/admin/resend-otp', async (req, res) => {
   const { tempToken } = req.body || {};
+  console.log(`[Admin OTP Resend] Received resend request for tempToken: ${tempToken ? String(tempToken).slice(0, 8) + '...' : 'none'}`);
   const pending = pendingOtps.get(tempToken);
-  if (!pending) return res.status(400).json({ error: 'Session expired. Please sign in again.' });
+  if (!pending) {
+    console.warn(`[Admin OTP Resend] tempToken not found or session expired.`);
+    return res.status(400).json({ error: 'Session expired. Please click "← Back to login" to sign in again.' });
+  }
   
   const otp = String(Math.floor(100000 + Math.random() * 900000));
   pending.otp = otp;
   pending.expiresAt = Date.now() + 10 * 60 * 1000;
   pendingOtps.set(tempToken, pending);
+  persistPendingOtps();
+
+  console.log(`[Admin Security OTP] Resending new login verification code for ${pending.username} (${pending.email}): ${otp}`);
 
   const st = getSettings();
-  const storeName = (st.storeName && st.storeName !== 'dot.') ? st.storeName : 'TimeBoost';
+  const storeName = (st.storeName && st.storeName !== 'dot.') ? st.storeName : 'Secrate';
 
   const emailRes = await sendSecurityOtpEmail({
     to: pending.email,
@@ -1982,6 +2022,7 @@ app.post('/api/admin/resend-otp', async (req, res) => {
   });
 
   if (!emailRes.ok) {
+    console.error(`[Admin OTP Resend] Failed delivery to ${pending.email}: ${emailRes.error}`);
     return res.status(503).json({
       error: `${pending.email}-এ ভেরিফিকেশন কোড পাঠানো যায়নি (${emailRes.error || 'Email delivery failed'})।`
     });
