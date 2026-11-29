@@ -3731,3 +3731,51 @@ export function markStaffChatRead({ username, channel = 'general', upToEpoch = D
   return { ok: true, marked };
 }
 
+// ==========================================
+// LOGIN SECURITY AUDIT LOGS
+// ==========================================
+const LOGIN_AUDITS_FILE = join(EXTERNAL_DIR, 'login_audits.json');
+
+export function getLoginAudits(limit = 60) {
+  let list = [];
+  try {
+    if (existsSync(LOGIN_AUDITS_FILE)) {
+      list = JSON.parse(readFileSync(LOGIN_AUDITS_FILE, 'utf8'));
+    }
+  } catch (_) { list = []; }
+  if (!Array.isArray(list)) list = [];
+  return list.sort((a, b) => Number(b.epoch || 0) - Number(a.epoch || 0)).slice(0, limit);
+}
+
+export function addLoginAudit(entry = {}) {
+  let list = [];
+  try {
+    if (existsSync(LOGIN_AUDITS_FILE)) {
+      list = JSON.parse(readFileSync(LOGIN_AUDITS_FILE, 'utf8'));
+    }
+  } catch (_) { list = []; }
+  if (!Array.isArray(list)) list = [];
+
+  const now = Date.now();
+  const audit = {
+    id: 'la_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+    epoch: now,
+    at: new Date(now).toISOString(),
+    username: String(entry.username || '').slice(0, 50),
+    email: String(entry.email || '').slice(0, 100),
+    ip: String(entry.ip || '').slice(0, 50),
+    userAgent: String(entry.userAgent || '').slice(0, 200),
+    status: entry.status || 'success',
+    reason: String(entry.reason || '').slice(0, 200)
+  };
+
+  list.unshift(audit);
+  if (list.length > 300) list.length = 300;
+
+  try {
+    writeFileSync(LOGIN_AUDITS_FILE, JSON.stringify(list, null, 2));
+  } catch (_) {}
+  return audit;
+}
+
+

@@ -13,6 +13,7 @@ import { LiveAiCallClient } from './liveAiCall';
 import { AdminBrowserCall } from './WebCall';
 import { AdminTopNavbar } from './AdminTopNavbar';
 import { SecrateAiAssistant } from './SecrateAiAssistant';
+import { AdminSecuritySessionsPanel } from './AdminSecuritySessionsPanel';
 import { SaikaAiAdmin, type SaikaSection } from './SaikaAiAdmin';
 import { EcomDriveDashboard } from './EcomDriveDashboard';
 
@@ -2645,7 +2646,7 @@ export function Admin() {
   const [adsSubTab, setAdsSubTab] = useState<'dashboard' | 'meta' | 'spend' | 'profit' | 'tiktok' | 'google'>('profit');
   const [financeSection, setFinanceSection] = useState<'dashboard' | 'accounts' | 'income' | 'courier' | 'cashflow' | 'assets'>('dashboard');
   const [reportSection, setReportSection] = useState('profit_loss');
-  const [settingsTab, setSettingsTab] = useState<'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout'>('store');
+  const [settingsTab, setSettingsTab] = useState<'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout' | 'security'>('store');
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     const groupForNav: Record<string, string> = {
@@ -2904,7 +2905,7 @@ export function Admin() {
     setMobileMenuOpen(false);
   };
 
-  const navigateSettingsTab = (tab: 'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout', label: string) => {
+  const navigateSettingsTab = (tab: 'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout' | 'security', label: string) => {
     setSettingsTab(tab);
     setActiveSubItem(label);
     setNav('settings');
@@ -3441,6 +3442,7 @@ export function Admin() {
               { id: 'settings', label: 'Storefront Design', action: () => navigateSettingsTab('appearance', 'Storefront Design') },
               { id: 'settings', label: 'Fraud Shield', action: () => navigateSettingsTab('fraud', 'Fraud Shield') },
               { id: 'settings', label: 'Checkout Customizer', action: () => navigateSettingsTab('checkout', 'Checkout Customizer') },
+              { id: 'settings', label: 'Admin Security & Sessions', action: () => navigateSettingsTab('security', 'Admin Security & Sessions') },
             ]
           )}
 
@@ -4400,6 +4402,7 @@ function Video1OtpVerify({
 function Login({ onDone }: { onDone: () => void }) {
   const [mode, setMode] = useState<'login' | 'otp' | 'forgot' | 'reset'>('login');
   const [brand, setBrand] = useState<{ name: string; icon: string }>({ name: getAdminDefaultStore(), icon: '' });
+  const [email, setEmail] = useState('');
   const [u, setU] = useState('owner');
   const [p, setP] = useState('');
   const [otp, setOtp] = useState('');
@@ -4428,11 +4431,15 @@ function Login({ onDone }: { onDone: () => void }) {
     return () => clearInterval(t);
   }, [countdown]);
 
-  // Step 1: Submit username + password
+  // Step 1: Submit email + username + password (Triple-Credential Authentication)
   const submitLogin = async () => {
     setErr(''); setSuccessMsg(''); setBusy(true);
     try {
-      const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }) });
+      const r = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), username: u.trim().toLowerCase(), password: p })
+      });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'Login failed');
       
@@ -4526,15 +4533,57 @@ function Login({ onDone }: { onDone: () => void }) {
           {mode === 'login' && (
             <>
               <p>{adminTranslate("Sign in to manage your store.")}</p>
-              <input placeholder={adminTranslate("Username")} value={u} onChange={(e) => setU(e.target.value)} />
-              <input type="password" placeholder={adminTranslate("Password")} value={p} onChange={(e) => setP(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submitLogin()} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    📧 {adminTranslate("Registered Email")}
+                  </label>
+                  <input
+                    type="email"
+                    placeholder="admin@secrate.shop"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    👤 {adminTranslate("Secret Username")}
+                  </label>
+                  <input
+                    placeholder="Username (e.g. owner)"
+                    value={u}
+                    onChange={(e) => setU(e.target.value)}
+                    autoComplete="username"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    🔑 {adminTranslate("Password")}
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="••••••••"
+                    value={p}
+                    onChange={(e) => setP(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && submitLogin()}
+                    autoComplete="current-password"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '-4px 0 12px' }}>
                 <a style={{ fontSize: 12.5, color: '#8b5cf6', cursor: 'pointer', textDecoration: 'none' }} onClick={() => { setMode('forgot'); setErr(''); setSuccessMsg(''); }}>{adminTranslate("Forgot password?")}</a>
               </div>
               {err && <div className="err2" style={{ marginBottom: 12 }}>{err}</div>}
               {successMsg && <div style={{ color: '#4ade80', fontSize: 13, marginBottom: 12 }}>{successMsg}</div>}
-              <button className="sa-btn full" disabled={busy || !u || !p} onClick={submitLogin}>{busy ? 'Authenticating…' : 'Sign in'}</button>
-              <p style={{ fontSize: 11.5, color: '#64748b', marginTop: 14 }}>🔒 48-hour secure sessions with 2FA email verification</p>
+              <button className="sa-btn full" disabled={busy || !email.trim() || !u.trim() || !p} onClick={submitLogin}>{busy ? 'Authenticating…' : 'Sign in'}</button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'center', fontSize: 11, color: '#94a3b8', marginTop: 14, background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.2)', padding: '6px 10px', borderRadius: 6 }}>
+                <span>🛡️</span>
+                <span>Triple-Lock Authentication: Email + Username + Password + Email OTP</span>
+              </div>
             </>
           )}
 
@@ -16943,13 +16992,14 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
   );
 }
 
-function SettingsAdmin({ initialTab = 'store' }: { initialTab?: 'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout' }) {
+function SettingsAdmin({ initialTab = 'store' }: { initialTab?: 'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout' | 'security' }) {
+  const adminLanguage = useStoreLanguage();
   const [f, setF] = useState<any>(null);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsLoadError, setSettingsLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [tab, setTab] = useState<'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout'>(initialTab || 'store');
+  const [tab, setTab] = useState<'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout' | 'security'>(initialTab || 'store');
 
   useEffect(() => {
     if (initialTab) {
@@ -17262,6 +17312,9 @@ function SettingsAdmin({ initialTab = 'store' }: { initialTab?: 'brand' | 'slide
           </button>
           <button className={tab === 'checkout' ? 'on' : ''} onClick={() => setTab('checkout')}>
             <span>🛒 Checkout Customizer</span>
+          </button>
+          <button className={tab === 'security' ? 'on' : ''} onClick={() => setTab('security')}>
+            <span>🔐 Admin Security & Sessions</span>
           </button>
         </div>
       </div>
@@ -19551,6 +19604,7 @@ function SettingsAdmin({ initialTab = 'store' }: { initialTab?: 'brand' | 'slide
       </div>}
 
       {tab === 'checkout' && <CheckoutCustomizerAdmin f={f} setF={setF} onSwitchTab={setTab} />}
+      {tab === 'security' && <AdminSecuritySessionsPanel adminLanguage={adminLanguage} />}
 
       {/* Slide Add/Edit Modal */}
       {showSlideModal && (

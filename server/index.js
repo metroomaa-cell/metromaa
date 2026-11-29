@@ -23,7 +23,7 @@ try {
   GoogleGenAI = _genai.GoogleGenAI;
 } catch (_) {}
 try { dns.setDefaultResultOrder('ipv4first'); } catch {}
-import { getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead } from './store.js';
+import { getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
 import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq } from './whatsapp_ai_agent.js';
@@ -1650,19 +1650,49 @@ app.post('/api/admin/login', async (req, res) => {
     return res.status(429).json({ error: rateStatus.error });
   }
 
+  const emailInput = String(req.body?.email || '').trim().toLowerCase();
   const u = String(req.body?.username || '').trim().toLowerCase();
   const p = String(req.body?.password || '');
   
+  // Triple-Credential Authentication: Email + Username + Password all strictly required
+  if (!emailInput || !u || !p) {
+    return res.status(400).json({ error: 'All 3 credentials are required: Registered Email, Username, and Password.' });
+  }
+
+  const ownerEmail = getOwnerEmail().toLowerCase();
+  const ownerValidEmails = [
+    ownerEmail,
+    'metroomaa@gmail.com',
+    'shakil@secrate.shop',
+    (getSettings()?.email || '').toLowerCase(),
+    (getSettings()?.supportEmail || '').toLowerCase(),
+  ].filter(Boolean);
+
   let user = null;
-  const isOwner = (u === 'owner' || u === '') && checkOwnerPassword(p);
+  const isOwner = (u === 'owner' || u === 'admin' || u === 'shakil') && checkOwnerPassword(p) && ownerValidEmails.includes(emailInput);
   if (isOwner) {
-    user = { role: 'owner', name: 'Owner', username: 'owner', email: getOwnerEmail(), allowedProducts: [], skipOtp: false };
+    user = { role: 'owner', name: 'Owner', username: 'owner', email: emailInput || ownerEmail, allowedProducts: [], skipOtp: false };
   } else {
-    user = getUsers().find((x) => x.username === u);
-    if (!user || !checkPw(p, user)) {
-      recordLoginFailure(clientIp);
-      return res.status(401).json({ error: 'Wrong username or password' });
+    const candidate = getUsers().find((x) => x.username.toLowerCase() === u);
+    if (candidate && checkPw(p, candidate)) {
+      const candidateEmail = String(candidate.email || '').trim().toLowerCase();
+      if (candidateEmail === emailInput) {
+        user = candidate;
+      }
     }
+  }
+
+  if (!user) {
+    recordLoginFailure(clientIp);
+    addLoginAudit({
+      username: u,
+      email: emailInput,
+      ip: clientIp,
+      userAgent: req.headers['user-agent'] || '',
+      status: 'failed',
+      reason: 'Wrong email, username, or password'
+    });
+    return res.status(401).json({ error: 'Wrong email, username, or password. All 3 credentials must match.' });
   }
 
   recordLoginSuccess(clientIp);
@@ -1753,17 +1783,41 @@ app.post('/api/admin/login', async (req, res) => {
   // Fallback: direct 30-day session if email is disabled or skipOtp is enabled
   const token = 's_' + randomBytes(24).toString('hex');
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  sessions.set(sessionKey(token), { role: user.role, name: user.name, username: user.username, email: user.email || getOwnerEmail(), allowedProducts: Array.isArray(user.allowedProducts) ? user.allowedProducts : [], expiresAt });
+  const sKey = sessionKey(token);
+  sessions.set(sKey, {
+    id: sKey,
+    role: user.role,
+    name: user.name,
+    username: user.username,
+    email: user.email || getOwnerEmail(),
+    allowedProducts: Array.isArray(user.allowedProducts) ? user.allowedProducts : [],
+    ip: clientIp,
+    userAgent: req.headers['user-agent'] || '',
+    createdAt: new Date().toISOString(),
+    lastActive: new Date().toISOString(),
+    expiresAt
+  });
   if (!persistAdminSessions()) {
-    sessions.delete(sessionKey(token));
+    sessions.delete(sKey);
     return res.status(503).json({ error: 'Secure session storage is unavailable. Please contact the store administrator.' });
   }
+
+  addLoginAudit({
+    username: user.username,
+    email: user.email || getOwnerEmail(),
+    ip: clientIp,
+    userAgent: req.headers['user-agent'] || '',
+    status: 'success',
+    reason: 'Direct login session granted'
+  });
+
   res.json({ token, role: user.role, name: user.name, expiresAt });
 });
 
 // 2. Verify OTP Endpoint
 app.post('/api/admin/verify-otp', (req, res) => {
   const { tempToken, otp } = req.body || {};
+  const clientIp = getClientIp(req);
   if (!tempToken || !otp) return res.status(400).json({ error: 'Missing temporary token or OTP' });
   const pending = pendingOtps.get(tempToken);
   if (!pending) return res.status(400).json({ error: 'Session expired. Please sign in again.' });
@@ -1775,6 +1829,14 @@ app.post('/api/admin/verify-otp', (req, res) => {
     pending.attempts = (pending.attempts || 0) + 1;
     if (pending.attempts >= 5) {
       pendingOtps.delete(tempToken);
+      addLoginAudit({
+        username: pending.username,
+        email: pending.email,
+        ip: clientIp,
+        userAgent: req.headers['user-agent'] || '',
+        status: 'failed',
+        reason: 'Too many incorrect OTP attempts'
+      });
       return res.status(429).json({ error: 'Too many incorrect OTP attempts. Security lock triggered. Please sign in again.' });
     }
     return res.status(400).json({ error: `Invalid OTP code. Please check your email. (${5 - pending.attempts} attempts remaining)` });
@@ -1783,19 +1845,44 @@ app.post('/api/admin/verify-otp', (req, res) => {
   // Valid OTP! Issue 30-day session
   const token = 's_' + randomBytes(24).toString('hex');
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  sessions.set(sessionKey(token), {
+  const sKey = sessionKey(token);
+  sessions.set(sKey, {
+    id: sKey,
     role: pending.role,
     name: pending.name,
     username: pending.username,
     email: pending.email,
     allowedProducts: Array.isArray(pending.allowedProducts) ? pending.allowedProducts : [],
+    ip: clientIp,
+    userAgent: req.headers['user-agent'] || '',
+    createdAt: new Date().toISOString(),
+    lastActive: new Date().toISOString(),
     expiresAt
   });
   if (!persistAdminSessions()) {
-    sessions.delete(sessionKey(token));
+    sessions.delete(sKey);
     return res.status(503).json({ error: 'Secure session storage is unavailable. Please contact the store administrator.' });
   }
   pendingOtps.delete(tempToken);
+
+  addLoginAudit({
+    username: pending.username,
+    email: pending.email,
+    ip: clientIp,
+    userAgent: req.headers['user-agent'] || '',
+    status: 'success',
+    reason: 'OTP verified successfully'
+  });
+
+  // Optional: Send WhatsApp Login Alert to store owner if WhatsApp is connected
+  try {
+    const st = getSettings();
+    const ownerWa = st.whatsapp || st.phone;
+    if (ownerWa) {
+      const nowStr = new Date().toLocaleTimeString('en-BD', { timeZone: 'Asia/Dhaka' });
+      sendWhatsAppNotification(ownerWa, `🔐 *Admin Login Alert*\nUser: ${pending.name} (${pending.username})\nRole: ${pending.role}\nEmail: ${pending.email}\nIP: ${clientIp}\nTime: ${nowStr}`).catch(() => {});
+    }
+  } catch (_) {}
 
   res.json({
     token,
@@ -1804,6 +1891,70 @@ app.post('/api/admin/verify-otp', (req, res) => {
     username: pending.username,
     expiresAt
   });
+});
+
+// ---- Admin Security & Active Sessions Manager ----
+app.get('/api/admin/security/sessions', adminAuth, (req, res) => {
+  try {
+    const currentToken = req.get('x-admin-token') || req.query?.token || '';
+    const currentKey = sessionKey(currentToken);
+    const list = Array.from(sessions.entries()).map(([key, s]) => ({
+      id: key,
+      username: s.username,
+      name: s.name,
+      role: s.role,
+      email: s.email,
+      ip: s.ip || 'Unknown IP',
+      userAgent: s.userAgent || '',
+      createdAt: s.createdAt || new Date(s.expiresAt - SESSION_TTL_MS).toISOString(),
+      lastActive: s.lastActive || s.createdAt || new Date().toISOString(),
+      expiresAt: s.expiresAt,
+      isCurrent: key === currentKey
+    }));
+    res.json({ sessions: list });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/admin/security/sessions/:id', adminAuth, requireRole('owner'), (req, res) => {
+  try {
+    const id = req.params.id;
+    if (sessions.has(id)) {
+      sessions.delete(id);
+      persistAdminSessions();
+      return res.json({ ok: true, message: 'Session revoked successfully' });
+    }
+    res.status(404).json({ error: 'Session not found' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/security/revoke-others', adminAuth, (req, res) => {
+  try {
+    const currentToken = req.get('x-admin-token') || req.query?.token || '';
+    const currentKey = sessionKey(currentToken);
+    let revoked = 0;
+    for (const [key] of sessions.entries()) {
+      if (key !== currentKey) {
+        sessions.delete(key);
+        revoked++;
+      }
+    }
+    persistAdminSessions();
+    res.json({ ok: true, revoked });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/admin/security/audit-logs', adminAuth, (_req, res) => {
+  try {
+    res.json({ audits: getLoginAudits(60) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // 3. Resend OTP
