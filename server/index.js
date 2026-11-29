@@ -1528,12 +1528,12 @@ function renderSecurityOtpHtml({ storeName, title, subtitle, otp, userName, user
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Verify your business email</title>
+  <title>${cleanOtp} is your ${brandName} verification code</title>
   <script type="application/ld+json">
   {
     "@context": "http://schema.org",
     "@type": "EmailMessage",
-    "description": "Verify your business email",
+    "description": "${cleanOtp} is your ${brandName} verification code",
     "potentialAction": {
       "@type": "ConfirmAction",
       "name": "Copy code"
@@ -1633,7 +1633,7 @@ async function sendSecurityOtpEmail({ to, otp, userName, storeName, expiresMin =
     note,
   });
   const text = `Please use the verification code below to verify that the email address belongs to you.\n\nVerification code: ${cleanOtp}\n\nThis code expires in ${expiresMin} minutes. Never share this verification code with anyone.\n\n${brand}`;
-  return sendEmail(to, customSubject || `Verify your business email`, html, {
+  return sendEmail(to, customSubject || `${cleanOtp} is your ${brand} verification code`, html, {
     text,
     isSecurityOtp: true,
     headers: {
