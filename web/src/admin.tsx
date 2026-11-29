@@ -4228,10 +4228,10 @@ function Video1OtpVerify({
             <div className="v1-shield-aura" />
             <div className="v1-shield-ring" />
             <div className="v1-shield-core">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ width: 26, height: 26 }}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ width: 28, height: 28 }}>
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                <path d="M12 8v4" />
-                <circle cx="12" cy="16" r="0.8" fill="currentColor" />
+                <rect x="9" y="11" width="6" height="5" rx="1" fill="currentColor" fillOpacity="0.2" />
+                <path d="M10 11V9a2 2 0 1 1 4 0v2" />
               </svg>
             </div>
           </div>
@@ -4250,30 +4250,32 @@ function Video1OtpVerify({
 
           <div className="v1-inputs-wrap" onPaste={onPaste}>
             {digits.map((d, i) => (
-              <div
-                key={i}
-                className={'v1-digit-box' + (activeIdx === i ? ' active' : '') + (d ? ' filled' : '')}
-                onClick={() => {
-                  setActiveIdx(i);
-                  inputRefs.current[i]?.focus();
-                }}
-              >
-                <input
-                  ref={(el) => (inputRefs.current[i] = el)}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  autoComplete={i === 0 ? 'one-time-code' : 'off'}
-                  value={d}
-                  autoFocus={i === 0}
-                  onFocus={() => setActiveIdx(i)}
-                  onChange={(e) => onDigitChange(i, e.target.value)}
-                  onKeyDown={(e) => onKeyDown(i, e)}
-                  onPaste={onPaste}
-                />
-                <span className="v1-digit-num">{d}</span>
-                {activeIdx === i && !d && <span className="v1-caret" />}
-              </div>
+              <Fragment key={i}>
+                {i === 3 && <div className="v1-inputs-divider" aria-hidden="true" />}
+                <div
+                  className={'v1-digit-box' + (activeIdx === i ? ' active' : '') + (d ? ' filled' : '')}
+                  onClick={() => {
+                    setActiveIdx(i);
+                    inputRefs.current[i]?.focus();
+                  }}
+                >
+                  <input
+                    ref={(el) => (inputRefs.current[i] = el)}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    autoComplete={i === 0 ? 'one-time-code' : 'off'}
+                    value={d}
+                    autoFocus={i === 0}
+                    onFocus={() => setActiveIdx(i)}
+                    onChange={(e) => onDigitChange(i, e.target.value)}
+                    onKeyDown={(e) => onKeyDown(i, e)}
+                    onPaste={onPaste}
+                  />
+                  <span className="v1-digit-num">{d}</span>
+                  {activeIdx === i && !d && <span className="v1-caret" />}
+                </div>
+              </Fragment>
             ))}
           </div>
 
