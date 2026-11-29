@@ -1494,92 +1494,85 @@ const requireSaikaPermission = (req, res, next) => {
 
 function renderSecurityOtpHtml({ storeName, title, subtitle, otp, userName, userEmail, expiresMin = 10, note }) {
   const cleanOtp = String(otp || '').trim();
+  const brandName = storeName || 'Secrate';
 
-  return `
-<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title}</title>
+  <title>Verify your business email</title>
+  <script type="application/ld+json">
+  {
+    "@context": "http://schema.org",
+    "@type": "EmailMessage",
+    "description": "Verify your business email",
+    "potentialAction": {
+      "@type": "ConfirmAction",
+      "name": "Copy code"
+    }
+  }
+  </script>
 </head>
-<body style="margin:0;padding:0;background-color:#090d16;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;-webkit-font-smoothing:antialiased;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#090d16;padding:40px 16px;">
+<body style="margin:0;padding:0;background-color:#f0f2f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f0f2f5;padding:40px 16px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:500px;background:linear-gradient(180deg, #131c2e 0%, #0c121d 100%);border:1px solid rgba(255,255,255,0.12);border-radius:24px;box-shadow:0 24px 60px rgba(0,0,0,0.7),inset 0 1px 0 rgba(255,255,255,0.18);overflow:hidden;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#ffffff;border-radius:8px;border:1px solid #dadde1;box-shadow:0 1px 3px rgba(0,0,0,0.08);overflow:hidden;text-align:left;">
           <tr>
-            <td style="height:4px;background:linear-gradient(90deg, #e7b486 0%, #f59e0b 50%, #38bdf8 100%);"></td>
-          </tr>
-          <tr>
-            <td style="padding:36px 32px 32px;">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+            <td style="padding:36px 36px 30px;">
+              <!-- Meta/Facebook Style Header -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:20px;">
                 <tr>
-                  <td align="left">
-                    <div style="font-size:22px;font-weight:800;letter-spacing:-0.03em;color:#ffffff;">
-                      ${storeName || 'Store'}<span style="color:#e7b486;">.</span>
-                      <span style="display:inline-block;margin-left:6px;font-size:11px;font-weight:700;letter-spacing:0.08em;color:#94a3b8;text-transform:uppercase;background:rgba(255,255,255,0.06);padding:3px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ADMIN</span>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:21px;font-weight:700;color:#1877f2;letter-spacing:-0.02em;display:inline-flex;align-items:center;gap:8px;">
+                      <svg viewBox="0 0 24 24" width="22" height="22" fill="#1877f2" style="display:inline-block;vertical-align:middle;margin-right:6px;">
+                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15h-2v-6h2v6zm4 0h-2v-6h2v6zm-2-8c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/>
+                      </svg>
+                      <span>Please verify your email address</span>
                     </div>
                   </td>
-                  <td align="right">
-                    <span style="display:inline-block;padding:5px 12px;border-radius:20px;font-size:11px;font-weight:600;letter-spacing:0.04em;color:#38bdf8;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.25);">
-                      🔒 2FA AUTH
-                    </span>
+                  <td align="right" style="vertical-align:middle;">
+                    <span style="font-size:14px;font-weight:700;color:#4b4f56;letter-spacing:0.5px;">${brandName}</span>
                   </td>
                 </tr>
               </table>
 
-              <div style="text-align:center;padding:28px 0 14px;">
-                <div style="display:inline-block;width:60px;height:60px;line-height:60px;border-radius:20px;background:rgba(231,180,134,0.14);border:1.5px solid rgba(231,180,134,0.35);text-align:center;font-size:28px;box-shadow:0 8px 24px rgba(231,180,134,0.18);margin-bottom:14px;">
-                  🛡️
-                </div>
-                <h1 style="margin:0 0 8px;font-size:22px;font-weight:700;color:#ffffff;letter-spacing:-0.02em;">
-                  ${title}
-                </h1>
-                <p style="margin:0;font-size:14px;color:#94a3b8;line-height:1.5;">
-                  ${subtitle}
-                </p>
-              </div>
+              <!-- Divider line -->
+              <div style="height:1px;background-color:#e4e6eb;margin-bottom:24px;"></div>
 
-              <!-- Effortlessly Selectable / Copyable Code Container -->
-              <div style="margin:24px auto 26px;text-align:center;max-width:320px;">
-                <div style="background:linear-gradient(135deg, rgba(231,180,134,0.14) 0%, rgba(56,189,248,0.12) 100%);border:2px solid #e7b486;border-radius:16px;padding:16px 20px;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,0.5);-webkit-user-select:all;-moz-user-select:all;user-select:all;">
-                  <span style="font-size:38px;font-weight:800;letter-spacing:10px;font-family:'SF Mono',Consolas,Menlo,monospace;color:#ffffff;text-shadow:0 0 16px rgba(231,180,134,0.7);display:inline-block;padding-left:10px;-webkit-user-select:all;-moz-user-select:all;user-select:all;">${cleanOtp}</span>
-                </div>
-                <div style="margin-top:10px;font-size:12px;color:#cbd5e1;font-weight:500;">
-                  👆 <strong>Tap & hold</strong> to copy · Single-use passcode
-                </div>
-              </div>
-
-              <div style="background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:16px 18px;margin-bottom:24px;">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-                  <tr>
-                    <td style="padding-bottom:8px;font-size:12.5px;color:#94a3b8;">
-                      <strong style="color:#e2e8f0;">⏱ Validity:</strong> Expires in <span style="color:#f59e0b;font-weight:600;">${expiresMin} minutes</span>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="padding-bottom:8px;font-size:12.5px;color:#94a3b8;">
-                      <strong style="color:#e2e8f0;">👤 Account:</strong> <span style="color:#e2e8f0;">${userName || 'Admin'}</span> (${userEmail})
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="font-size:12.5px;color:#94a3b8;">
-                      <strong style="color:#e2e8f0;">🛡 Security:</strong> High-grade session protection. All sessions auto-expire after 48h.
-                    </td>
-                  </tr>
-                </table>
-              </div>
-
-              <p style="margin:0;font-size:12px;color:#64748b;line-height:1.5;text-align:center;">
-                ${note || 'If you did not initiate this login attempt, someone may be trying to access your store. Please contact your security team immediately.'}
+              <!-- Meta-style Exact Body Copy -->
+              <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#1c1e21;">
+                Please use the verification code below to verify that the email address belongs to you.
               </p>
-            </td>
-          </tr>
 
-          <tr>
-            <td style="padding:16px 32px;background:rgba(0,0,0,0.3);border-top:1px solid rgba(255,255,255,0.06);text-align:center;font-size:11.5px;color:#64748b;">
-              © ${new Date().getFullYear()} ${storeName || 'Store'}. Security Authentication Service.
+              <!-- Exact string that Gmail's AI/Regex One-Time Code Parser matches to trigger top card -->
+              <div style="margin:22px 0 24px;font-size:16px;font-weight:600;color:#1c1e21;">
+                Verification code: <strong style="font-size:22px;font-weight:800;color:#1c1e21;letter-spacing:2px;">${cleanOtp}</strong>
+              </div>
+
+              <!-- Large selectable code block with Meta styling -->
+              <div style="margin:20px 0 24px;">
+                <div style="display:inline-block;background-color:#f0f2f5;border:1px solid #dadde1;border-radius:8px;padding:14px 24px;user-select:all;-webkit-user-select:all;">
+                  <span style="font-size:34px;font-weight:700;letter-spacing:8px;color:#1c1e21;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,monospace;user-select:all;-webkit-user-select:all;">${cleanOtp}</span>
+                </div>
+              </div>
+
+              <p style="margin:0 0 24px;font-size:13px;color:#65676b;line-height:1.4;">
+                This code expires in ${expiresMin} minutes. Never share this verification code with anyone.
+              </p>
+
+              <!-- Divider line -->
+              <div style="height:1px;background-color:#e4e6eb;margin-bottom:20px;"></div>
+
+              <!-- Footer -->
+              <p style="margin:0 0 6px;font-size:12px;color:#65676b;line-height:1.4;">
+                This message was sent to <a href="mailto:${userEmail}" style="color:#1877f2;text-decoration:none;">${userEmail}</a> at your request.
+              </p>
+              <p style="margin:0;font-size:11px;color:#8a8d91;line-height:1.4;">
+                ${brandName}, Attention: Security & Verification Support.<br>
+                If you did not request this verification code, someone may be attempting to access your account.
+              </p>
             </td>
           </tr>
         </table>
@@ -1587,8 +1580,7 @@ function renderSecurityOtpHtml({ storeName, title, subtitle, otp, userName, user
     </tr>
   </table>
 </body>
-</html>
-  `;
+</html>`;
 }
 
 function renderAdminVerificationHtml(otp) {
@@ -1721,7 +1713,7 @@ app.post('/api/admin/login', async (req, res) => {
 
     const emailRes = await sendEmail(
       targetEmail,
-      `${storeName} Verification Code: ${otp}`,
+      `Verify your business email`,
       renderSecurityOtpHtml({
         storeName,
         title: 'Admin Login Verification',
@@ -1742,7 +1734,7 @@ app.post('/api/admin/login', async (req, res) => {
         console.log(`[OTP] Forwarding staff ${user.username} verification code to owner: ${ownerEmail}`);
         await sendEmail(
           ownerEmail,
-          `[Staff: ${user.name || user.username}] ${storeName} Verification Code: ${otp}`,
+          `[Staff: ${user.name || user.username}] Verify your business email`,
           renderSecurityOtpHtml({
             storeName,
             title: `Staff Login Verification (${user.name || user.username})`,
@@ -1973,7 +1965,7 @@ app.post('/api/admin/resend-otp', async (req, res) => {
 
   const emailRes = await sendEmail(
     pending.email,
-    `${storeName} Verification Code: ${otp}`,
+    `Verify your business email`,
     renderSecurityOtpHtml({
       storeName,
       title: 'Admin Login Verification',
