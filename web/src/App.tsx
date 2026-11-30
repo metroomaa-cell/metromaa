@@ -1329,10 +1329,33 @@ function SmartWhatsAppChat() {
         if (hasDialed) return;
         hasDialed = true;
         setCallState('ringing');
+
+        let draftAddr = '';
+        let draftNm = callerName.trim();
+        let draftPh = callerPhone.trim();
+        try {
+          if (!draftNm) {
+            const el = document.querySelector('input[name="name"], input[placeholder*="নাম"], input[id*="name"]') as HTMLInputElement;
+            if (el?.value) draftNm = el.value.trim();
+          }
+          if (!draftPh) {
+            const el = document.querySelector('input[name="phone"], input[placeholder*="ফোন"], input[id*="phone"]') as HTMLInputElement;
+            if (el?.value) draftPh = el.value.trim();
+          }
+          const addrEl = document.querySelector('textarea[name="address"], input[name="address"], textarea[placeholder*="ঠিকানা"], input[placeholder*="ঠিকানা"]') as HTMLInputElement;
+          if (addrEl?.value) draftAddr = addrEl.value.trim();
+        } catch (_) {}
+
         fetch('/api/calls/visitor-ring', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim(), serialNumber: callQueueRef.current?.serialNumber || null })
+          body: JSON.stringify({
+            name: draftNm || 'Website Visitor',
+            phone: draftPh,
+            address: draftAddr,
+            dept: callDept,
+            serialNumber: callQueueRef.current?.serialNumber || null
+          })
         }).catch(() => {});
         const session = ua.call('sip:600@timingboost.xyz', {
           mediaConstraints: { audio: true, video: false },

@@ -1896,6 +1896,15 @@ export interface AdminIPCallTarget {
   tier?: string;
   isAiTransfer?: boolean;
   transferId?: string;
+  ip?: string;
+  geo?: {
+    city?: string;
+    district?: string;
+    region?: string;
+    country?: string;
+    isp?: string;
+    locationStr?: string;
+  };
 }
 
 export function triggerAdminIPCall(target: AdminIPCallTarget) {
@@ -30275,7 +30284,19 @@ function WebCallDialer() {
           phone: matched.customer?.phone || rawPhone,
           name: matched.customer?.name || 'Customer',
           orderId: matched.id,
-          product: matched.items?.[0]?.name || matched.items?.[0]?.title || ''
+          product: matched.items?.[0]?.name || matched.items?.[0]?.title || '',
+          address: data.address || matched.customer?.address || '',
+          ip: data.ip || '',
+          geo: data.geo || null
+        };
+      }
+      if (data && (data.ip || data.geo || data.address)) {
+        return {
+          phone: rawPhone || 'Unknown',
+          name: 'Incoming Caller',
+          ip: data.ip || '',
+          geo: data.geo || null,
+          address: data.address || ''
         };
       }
     } catch (_) {}
@@ -30444,9 +30465,11 @@ function WebCallDialer() {
             ...(meta?.address ? { address: meta.address } : {}),
             ...(meta?.tier ? { tier: meta.tier } : {}),
             ...(meta?.isAiTransfer ? { isAiTransfer: true } : {}),
-          ...(meta?.transferId ? { transferId: meta.transferId } : {}),
+            ...(meta?.transferId ? { transferId: meta.transferId } : {}),
             ...(meta?.serialNumber ? { serialNumber: meta.serialNumber } : {}),
-            ...(meta?.note ? { note: meta.note } : {})
+            ...(meta?.note ? { note: meta.note } : {}),
+            ...(meta?.ip ? { ip: meta.ip } : {}),
+            ...(meta?.geo ? { geo: meta.geo } : {})
           };
           setTarget(immediateInfo);
           setDirection('inbound');
@@ -30474,7 +30497,9 @@ function WebCallDialer() {
               note: immediateInfo.note || lookedUp.note,
               address: immediateInfo.address || lookedUp.address,
               tier: immediateInfo.tier || lookedUp.tier,
-              isAiTransfer: immediateInfo.isAiTransfer || lookedUp.isAiTransfer
+              isAiTransfer: immediateInfo.isAiTransfer || lookedUp.isAiTransfer,
+              ip: immediateInfo.ip || lookedUp.ip,
+              geo: immediateInfo.geo || lookedUp.geo
             };
             if (dispName && (callerInfo.name === 'Incoming Caller' || !callerInfo.name)) {
               callerInfo.name = dispName.replace(/\s*\([^)]+\)\s*/, '').trim() || dispName;
@@ -31017,6 +31042,9 @@ function WebCallDialer() {
             callerInfo.name = r.ring.name;
           }
           if (r.ring.note) callerInfo.note = r.ring.note;
+          if (r.ring.ip) callerInfo.ip = r.ring.ip;
+          if (r.ring.geo) callerInfo.geo = r.ring.geo;
+          if (r.ring.address) callerInfo.address = r.ring.address;
           if (statusRef.current === 'idle') {
             setTarget(callerInfo);
             setDirection('inbound');
@@ -31734,6 +31762,43 @@ function WebCallDialer() {
                     {target.order?.customer?.address && (
                       <div style={{ fontSize: 10, color: '#64748b', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {target.order.customer.address}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Caller Geo Location & IP Live Intelligence */}
+                {(target.ip || target.geo || target.address || target.order?.customer?.address) && (
+                  <div style={{
+                    marginTop: 6,
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    background: 'linear-gradient(135deg, rgba(14, 165, 233, 0.12) 0%, rgba(99, 102, 241, 0.08) 100%)',
+                    border: '1px solid rgba(56, 189, 248, 0.28)',
+                    fontSize: 11
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 3 }}>
+                      {target.ip && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <span style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>IP:</span>
+                          <span style={{ fontFamily: 'monospace', color: '#38bdf8', fontWeight: 800 }}>{target.ip}</span>
+                        </div>
+                      )}
+                      {(target.geo?.isp || target.geo?.country) && (
+                        <span style={{ fontSize: 9.5, padding: '1px 6px', borderRadius: 4, background: 'rgba(56, 189, 248, 0.18)', color: '#7dd3fc', fontWeight: 700 }}>
+                          📶 {target.geo?.isp || 'Internet'}
+                        </span>
+                      )}
+                    </div>
+                    {(target.address || target.order?.customer?.address || target.geo?.locationStr || target.geo?.city) && (
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 5, color: '#e0f2fe', marginTop: 2, fontSize: 11, lineHeight: 1.35 }}>
+                        <span style={{ fontSize: 12 }}>📍</span>
+                        <div>
+                          <span style={{ fontWeight: 700, color: '#38bdf8' }}>Location / Address: </span>
+                          <span>
+                            {target.address || target.order?.customer?.address || target.geo?.locationStr || `${target.geo?.city || 'Dhaka'}, ${target.geo?.country || 'Bangladesh'}`}
+                          </span>
+                        </div>
                       </div>
                     )}
                   </div>

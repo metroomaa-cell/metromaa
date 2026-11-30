@@ -8494,6 +8494,189 @@ app.post('/api/admin/ai-copilot/key', adminAuth, requireRole('owner', 'manager')
 const callCenterPresence = new Map();
 let recentIncomingVisitorRing = null;
 
+// ---- In-Memory Fast Geo-IP & Location Resolver Cache (24h TTL) ----
+const geoIpCache = new Map();
+
+async function resolveGeoIp(ip, reqHeaders = {}) {
+  const cleanIp = String(ip || '').replace(/^.*:/, '').trim();
+  const cfCity = reqHeaders['cf-ipcity'] || '';
+  const cfCountry = reqHeaders['cf-ipcountry'] || 'BD';
+
+  if (!cleanIp || cleanIp === '127.0.0.1' || cleanIp === 'localhost' || cleanIp.startsWith('192.168.') || cleanIp.startsWith('10.')) {
+    return {
+      ip: cleanIp || '127.0.0.1',
+      city: cfCity || 'Dhaka',
+      district: '',
+      region: '',
+      country: cfCountry === 'BD' ? 'Bangladesh' : cfCountry,
+      isp: 'Local / Development Network',
+      locationStr: `${cfCity || 'Dhaka'}, Bangladesh`
+    };
+  }
+
+  if (geoIpCache.has(cleanIp)) {
+    const cached = geoIpCache.get(cleanIp);
+    if (Date.now() - cached.cachedAt < 24 * 3600 * 1000) {
+      return cached.data;
+    }
+  }
+
+  let geo = {
+    ip: cleanIp,
+    city: cfCity || 'Dhaka',
+    district: '',
+    region: '',
+    country: cfCountry === 'BD' ? 'Bangladesh' : cfCountry,
+    isp: 'Internet',
+    locationStr: cfCity ? `${cfCity}, Bangladesh` : 'Bangladesh'
+  };
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1200);
+    const res = await fetch(`http://ip-api.com/json/${cleanIp}?fields=status,country,city,regionName,district,isp,as`, {
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.status === 'success') {
+        geo = {
+          ip: cleanIp,
+          city: data.city || cfCity || 'Dhaka',
+          district: data.district || '',
+          region: data.regionName || '',
+          country: data.country || (cfCountry === 'BD' ? 'Bangladesh' : cfCountry),
+          isp: data.isp || data.as || 'Internet',
+          locationStr: [data.district, data.city || cfCity, data.country || 'Bangladesh'].filter(Boolean).join(', ')
+        };
+      }
+    }
+  } catch (_) {}
+
+  geoIpCache.set(cleanIp, { cachedAt: Date.now(), data: geo });
+  if (geoIpCache.size > 5000) {
+    const firstKey = geoIpCache.keys().next().value;
+    geoIpCache.delete(firstKey);
+  }
+
+  return geo;
+}
+
+// ---- Visitor Ring, Queue & Telephony Intelligence Endpoints ----
+app.get('/api/calls/incoming-ping', adminAuth, (req, res) => {
+  if (recentIncomingVisitorRing && (Date.now() - recentIncomingVisitorRing.at) < 45000) {
+    return res.json({ ok: true, ring: recentIncomingVisitorRing });
+  }
+  res.json({ ok: true, ring: null });
+});
+
+app.post('/api/calls/visitor-ring', async (req, res) => {
+  try {
+    const clientIp = (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    const geo = await resolveGeoIp(clientIp, req.headers);
+
+    const rawName = String(req.body?.name || '').trim();
+    const rawPhone = String(req.body?.phone || '').trim();
+    const rawAddress = String(req.body?.address || '').trim();
+    const cleanPhone = rawPhone.replace(/\D/g, '').replace(/^88/, '');
+
+    // Match with existing orders to get customer history & courier trust score
+    const allOrders = getOrders();
+    let matchedOrder = null;
+    if (cleanPhone.length >= 6) {
+      matchedOrder = allOrders.find((o) => {
+        const oPhone = String(o.customer?.phone || '').replace(/\D/g, '').replace(/^88/, '');
+        return oPhone.endsWith(cleanPhone) || cleanPhone.endsWith(oPhone);
+      });
+    }
+
+    const effectiveName = (rawName && rawName !== 'Visitor' && rawName !== 'Website Visitor') ? rawName : (matchedOrder?.customer?.name || 'Website Visitor');
+    const effectivePhone = rawPhone || matchedOrder?.customer?.phone || 'Guest';
+    const effectiveAddress = rawAddress || matchedOrder?.customer?.address || geo.locationStr;
+
+    recentIncomingVisitorRing = {
+      id: `vring_${Date.now()}`,
+      name: effectiveName,
+      phone: effectivePhone,
+      ip: clientIp,
+      geo,
+      address: effectiveAddress,
+      orderId: matchedOrder?.id || req.body?.orderId || null,
+      order: matchedOrder || null,
+      serialNumber: req.body?.serialNumber || null,
+      note: `🌐 IP: ${clientIp} | 📍 ${geo.locationStr} | 📶 ${geo.isp}`,
+      at: Date.now()
+    };
+
+    res.json({ ok: true, ring: recentIncomingVisitorRing });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/calls/visitor-clear', adminAuth, (_req, res) => {
+  recentIncomingVisitorRing = null;
+  res.json({ ok: true });
+});
+
+app.post('/api/calls/visitor-cancel', (_req, res) => {
+  recentIncomingVisitorRing = null;
+  res.json({ ok: true });
+});
+
+app.post('/api/calls/visitor-missed', (_req, res) => {
+  recentIncomingVisitorRing = null;
+  res.json({ ok: true });
+});
+
+app.post('/api/calls/queue/join', (_req, res) => {
+  const ticketId = 'tkt_' + Date.now().toString(36);
+  const serialNumber = String(Math.floor(100 + Math.random() * 900));
+  res.json({ ok: true, ticketId, serialNumber, aheadCount: 0 });
+});
+
+app.post('/api/calls/queue/leave', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/calls/lookup', adminAuth, async (req, res) => {
+  try {
+    const rawPhone = String(req.query.phone || '').trim();
+    const cleanPhone = rawPhone.replace(/\D/g, '').replace(/^88/, '');
+    const clientIp = (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    const geo = await resolveGeoIp(clientIp, req.headers);
+
+    let matchedOrder = null;
+    if (cleanPhone.length >= 6) {
+      const allOrders = getOrders();
+      matchedOrder = allOrders.find((o) => {
+        const oPhone = String(o.customer?.phone || '').replace(/\D/g, '').replace(/^88/, '');
+        return oPhone.endsWith(cleanPhone) || cleanPhone.endsWith(oPhone);
+      });
+    }
+
+    if (matchedOrder) {
+      return res.json({
+        found: true,
+        order: matchedOrder,
+        ip: clientIp,
+        geo,
+        address: matchedOrder.customer?.address || geo.locationStr
+      });
+    }
+
+    res.json({
+      found: false,
+      ip: clientIp,
+      geo,
+      address: geo.locationStr
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 
 // ---- Smart AI Calling System (Website Voice Agent, Auto-Confirm, Marketing & Tool Execution) ----
 const activeAiCalls = new Map();
