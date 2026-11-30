@@ -30998,40 +30998,45 @@ function WebCallDialer() {
             onClick={() => setDialpadOpen(true)}
             style={{
               position: 'fixed',
-              bottom: 24,
-              right: 24,
-              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-              color: '#fff',
-              padding: '12px 20px',
+              bottom: 26,
+              right: 96,
+              background: 'linear-gradient(135deg, rgba(22, 19, 38, 0.95) 0%, rgba(14, 12, 24, 0.98) 100%)',
+              border: '1px solid rgba(139, 92, 246, 0.45)',
+              color: '#f8fafc',
+              padding: '10px 18px',
               borderRadius: 999,
-              boxShadow: '0 8px 32px rgba(16, 185, 129, 0.45)',
-              zIndex: 99999,
+              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.65), 0 0 16px rgba(139, 92, 246, 0.25)',
+              backdropFilter: 'blur(16px)',
+              zIndex: 9980,
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: 10,
-              fontWeight: 800,
-              fontSize: 13.5,
+              gap: 9,
+              fontWeight: 700,
+              fontSize: 13,
+              letterSpacing: '0.02em',
               transition: 'transform 0.2s, box-shadow 0.2s',
-              fontFamily: "'Hind Siliguri', 'Inter', sans-serif"
+              fontFamily: "'Inter', sans-serif"
             }}
             title="Open Phone Dialpad"
           >
-            <span style={{ fontSize: 16 }}>☎️</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+            </svg>
             <span>Phone Dialpad</span>
             <span style={{
-              width: 8,
-              height: 8,
+              width: 7,
+              height: 7,
               borderRadius: '50%',
               background: sipStatus === 'registered' ? '#34d399' : '#fbbf24',
-              boxShadow: sipStatus === 'registered' ? '0 0 8px #34d399' : 'none'
+              boxShadow: sipStatus === 'registered' ? '0 0 8px #34d399' : '0 0 6px #fbbf24'
             }} />
           </div>
         ) : (
           <div
             style={{
               position: 'fixed',
-              bottom: 24,
+              bottom: 96,
               right: 24,
               width: 360,
               background: '#161326',
@@ -31040,7 +31045,7 @@ function WebCallDialer() {
               boxShadow: '0 25px 60px rgba(0,0,0,0.85)',
               zIndex: 99999,
               overflow: 'hidden',
-              fontFamily: "'Hind Siliguri', 'Inter', sans-serif",
+              fontFamily: "'Inter', sans-serif",
               color: '#f8fafc'
             }}
           >
@@ -31334,25 +31339,27 @@ function WebCallDialer() {
           onClick={() => setMinimized(false)}
           style={{
             position: 'fixed',
-            bottom: 24,
-            right: 24,
-            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+            bottom: 26,
+            right: 96,
+            background: 'linear-gradient(135deg, rgba(22, 19, 38, 0.95) 0%, rgba(14, 12, 24, 0.98) 100%)',
+            border: '1px solid rgba(16, 185, 129, 0.45)',
             color: '#fff',
             padding: '10px 18px',
             borderRadius: 999,
-            boxShadow: '0 8px 32px rgba(16, 185, 129, 0.4)',
-            zIndex: 99999,
+            boxShadow: '0 8px 32px rgba(16, 185, 129, 0.35)',
+            zIndex: 9980,
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
             gap: 10,
             fontWeight: 700,
-            fontSize: 13
+            fontSize: 13,
+            fontFamily: "'Inter', sans-serif"
           }}
         >
-          <span style={{ animation: 'pulse 1.5s infinite' }}>📞</span>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 8px #10b981' }} />
           <span>{direction === 'inbound' ? 'Incoming' : 'Call'} · {timeStr}</span>
-          <span style={{ fontSize: 11, background: 'rgba(0,0,0,0.2)', padding: '2px 8px', borderRadius: 999 }}>Maximize</span>
+          <span style={{ fontSize: 11, background: 'rgba(255,255,255,0.1)', padding: '2px 8px', borderRadius: 999 }}>Maximize</span>
         </div>
       </>
     );
@@ -31364,7 +31371,7 @@ function WebCallDialer() {
       <div
         style={{
           position: 'fixed',
-          bottom: 24,
+          bottom: 96,
           right: 24,
           width: 365,
           background: '#161326',
@@ -31373,7 +31380,7 @@ function WebCallDialer() {
           boxShadow: status === 'ringing' ? '0 0 40px rgba(16, 185, 129, 0.45)' : '0 20px 50px rgba(0,0,0,0.7)',
           zIndex: 99999,
           overflow: 'hidden',
-          fontFamily: "'Hind Siliguri', 'Inter', sans-serif",
+          fontFamily: "'Inter', sans-serif",
           color: '#f8fafc'
         }}
       >
