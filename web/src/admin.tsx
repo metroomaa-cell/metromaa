@@ -29656,11 +29656,11 @@ function WebCallDialer() {
   const [muted, setMuted] = useState(false);
   const [held, setHeld] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const [outcome, setOutcome] = useState('confirmed');
+  const [outcome, setOutcome] = useState<'confirmed' | 'call_later' | 'no_answer' | 'cancelled' | ''>('no_answer');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [syncOrderStatus, setSyncOrderStatus] = useState(true);
+  const [syncOrderStatus, setSyncOrderStatus] = useState(false);
   const [followUpAt, setFollowUpAt] = useState('');
   const [transferOpen, setTransferOpen] = useState(false);
   const [agentDnd, setAgentDnd] = useState(() => {
@@ -29673,6 +29673,10 @@ function WebCallDialer() {
   const [orderConfirmedSuccess, setOrderConfirmedSuccess] = useState(false);
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
   const [aiAnalysisResult, setAiAnalysisResult] = useState<any>(null);
+  const wasConnectedRef = useRef(false);
+  const [dialpadOpen, setDialpadOpen] = useState(false);
+  const [dialNumber, setDialNumber] = useState('');
+  const [matchedContact, setMatchedContact] = useState<any>(null);
 
   // Play Web Audio DTMF tone and send SIP INFO DTMF
   const playDtmfTone = (digit: string) => {
@@ -29782,6 +29786,66 @@ function WebCallDialer() {
       window.removeEventListener('keydown', unlockAudio);
     };
   }, []);
+
+  // Open dialpad on custom event
+  useEffect(() => {
+    const handleOpenDialpad = (e: any) => {
+      setDialpadOpen(true);
+      if (e?.detail?.phone) {
+        const clean = String(e.detail.phone).replace(/[^0-9+*#]/g, '');
+        setDialNumber(clean);
+        if (clean.length >= 4) {
+          lookupCallerOrder(clean).then((res) => {
+            if (res && res.name !== 'Incoming Caller') setMatchedContact(res);
+          });
+        }
+      }
+    };
+    window.addEventListener('open-admin-dialpad', handleOpenDialpad);
+    return () => window.removeEventListener('open-admin-dialpad', handleOpenDialpad);
+  }, []);
+
+  // Keyboard support for Legal Phone Dialpad
+  useEffect(() => {
+    if (!dialpadOpen || status !== 'idle') return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const targetTag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+      if (targetTag === 'input' || targetTag === 'textarea' || (e.target as HTMLElement)?.isContentEditable) return;
+
+      if (/^[0-9*#]$/.test(e.key)) {
+        e.preventDefault();
+        playDtmfTone(e.key);
+        setDialNumber((prev) => {
+          const next = prev + e.key;
+          if (next.length >= 4) {
+            lookupCallerOrder(next).then((res) => {
+              if (res && res.name !== 'Incoming Caller') setMatchedContact(res);
+            });
+          }
+          return next;
+        });
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setDialNumber((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (dialNumber) {
+          setDialpadOpen(false);
+          triggerAdminIPCall({
+            phone: dialNumber,
+            name: matchedContact?.name || 'Outgoing Call',
+            order: matchedContact?.order,
+            orderId: matchedContact?.orderId,
+            product: matchedContact?.product
+          });
+        }
+      } else if (e.key === 'Escape') {
+        setDialpadOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [dialpadOpen, status, dialNumber, matchedContact]);
 
   const uaRef = useRef<any>(null);
   const sipStatusRef = useRef<'simulation' | 'connecting' | 'registered' | 'error'>('simulation');
@@ -30199,11 +30263,11 @@ function WebCallDialer() {
       setMuted(false);
       setHeld(false);
       setMinimized(false);
-      setOutcome('confirmed');
+      setOutcome('no_answer');
       setNotes('');
       setSaving(false);
       setSaveSuccess(false);
-      setSyncOrderStatus(true);
+      setSyncOrderStatus(false);
       setFollowUpAt('');
       setShowKeypad(false);
       setKeypadInput('');
@@ -30211,6 +30275,7 @@ function WebCallDialer() {
       setOrderConfirmedSuccess(false);
       setAiAnalyzing(false);
       setAiAnalysisResult(null);
+      wasConnectedRef.current = false;
 
       try {
         let cleanDial = String(d.phone).replace(/[^0-9+*#]/g, '');
@@ -30220,8 +30285,14 @@ function WebCallDialer() {
         else if (/^1[3-9]\d{8}$/.test(cleanDial)) cleanDial = '0' + cleanDial;
 
         const eventHandlers = {
-          accepted: () => setStatus('connected'),
-          confirmed: () => setStatus('connected'),
+          accepted: () => {
+            wasConnectedRef.current = true;
+            setStatus('connected');
+          },
+          confirmed: () => {
+            wasConnectedRef.current = true;
+            setStatus('connected');
+          },
           ended: () => endCallCleanupOnly(),
           failed: () => endCallCleanupOnly()
         };
@@ -30261,7 +30332,9 @@ function WebCallDialer() {
       setMuted(false);
       setHeld(false);
       setMinimized(false);
-      setOutcome('confirmed');
+      setOutcome('no_answer');
+      setSyncOrderStatus(false);
+      wasConnectedRef.current = false;
       setNotes('');
       setSaving(false);
       setSaveSuccess(false);
@@ -30318,6 +30391,7 @@ function WebCallDialer() {
 
   const acceptIncomingCall = async () => {
     wasAnsweredRef.current = true;
+    wasConnectedRef.current = true;
     stopRingtone();
     broadcastClearRing();
     setStatus('connected');
@@ -30448,6 +30522,10 @@ function WebCallDialer() {
       audioCtxRef.current = null;
     }
     rtcSessionRef.current = null;
+    if (!wasConnectedRef.current || secondsRef.current === 0) {
+      setOutcome('no_answer');
+      setSyncOrderStatus(false);
+    }
     setStatus((prev) => (prev === 'idle' ? 'idle' : 'wrapup'));
 
     // Auto-save call & audio recording after MediaRecorder finalizes blob
@@ -30458,6 +30536,9 @@ function WebCallDialer() {
       try {
         await (stopRecorderPromiseRef.current || Promise.resolve());
         const { recordingUrl, fileSize } = await uploadCurrentRecording();
+        const autoOutcome = (wasConnectedRef.current && secondsRef.current > 0)
+          ? (orderConfirmedSuccess ? 'confirmed' : 'completed')
+          : 'no_answer';
         const saved = await aFetch('/calls', {
           method: 'POST',
           body: JSON.stringify({
@@ -30467,7 +30548,7 @@ function WebCallDialer() {
             customerPhone: t.phone,
             productName: t.product || t.order?.items?.[0]?.name || '',
             duration: secondsRef.current,
-            outcome: 'confirmed',
+            outcome: autoOutcome,
             notes: '',
             recordingUrl,
             fileSize
@@ -30599,7 +30680,9 @@ function WebCallDialer() {
             setMuted(false);
             setHeld(false);
             setMinimized(false);
-            setOutcome('confirmed');
+            setOutcome('no_answer');
+            setSyncOrderStatus(false);
+            wasConnectedRef.current = false;
             setNotes('');
             setSaving(false);
             setSaveSuccess(false);
@@ -30616,7 +30699,336 @@ function WebCallDialer() {
   }, [agentDnd]);
 
   if (!target || status === 'idle') {
-    return <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />;
+    return (
+      <>
+        <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
+        {!dialpadOpen ? (
+          <div
+            onClick={() => setDialpadOpen(true)}
+            style={{
+              position: 'fixed',
+              bottom: 24,
+              right: 24,
+              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+              color: '#fff',
+              padding: '12px 20px',
+              borderRadius: 999,
+              boxShadow: '0 8px 32px rgba(16, 185, 129, 0.45)',
+              zIndex: 99999,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              fontWeight: 800,
+              fontSize: 13.5,
+              transition: 'transform 0.2s, box-shadow 0.2s',
+              fontFamily: "'Hind Siliguri', 'Inter', sans-serif"
+            }}
+            title="Open Phone Dialpad"
+          >
+            <span style={{ fontSize: 16 }}>☎️</span>
+            <span>Phone Dialpad</span>
+            <span style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              background: sipStatus === 'registered' ? '#34d399' : '#fbbf24',
+              boxShadow: sipStatus === 'registered' ? '0 0 8px #34d399' : 'none'
+            }} />
+          </div>
+        ) : (
+          <div
+            style={{
+              position: 'fixed',
+              bottom: 24,
+              right: 24,
+              width: 360,
+              background: '#161326',
+              borderRadius: 20,
+              border: '1px solid rgba(139, 92, 246, 0.4)',
+              boxShadow: '0 25px 60px rgba(0,0,0,0.85)',
+              zIndex: 99999,
+              overflow: 'hidden',
+              fontFamily: "'Hind Siliguri', 'Inter', sans-serif",
+              color: '#f8fafc'
+            }}
+          >
+            {/* Header */}
+            <div style={{
+              padding: '12px 16px',
+              background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.2) 0%, rgba(30, 27, 52, 0.95) 100%)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderBottom: '1px solid rgba(255,255,255,0.08)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 700, color: '#c4b5fd' }}>
+                <span>📞</span>
+                <span>IP Softphone Dialpad</span>
+                <span style={{
+                  fontSize: 9.5,
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  background: sipStatus === 'registered' ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.18)',
+                  color: sipStatus === 'registered' ? '#34d399' : '#fbbf24',
+                  fontWeight: 800
+                }}>
+                  {sipStatus === 'registered' ? 'SIP Live' : 'Simulation'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDialpadOpen(false)}
+                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}
+                title="Close Dialpad"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Dialpad Screen */}
+            <div style={{ padding: '16px 18px 10px' }}>
+              <div style={{
+                background: '#0d0b17',
+                border: '1px solid rgba(139, 92, 246, 0.3)',
+                borderRadius: 12,
+                padding: '12px 14px',
+                marginBottom: 10,
+                position: 'relative'
+              }}>
+                <div style={{
+                  fontSize: dialNumber.length > 12 ? 18 : 22,
+                  fontWeight: 800,
+                  color: dialNumber ? '#38bdf8' : '#64748b',
+                  letterSpacing: dialNumber ? 2 : 0,
+                  textAlign: 'center',
+                  minHeight: 32,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontFamily: 'monospace',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
+                }}>
+                  {dialNumber || 'নম্বর লিখুন...'}
+                </div>
+                {/* Backspace & Paste controls */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const txt = await navigator.clipboard.readText();
+                        if (txt) {
+                          const clean = txt.replace(/[^0-9+*#]/g, '');
+                          setDialNumber(clean);
+                          if (clean.length >= 4) {
+                            lookupCallerOrder(clean).then((res) => {
+                              if (res && res.name !== 'Incoming Caller') setMatchedContact(res);
+                            });
+                          }
+                        }
+                      } catch (_) {
+                        const p = window.prompt('Paste phone number:');
+                        if (p) setDialNumber(p.replace(/[^0-9+*#]/g, ''));
+                      }
+                    }}
+                    style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#c4b5fd', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    📋 Paste
+                  </button>
+
+                  {dialNumber && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDialNumber((prev) => prev.slice(0, -1));
+                        }}
+                        style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 6, padding: '3px 10px', fontSize: 12, cursor: 'pointer', fontWeight: 700 }}
+                        title="Backspace"
+                      >
+                        ⌫
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDialNumber('');
+                          setMatchedContact(null);
+                        }}
+                        style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 11, cursor: 'pointer' }}
+                        title="Clear all"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Matched Customer / Order Preview */}
+              {matchedContact && (
+                <div style={{
+                  background: 'rgba(16, 185, 129, 0.1)',
+                  border: '1px solid rgba(16, 185, 129, 0.3)',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                  marginBottom: 10,
+                  fontSize: 11.5,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between'
+                }}>
+                  <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span style={{ fontWeight: 700, color: '#6ee7b7' }}>👤 {matchedContact.name}</span>
+                    {matchedContact.orderId && (
+                      <span style={{ color: '#94a3b8', marginLeft: 6 }}>
+                        · #{String(matchedContact.orderId).replace('DOT-', '')}
+                      </span>
+                    )}
+                  </div>
+                  {matchedContact.order?.pricing?.total && (
+                    <span style={{ fontWeight: 800, color: '#fff', marginLeft: 6 }}>
+                      ৳{matchedContact.order.pricing.total}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* 3x4 Dialpad Buttons Grid */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: 8,
+                marginBottom: 14
+              }}>
+                {[
+                  { digit: '1', sub: ' ' },
+                  { digit: '2', sub: 'ABC' },
+                  { digit: '3', sub: 'DEF' },
+                  { digit: '4', sub: 'GHI' },
+                  { digit: '5', sub: 'JKL' },
+                  { digit: '6', sub: 'MNO' },
+                  { digit: '7', sub: 'PQRS' },
+                  { digit: '8', sub: 'TUV' },
+                  { digit: '9', sub: 'WXYZ' },
+                  { digit: '*', sub: 'Echo' },
+                  { digit: '0', sub: '+' },
+                  { digit: '#', sub: ' ' }
+                ].map(({ digit, sub }) => (
+                  <button
+                    key={digit}
+                    type="button"
+                    onClick={() => {
+                      playDtmfTone(digit);
+                      setDialNumber((prev) => {
+                        const next = prev + digit;
+                        if (next.length >= 4) {
+                          lookupCallerOrder(next).then((res) => {
+                            if (res && res.name !== 'Incoming Caller') setMatchedContact(res);
+                          });
+                        }
+                        return next;
+                      });
+                    }}
+                    style={{
+                      height: 52,
+                      borderRadius: 12,
+                      background: 'rgba(255,255,255,0.05)',
+                      border: '1px solid rgba(255,255,255,0.1)',
+                      color: '#fff',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'all 0.15s'
+                    }}
+                    onMouseDown={(e) => (e.currentTarget.style.background = 'rgba(139,92,246,0.3)')}
+                    onMouseUp={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.05)')}
+                  >
+                    <span style={{ fontSize: 20, fontWeight: 700, lineHeight: 1 }}>{digit}</span>
+                    {sub.trim() && (
+                      <span style={{ fontSize: 8.5, color: '#94a3b8', letterSpacing: 1.2, marginTop: 2, textTransform: 'uppercase' }}>
+                        {sub}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              {/* Speed Dial / Echo Test Button */}
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDialNumber('*43');
+                    triggerAdminIPCall({
+                      phone: '*43',
+                      name: 'Echo Test Service (*43)'
+                    });
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    background: 'rgba(99, 102, 241, 0.15)',
+                    border: '1px solid rgba(99, 102, 241, 0.35)',
+                    color: '#c4b5fd',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6
+                  }}
+                >
+                  🔊 Echo Test (*43)
+                </button>
+              </div>
+
+              {/* Call Trigger Button */}
+              <button
+                type="button"
+                disabled={!dialNumber}
+                onClick={() => {
+                  if (!dialNumber) return;
+                  setDialpadOpen(false);
+                  triggerAdminIPCall({
+                    phone: dialNumber,
+                    name: matchedContact?.name || 'Outgoing Call',
+                    order: matchedContact?.order,
+                    orderId: matchedContact?.orderId,
+                    product: matchedContact?.product
+                  });
+                }}
+                style={{
+                  width: '100%',
+                  height: 48,
+                  borderRadius: 24,
+                  background: dialNumber ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255,255,255,0.08)',
+                  border: 'none',
+                  color: dialNumber ? '#fff' : '#64748b',
+                  fontSize: 15,
+                  fontWeight: 800,
+                  cursor: dialNumber ? 'pointer' : 'not-allowed',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  boxShadow: dialNumber ? '0 6px 20px rgba(16, 185, 129, 0.4)' : 'none'
+                }}
+              >
+                <span>📞</span>
+                <span>কল শুরু করুন (Call)</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    );
   }
 
   const mins = Math.floor(seconds / 60);
@@ -31051,9 +31463,15 @@ function WebCallDialer() {
                 <span>কল শেষ হয়েছে ({mins}m {secs}s)</span>
                 <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}>🔴 অডিও রেকর্ড প্রস্তুত</span>
               </div>
-              <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 14 }}>
-                কলের ফলাফল সিলেক্ট করুন এবং অডিট সেভ করুন:
-              </div>
+              {(!wasConnectedRef.current || seconds === 0) ? (
+                <div style={{ background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.4)', borderRadius: 8, padding: '8px 10px', fontSize: 11.5, color: '#fcd34d', marginBottom: 12, lineHeight: 1.4 }}>
+                  ⚠️ কল সংযোগ হয়নি (0m 0s) - কাস্টমার কল রিসিভ করেনি। অর্ডার স্ট্যাটাস অপরিবর্তিত রাখা হয়েছে।
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 14 }}>
+                  কলের ফলাফল সিলেক্ট করুন এবং অডিট সেভ করুন:
+                </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginBottom: 12 }}>
                 {[
@@ -31158,6 +31576,34 @@ function WebCallDialer() {
                 style={{ width: '100%', padding: '10px 14px', borderRadius: 8, background: saveSuccess ? '#10b981' : 'linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)', color: '#fff', border: 'none', fontWeight: 700, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
               >
                 {saving ? 'অডিও ও অডিট আপলোড হচ্ছে...' : saveSuccess ? '✅ সংরক্ষিত হয়েছে!' : '💾 Save Call & Audio Audit'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTarget(null);
+                  setStatus('idle');
+                  setDialpadOpen(true);
+                }}
+                style={{
+                  width: '100%',
+                  marginTop: 8,
+                  padding: '9px 14px',
+                  borderRadius: 8,
+                  background: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  color: '#c4b5fd',
+                  fontWeight: 700,
+                  fontSize: 12.5,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6
+                }}
+              >
+                <span>☎️</span>
+                <span>নতুন ডায়াল করুন (Open Dialpad)</span>
               </button>
             </div>
           )}
@@ -31761,11 +32207,12 @@ function CallsAdmin() {
           <button
             type="button"
             className="sa-btn ghost"
-            onClick={() => setManualCallOpen(true)}
+            onClick={() => window.dispatchEvent(new CustomEvent('open-admin-dialpad'))}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6, borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38bdf8' }}
+            title="Open Phone Dialpad"
           >
             <span>📞</span>
-            <span>New Call</span>
+            <span>Phone Dialpad</span>
           </button>
           <button
             type="button"
