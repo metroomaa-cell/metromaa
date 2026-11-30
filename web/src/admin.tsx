@@ -3157,7 +3157,7 @@ export function Admin() {
               {pinnedPages.filter((p) => allowed.includes(p.id)).map((p) => (
                 <div className="sa-sub-row" key={`pin-${p.id}-${p.label}`}>
                   <button type="button" className={`sa-sub-item ${cur === p.id && activeSubItem === p.label ? 'on' : ''}`} onClick={() => openSidebarPage(p)} title={p.label}>
-                    <span>★ {p.label}</span>
+                    <span>★ {adminText(p.label)}</span>
                   </button>
                   <button type="button" className="sa-pin-page on" aria-label={`Unpin ${p.label}`} title={`Unpin ${p.label}`} onClick={() => togglePinnedPage(p)}>★</button>
                 </div>
@@ -3170,7 +3170,7 @@ export function Admin() {
           {/* 0. Saika AI — Dedicated Full Control Column */}
           {renderGroup(
             'saika_ai',
-            'Saika AI',
+            adminText('Saika AI'),
             <svg className="sa-grp-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ width: 18, height: 18, flexShrink: 0, color: '#c4b5fd' }}>
               <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z" />
               <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { taka } from './api';
+import { useStoreLanguage } from './language';
 
 export interface EcomDriveDashboardProps {
   onNav?: (tab: string) => void;
@@ -56,6 +57,20 @@ function getSmoothSplineArea(points: { x: number; y: number }[], baseY: number):
 }
 
 export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDashboardProps) {
+  const adminLang = useStoreLanguage();
+  const isBn = adminLang === 'bn';
+  const t = (en: string, bn: string) => (isBn ? bn : en);
+
+  const periodDisplay = (p: string) => {
+    if (p === 'today') return t('Today', 'আজ');
+    if (p === 'yesterday') return t('Yesterday', 'গতকাল');
+    if (p === '7d') return t('Last 7 Days', 'গত ৭ দিন');
+    if (p === '30d') return t('Last 30 Days', 'গত ৩০ দিন');
+    if (p === 'this_month') return t('This Month', 'চলতি মাস');
+    if (p === 'year') return t('Year', 'চলতি বছর');
+    if (p === 'all') return t('All Time', 'সব সময়');
+    return p;
+  };
   const [orders, setOrders] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [activeSubTab, setActiveSubTab] = useState<string>('my_dashboard');
@@ -613,14 +628,14 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
       <div className="ed-subnav-bar">
         <div className="ed-subnav-tabs">
           {[
-            { id: 'my_dashboard', label: 'My Dashboard' },
-            { id: 'overview', label: 'Overview' },
-            { id: 'decision', label: 'Decision' },
-            { id: 'operations', label: 'Operations' },
-            { id: 'products', label: 'Products' },
-            { id: 'marketing', label: 'Marketing' },
-            { id: 'customers', label: 'Customers & Team' },
-            { id: 'activity', label: 'Activity' },
+            { id: 'my_dashboard', label: t('My Dashboard', 'আমার ড্যাশবোর্ড') },
+            { id: 'overview', label: t('Overview', 'ওভারভিউ') },
+            { id: 'decision', label: t('Decision', 'সিদ্ধান্ত') },
+            { id: 'operations', label: t('Operations', 'অপারেশনস') },
+            { id: 'products', label: t('Products', 'পণ্যসমূহ') },
+            { id: 'marketing', label: t('Marketing', 'মার্কেটিং') },
+            { id: 'customers', label: t('Customers & Team', 'কাস্টমার ও টিম') },
+            { id: 'activity', label: t('Activity', 'অ্যাক্টিভিটি') },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -636,7 +651,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
         <div className="ed-subnav-right">
           {/* Live Dhaka Clock */}
           <div className="ed-dhaka-clock">
-            <span className="ed-clock-tag">DHAKA TIME</span>
+            <span className="ed-clock-tag">{t("DHAKA TIME", "ঢাকা সময়")}</span>
             <span className="ed-clock-val">{dhakaTime || '12:00:00 PM'}</span>
           </div>
 
@@ -659,13 +674,13 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               onChange={(e) => setPeriod(e.target.value as any)}
               className="ed-period-select"
             >
-              <option value="today">Today</option>
-              <option value="yesterday">Yesterday</option>
-              <option value="7d">Last 7 Days</option>
-              <option value="30d">Last 30 Days</option>
-              <option value="this_month">This Month</option>
-              <option value="year">Year</option>
-              <option value="all">All Time</option>
+              <option value="today">{t("Today", "আজ")}</option>
+              <option value="yesterday">{t("Yesterday", "গতকাল")}</option>
+              <option value="7d">{t("Last 7 Days", "গত ৭ দিন")}</option>
+              <option value="30d">{t("Last 30 Days", "গত ৩০ দিন")}</option>
+              <option value="this_month">{t("This Month", "চলতি মাস")}</option>
+              <option value="year">{t("Year", "চলতি বছর")}</option>
+              <option value="all">{t("All Time", "সব সময়")}</option>
             </select>
             <button
               type="button"
@@ -723,7 +738,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               title="Click to view all orders"
             >
               <div className="ed-card-header">
-                <span className="ed-card-title">Total Orders</span>
+                <span className="ed-card-title">{t("Total Orders", "মোট অর্ডার")}</span>
                 <div className="ed-card-header-actions">
                   <span
                     className="ed-filter-icon"
@@ -735,13 +750,13 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                   >
                     🝖
                   </span>
-                  <span className="ed-pill-badge">{period === 'today' ? 'Today' : period} ⌄</span>
+                  <span className="ed-pill-badge">{periodDisplay(period)} ⌄</span>
                 </div>
               </div>
               <div className="ed-metric-value">{totalOrders.toLocaleString()}</div>
               <div className={`ed-metric-trend ${totalOrdersDiff >= 0 ? 'up' : 'down'}`}>
                 <span>{totalOrdersDiff >= 0 ? '↗' : '↘'} {Math.abs(totalOrdersDiff)}%</span>
-                <span className="ed-trend-sub">Previous {prevTotalOrders}</span>
+                <span className="ed-trend-sub">{t("Previous", "পূর্ববর্তী")} {prevTotalOrders}</span>
               </div>
             </div>
 
@@ -752,16 +767,16 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               title="Click to view approved revenue orders"
             >
               <div className="ed-card-header">
-                <span className="ed-card-title">Revenue</span>
+                <span className="ed-card-title">{t("Revenue", "মোট আয়")}</span>
                 <div className="ed-card-header-actions">
                   <span className="ed-filter-icon">🝖</span>
-                  <span className="ed-pill-badge">{period === 'today' ? 'Today' : period} ⌄</span>
+                  <span className="ed-pill-badge">{periodDisplay(period)} ⌄</span>
                 </div>
               </div>
               <div className="ed-metric-value">{taka(revenue)}</div>
               <div className={`ed-metric-trend ${revenueDiff >= 0 ? 'up' : 'down'}`}>
                 <span>{revenueDiff >= 0 ? '↗' : '↘'} {Math.abs(revenueDiff)}%</span>
-                <span className="ed-trend-sub">Previous {taka(prevRevenue)}</span>
+                <span className="ed-trend-sub">{t("Previous", "পূর্ববর্তী")} {taka(prevRevenue)}</span>
               </div>
             </div>
 
@@ -772,16 +787,16 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               title="Click to view profit report"
             >
               <div className="ed-card-header">
-                <span className="ed-card-title">Profit</span>
+                <span className="ed-card-title">{t("Profit", "লাভ")}</span>
                 <div className="ed-card-header-actions">
                   <span className="ed-filter-icon">🝖</span>
-                  <span className="ed-pill-badge">{period === 'today' ? 'Today' : period} ⌄</span>
+                  <span className="ed-pill-badge">{periodDisplay(period)} ⌄</span>
                 </div>
               </div>
               <div className="ed-metric-value">{taka(profit)}</div>
               <div className={`ed-metric-trend ${profitDiff >= 0 ? 'up' : 'down'}`}>
                 <span>{profitDiff >= 0 ? '↗' : '↘'} {Math.abs(profitDiff)}%</span>
-                <span className="ed-trend-sub">Previous {taka(prevProfit)}</span>
+                <span className="ed-trend-sub">{t("Previous", "পূর্ববর্তী")} {taka(prevProfit)}</span>
               </div>
             </div>
 
@@ -792,14 +807,14 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               title="Click to view pending orders"
             >
               <div className="ed-card-header">
-                <span className="ed-card-title">Pending Web Orders</span>
+                <span className="ed-card-title">{t("Pending Web Orders", "পেন্ডিং ওয়েব অর্ডার")}</span>
                 <div className="ed-card-header-actions">
-                  <span className="ed-pill-badge">{period === 'today' ? 'Today' : period} ⌄</span>
+                  <span className="ed-pill-badge">{periodDisplay(period)} ⌄</span>
                 </div>
               </div>
               <div className="ed-metric-value">{pendingWebOrders.toLocaleString()}</div>
               <div className="ed-metric-trend neutral">
-                <span className="ed-trend-sub">Action required in queue</span>
+                <span className="ed-trend-sub">{t("Action required in queue", "কিউতে অ্যাকশন প্রয়োজন")}</span>
               </div>
             </div>
           </div>
@@ -809,8 +824,8 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
             {/* Left: Web Order Report */}
             <div className="ed-panel-card">
               <div className="ed-panel-header">
-                <span className="ed-panel-title">Web Order Report</span>
-                <span className="ed-pill-badge">{period === 'today' ? 'Today' : period} ⌄</span>
+                <span className="ed-panel-title">{t("Web Order Report", "ওয়েব অর্ডার রিপোর্ট")}</span>
+                <span className="ed-pill-badge">{periodDisplay(period)} ⌄</span>
               </div>
 
               <div className="ed-tab-pills">
@@ -819,14 +834,14 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                   className={`ed-tab-pill ${webOrderReportTab === 'web' ? 'active' : ''}`}
                   onClick={() => setWebOrderReportTab('web')}
                 >
-                  Web Orders
+                  {t("Web Orders", "ওয়েব অর্ডার")}
                 </button>
                 <button
                   type="button"
                   className={`ed-tab-pill ${webOrderReportTab === 'incomplete' ? 'active' : ''}`}
                   onClick={() => setWebOrderReportTab('incomplete')}
                 >
-                  Incomplete Orders
+                  {t("Incomplete Orders", "অসম্পূর্ণ অর্ডার")}
                 </button>
               </div>
 
@@ -839,7 +854,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     { label: 'Cancel', value: statusCounts.cancel, color: '#ec4899' },
                   ],
                   statusCounts.total,
-                  `Total Orders: ${statusCounts.total}`,
+                  isBn ? `মোট অর্ডার: ${statusCounts.total}` : `Total Orders: ${statusCounts.total}`,
                   ''
                 )}
 
@@ -850,7 +865,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     title="Filter processing orders"
                   >
                     <span className="ed-legend-dot" style={{ background: '#f97316' }} />
-                    <span className="ed-legend-label">Processing</span>
+                    <span className="ed-legend-label">{t("Processing", "প্রসেসিং")}</span>
                     <span className="ed-legend-val">({statusCounts.processing})</span>
                   </div>
                   <div
@@ -859,7 +874,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     title="Filter on hold orders"
                   >
                     <span className="ed-legend-dot" style={{ background: '#38bdf8' }} />
-                    <span className="ed-legend-label">On Hold</span>
+                    <span className="ed-legend-label">{t("On Hold", "হোল্ডে আছে")}</span>
                     <span className="ed-legend-val">({statusCounts.hold})</span>
                   </div>
                   <div
@@ -868,7 +883,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     title="Filter approved orders"
                   >
                     <span className="ed-legend-dot" style={{ background: '#8b5cf6' }} />
-                    <span className="ed-legend-label">Approved</span>
+                    <span className="ed-legend-label">{t("Approved", "অনুমোদিত")}</span>
                     <span className="ed-legend-val">({statusCounts.approved})</span>
                   </div>
                   <div
@@ -877,7 +892,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     title="Filter cancelled orders"
                   >
                     <span className="ed-legend-dot" style={{ background: '#ec4899' }} />
-                    <span className="ed-legend-label">Cancel</span>
+                    <span className="ed-legend-label">{t("Cancel", "বাতিল")}</span>
                     <span className="ed-legend-val">({statusCounts.cancel})</span>
                   </div>
                 </div>
@@ -887,23 +902,23 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
             {/* Right: Orders by Source */}
             <div className="ed-panel-card">
               <div className="ed-panel-header" style={{ flexWrap: 'wrap', gap: 6 }}>
-                <span className="ed-panel-title">Orders by Source</span>
+                <span className="ed-panel-title">{t("Orders by Source", "উৎস অনুযায়ী অর্ডার")}</span>
                 <div className="ed-header-controls">
                   <div className="ed-toggle-group">
-                    <span className="ed-toggle-label">VIEW</span>
+                    <span className="ed-toggle-label">{t("VIEW", "ভিউ")}</span>
                     <button
                       type="button"
                       className={`ed-toggle-btn ${sourceView === 'source' ? 'active' : ''}`}
                       onClick={() => setSourceView('source')}
                     >
-                      Source
+                      {t("Source", "উৎস")}
                     </button>
                     <button
                       type="button"
                       className={`ed-toggle-btn ${sourceView === 'channel' ? 'active' : ''}`}
                       onClick={() => setSourceView('channel')}
                     >
-                      Channel
+                      {t("Channel", "চ্যানেল")}
                     </button>
                   </div>
 
@@ -913,19 +928,19 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                       className={`ed-toggle-btn ${sourceFormat === 'chart' ? 'active' : ''}`}
                       onClick={() => setSourceFormat('chart')}
                     >
-                      Chart
+                      {t("Chart", "চার্ট")}
                     </button>
                     <button
                       type="button"
                       className={`ed-toggle-btn ${sourceFormat === 'table' ? 'active' : ''}`}
                       onClick={() => setSourceFormat('table')}
                     >
-                      Table
+                      {t("Table", "টেবিল")}
                     </button>
                   </div>
 
-                  <span className="ed-pill-badge">🝖 Approved ⌄</span>
-                  <span className="ed-pill-badge">{period === 'today' ? 'Today' : period} ⌄</span>
+                  <span className="ed-pill-badge">🝖 {t("Approved", "অনুমোদিত")} ⌄</span>
+                  <span className="ed-pill-badge">{periodDisplay(period)} ⌄</span>
                 </div>
               </div>
 
@@ -938,8 +953,8 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                       color: s.color,
                     })),
                     sourceStats.totalVal || 1,
-                    `Total Orders: ${sourceStats.totalVal}`,
-                    `Total Value: ${taka(revenue)}`
+                    isBn ? `মোট অর্ডার: ${sourceStats.totalVal}` : `Total Orders: ${sourceStats.totalVal}`,
+                    isBn ? `মোট মূল্য: ${taka(revenue)}` : `Total Value: ${taka(revenue)}`
                   )}
 
                   <div className="ed-legend-list">
@@ -963,10 +978,10 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                   <table className="ed-source-table">
                     <thead>
                       <tr>
-                        <th>Source</th>
-                        <th>Orders</th>
-                        <th>Revenue</th>
-                        <th>Share</th>
+                        <th>{t("Source", "উৎস")}</th>
+                        <th>{t("Orders", "অর্ডার")}</th>
+                        <th>{t("Revenue", "আয়")}</th>
+                        <th>{t("Share", "অংশ")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -992,13 +1007,13 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
           <div className="ed-panel-card full-width ed-order-counts-card">
             <div className="ed-counts-top-row">
               <div className="ed-counts-title-area">
-                <div className="ed-panel-title">Order Counts</div>
-                <div className="ed-panel-subtitle">Orders created vs sent to courier in the selected range</div>
+                <div className="ed-panel-title">{t("Order Counts", "অর্ডারের সংখ্যা")}</div>
+                <div className="ed-panel-subtitle">{t("Orders created vs sent to courier in the selected range", "নির্বাচিত সময়ে তৈরি হওয়া অর্ডার বনাম কুরিয়ারে পাঠানো অর্ডার")}</div>
               </div>
 
               <div className="ed-counts-ctrl-area">
                 <div className="ed-period-picker-counts">
-                  <span>Last 30 days</span>
+                  <span>{t("Last 30 days", "গত ৩০ দিন")}</span>
                   <span className="ed-chevron">⌄</span>
                 </div>
 
@@ -1006,7 +1021,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                   <div className="ed-counts-badge-created">
                     <div className="ed-badge-header">
                       <span className="ed-badge-square purple">■</span>
-                      <span className="ed-badge-label">Created</span>
+                      <span className="ed-badge-label">{t("Created", "তৈরিকৃত")}</span>
                     </div>
                     <div className="ed-badge-number">{last30DaysStats.totalCreated.toLocaleString()}</div>
                   </div>
@@ -1015,8 +1030,8 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     <div className="ed-badge-header">
                       <span className="ed-badge-square teal">■</span>
                       <div className="ed-badge-label-multiline">
-                        <span>Sent to</span>
-                        <span>Courier</span>
+                        <span>{t("Sent to", "কুরিয়ারে")}</span>
+                        <span>{t("Courier", "প্রেরিত")}</span>
                       </div>
                     </div>
                     <div className="ed-badge-number">{last30DaysStats.totalCourier.toLocaleString()}</div>
@@ -1055,9 +1070,9 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
             {/* Header: Title, Subtitle, and Filter Pills */}
             <div className="ed-earning-top-row">
               <div className="ed-earning-title-area">
-                <div className="ed-panel-title">Earning Reports</div>
+                <div className="ed-panel-title">{t("Earning Reports", "আয়ের রিপোর্ট")}</div>
                 <div className="ed-panel-subtitle">
-                  Ad Spend vs Orders vs Revenue vs Profit overview, month by month · Aug 26 to Nov 26
+                  {t("Ad Spend vs Orders vs Revenue vs Profit overview, month by month · Aug 26 to Nov 26", "বিজ্ঞাপন ব্যয় বনাম অর্ডার বনাম মোট আয় বনাম লাভ ওভারভিউ")}
                 </div>
               </div>
 
@@ -1070,7 +1085,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                   title="Toggle approved orders filter"
                 >
                   <span>🝖</span>
-                  <span>{earningFilterApproved ? 'Approved' : 'All Status'}</span>
+                  <span>{earningFilterApproved ? t('Approved', 'অনুমোদিত') : t('All Status', 'সব স্ট্যাটাস')}</span>
                   <span className="ed-chevron">⌄</span>
                 </button>
 
@@ -1082,14 +1097,14 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     <line x1="8" y1="2" x2="8" y2="6" />
                     <line x1="3" y1="10" x2="21" y2="10" />
                   </svg>
-                  <span>Year</span>
+                  <span>{t("Year", "চলতি বছর")}</span>
                   <span className="ed-chevron">⌄</span>
                 </div>
 
                 {/* Show by Auto Dropdown Pill */}
                 <div className="ed-pill-badge ed-pill-showby">
-                  <span className="ed-pill-muted-label">Show by</span>
-                  <span className="ed-pill-val">Auto</span>
+                  <span className="ed-pill-muted-label">{t("Show by", "ভিউ মোড")}</span>
+                  <span className="ed-pill-val">{t("Auto", "অটো")}</span>
                   <span className="ed-chevron">⌄</span>
                 </div>
 
@@ -1122,7 +1137,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
                   </svg>
                 </div>
-                <span className="ed-metric-tile-label">Orders</span>
+                <span className="ed-metric-tile-label">{t("Orders", "অর্ডার")}</span>
               </button>
 
               {/* Tile 2: Revenue */}
@@ -1141,7 +1156,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     <line x1="6" y1="20" x2="6" y2="14" />
                   </svg>
                 </div>
-                <span className="ed-metric-tile-label">Revenue</span>
+                <span className="ed-metric-tile-label">{t("Revenue", "মোট আয়")}</span>
               </button>
 
               {/* Tile 3: Profit */}
@@ -1156,7 +1171,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                 <div className="ed-metric-tile-icon-box orange">
                   <span className="ed-currency-icon-sym">$</span>
                 </div>
-                <span className="ed-metric-tile-label">Profit</span>
+                <span className="ed-metric-tile-label">{t("Profit", "লাভ")}</span>
               </button>
 
               {/* Tile 4: Ad Spend */}
@@ -1174,7 +1189,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
                   </svg>
                 </div>
-                <span className="ed-metric-tile-label">Ad Spend</span>
+                <span className="ed-metric-tile-label">{t("Ad Spend", "বিজ্ঞাপন ব্যয়")}</span>
               </button>
 
               {/* Tile 5: Add / Reset Tile */}
@@ -1421,7 +1436,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
             <div className="ed-panel-card">
               <div className="ed-panel-header">
                 <div>
-                  <div className="ed-panel-title">Hourly Combined</div>
+                  <div className="ed-panel-title">{t("Hourly Combined", "ঘণ্টাভিত্তিক সমন্বিত চিত্র")}</div>
                   <div className="ed-panel-subtitle">
                     {todayDhakaKey || '2026-11-23'} vs {yesterdayDhakaKey || '2026-11-22'}
                   </div>
@@ -1601,7 +1616,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
             {/* Right: Top Selling Products */}
             <div className="ed-panel-card">
               <div className="ed-panel-header">
-                <span className="ed-panel-title">Top Selling Products</span>
+                <span className="ed-panel-title">{t("Top Selling Products", "সর্বোচ্চ বিক্রিত পণ্য")}</span>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <button
                     type="button"
@@ -1612,7 +1627,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
                     Top {topProductsLimit} ⌄
                   </button>
                   <span className="ed-pill-badge">🝖 Approved ⌄</span>
-                  <span className="ed-pill-badge">{period === 'today' ? 'Today' : period} ⌄</span>
+                  <span className="ed-pill-badge">{periodDisplay(period)} ⌄</span>
                 </div>
               </div>
 
@@ -1661,7 +1676,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
         <div className="ed-overview-tab-view">
           <div className="ed-metrics-grid">
             <div className="ed-metric-card">
-              <span className="ed-card-title">Delivered Rate</span>
+              <span className="ed-card-title">{t("Delivered Rate", "ডেলিভারি সফলতার হার")}</span>
               <div className="ed-metric-value">
                 {orders.length > 0
                   ? Math.round((orders.filter((o) => o.status === 'delivered').length / orders.length) * 100)
@@ -1670,14 +1685,14 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               <span className="ed-trend-sub">Successfully fulfilled orders</span>
             </div>
             <div className="ed-metric-card">
-              <span className="ed-card-title">Average Order Value (AOV)</span>
+              <span className="ed-card-title">{t("Average Order Value (AOV)", "গড় অর্ডার মূল্য (AOV)")}</span>
               <div className="ed-metric-value">
                 {orders.length > 0 ? taka(Math.round(revenue / Math.max(1, totalOrders))) : '৳0'}
               </div>
               <span className="ed-trend-sub">Average cart checkout size</span>
             </div>
             <div className="ed-metric-card">
-              <span className="ed-card-title">Return &amp; Cancel Rate</span>
+              <span className="ed-card-title">{t("Return & Cancel Rate", "রিটার্ন ও বাতিল হার")}</span>
               <div className="ed-metric-value" style={{ color: '#f43f5e' }}>
                 {orders.length > 0
                   ? Math.round(
@@ -1688,7 +1703,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               <span className="ed-trend-sub">RTO and customer cancellations</span>
             </div>
             <div className="ed-metric-card">
-              <span className="ed-card-title">Pipeline In Transit</span>
+              <span className="ed-card-title">{t("Pipeline In Transit", "ট্রানজিটে থাকা পার্সেল")}</span>
               <div className="ed-metric-value" style={{ color: '#38bdf8' }}>
                 {orders.filter((o) => ['shipped', 'hold'].includes(o.status)).length}
               </div>
@@ -1706,7 +1721,7 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               className="ed-metric-card clickable"
               onClick={() => onOrdersView?.('Ready to Ship', 'ready_to_ship')}
             >
-              <span className="ed-card-title">Ready To Ship</span>
+              <span className="ed-card-title">{t("Ready To Ship", "শিপিংয়ের জন্য প্রস্তুত")}</span>
               <div className="ed-metric-value" style={{ color: '#38bdf8' }}>
                 {decisionStats.approvedOrders.length}
               </div>
@@ -1716,25 +1731,25 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
               className="ed-metric-card clickable"
               onClick={() => onOrdersView?.('Order List', 'pending')}
             >
-              <span className="ed-card-title">Pending Confirmation</span>
+              <span className="ed-card-title">{t("Pending Confirmation", "কনফার্মেশনের অপেক্ষায়")}</span>
               <div className="ed-metric-value" style={{ color: '#fbbf24' }}>
                 {decisionStats.pendingOrders.length}
               </div>
               <span className="ed-trend-sub">Needs customer call confirmation</span>
             </div>
             <div className="ed-metric-card">
-              <span className="ed-card-title">Duplicate Risk</span>
+              <span className="ed-card-title">{t("Duplicate Risk", "ডুপ্লিকেট ঝুঁকি")}</span>
               <div className="ed-metric-value" style={{ color: '#f43f5e' }}>
                 {decisionStats.duplicateCount}
               </div>
-              <span className="ed-trend-sub">Orders with duplicate phone numbers</span>
+              <span className="ed-trend-sub">{t("Orders with duplicate phone numbers", "একই ফোন নম্বরের একাধিক অর্ডার")}</span>
             </div>
             <div className="ed-metric-card">
-              <span className="ed-card-title">Stale Shipments (72h+)</span>
+              <span className="ed-card-title">{t("Stale Shipments (72h+)", "দেরি হওয়া পার্সেল (৭২+ ঘণ্টা)")}</span>
               <div className="ed-metric-value" style={{ color: '#c084fc' }}>
                 {decisionStats.staleCourierCount}
               </div>
-              <span className="ed-trend-sub">No courier update for over 3 days</span>
+              <span className="ed-trend-sub">{t("No courier update for over 3 days", "৩ দিনের বেশি কোনো আপডেট নেই")}</span>
             </div>
           </div>
         </div>
@@ -1745,13 +1760,13 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
         <div className="ed-operations-tab-view">
           <div className="ed-panel-card full-width">
             <div className="ed-panel-header">
-              <span className="ed-panel-title">Operations &amp; Courier Fulfillment</span>
+              <span className="ed-panel-title">{t("Operations & Courier Fulfillment", "অপারেশনস ও কুরিয়ার ফুলফিলমেন্ট")}</span>
               <button
                 type="button"
                 className="ed-pill-badge clickable"
                 onClick={() => onNav?.('orders')}
               >
-                Go to Orders Dashboard →
+                {t("Go to Orders Dashboard →", "অর্ডার ড্যাশবোর্ডে যান →")}
               </button>
             </div>
             <div className="ed-earning-grid">
@@ -1789,13 +1804,13 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
         <div className="ed-products-tab-view">
           <div className="ed-panel-card full-width">
             <div className="ed-panel-header">
-              <span className="ed-panel-title">Product Catalog &amp; Stock Intelligence</span>
+              <span className="ed-panel-title">{t("Product Catalog & Stock Intelligence", "পণ্য ক্যাটালগ ও স্টক বিশ্লেষণ")}</span>
               <button
                 type="button"
                 className="ed-pill-badge clickable"
                 onClick={() => onNav?.('products')}
               >
-                Manage All Products →
+                {t("Manage All Products →", "সকল পণ্য পরিচালনা করুন →")}
               </button>
             </div>
             <div className="ed-products-list">
@@ -1830,28 +1845,28 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
         <div className="ed-marketing-tab-view">
           <div className="ed-metrics-grid">
             <div className="ed-metric-card">
-              <span className="ed-card-title">Facebook Ads Traffic</span>
+              <span className="ed-card-title">{t("Facebook Ads Traffic", "ফেসবুক অ্যাডস ট্রাফিক")}</span>
               <div className="ed-metric-value" style={{ color: '#38bdf8' }}>
                 {orders.filter((o) => String(o.source || '').toUpperCase().includes('FB')).length}
               </div>
-              <span className="ed-trend-sub">Orders from Meta campaigns</span>
+              <span className="ed-trend-sub">{t("Orders from Meta campaigns", "মেটা ক্যাম্পেইন থেকে আসা অর্ডার")}</span>
             </div>
             <div className="ed-metric-card">
-              <span className="ed-card-title">Organic Direct Traffic</span>
+              <span className="ed-card-title">{t("Organic Direct Traffic", "অর্গানিক ডিরেক্ট ট্রাফিক")}</span>
               <div className="ed-metric-value" style={{ color: '#34d399' }}>
                 {orders.filter((o) => !String(o.source || '').toUpperCase().includes('FB')).length}
               </div>
-              <span className="ed-trend-sub">Direct &amp; search orders</span>
+              <span className="ed-trend-sub">{t("Direct & search orders", "সরাসরি ও সার্চ থেকে আসা অর্ডার")}</span>
             </div>
             <div className="ed-metric-card">
-              <span className="ed-card-title">Estimated Ad Spend</span>
+              <span className="ed-card-title">{t("Estimated Ad Spend", "আনুমানিক বিজ্ঞাপন ব্যয়")}</span>
               <div className="ed-metric-value">৳0</div>
-              <span className="ed-trend-sub">Connect Ads Manager in Integrations</span>
+              <span className="ed-trend-sub">{t("Connect Ads Manager in Integrations", "ইন্টিগ্রেশনস থেকে অ্যাডস ম্যানেজার কানেক্ট করুন")}</span>
             </div>
             <div className="ed-metric-card">
-              <span className="ed-card-title">ROAS Performance</span>
+              <span className="ed-card-title">{t("ROAS Performance", "বিজ্ঞাপন লাভজনকতা (ROAS)")}</span>
               <div className="ed-metric-value" style={{ color: '#c084fc' }}>Optimal</div>
-              <span className="ed-trend-sub">High return on ad spend</span>
+              <span className="ed-trend-sub">{t("High return on ad spend", "বিজ্ঞাপনে ভালো রিটার্ন")}</span>
             </div>
           </div>
         </div>
@@ -1862,43 +1877,43 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
         <div className="ed-customers-tab-view">
           <div className="ed-panel-card full-width">
             <div className="ed-panel-header">
-              <span className="ed-panel-title">Customer CRM Intelligence</span>
+              <span className="ed-panel-title">{t("Customer CRM Intelligence", "কাস্টমার সিআরএম বিশ্লেষণ")}</span>
               <button
                 type="button"
                 className="ed-pill-badge clickable"
                 onClick={() => onNav?.('customers')}
               >
-                Open Customer CRM →
+                {t("Open Customer CRM →", "কাস্টমার সিআরএম খুলুন →")}
               </button>
             </div>
             <div className="ed-metrics-grid">
               <div className="ed-metric-card">
-                <span className="ed-card-title">Total Unique Customers</span>
+                <span className="ed-card-title">{t("Total Unique Customers", "মোট ইউনিক কাস্টমার")}</span>
                 <div className="ed-metric-value">
                   {new Set(orders.map((o) => o.customer?.phone || o.phone).filter(Boolean)).size}
                 </div>
-                <span className="ed-trend-sub">Registered buyer profiles</span>
+                <span className="ed-trend-sub">{t("Registered buyer profiles", "নিবন্ধিত ক্রেতা প্রোফাইল")}</span>
               </div>
               <div className="ed-metric-card">
-                <span className="ed-card-title">High Trust Score Buyers</span>
+                <span className="ed-card-title">{t("High Trust Score Buyers", "উচ্চ বিশ্বস্ত ক্রেতা")}</span>
                 <div className="ed-metric-value" style={{ color: '#10b981' }}>
                   {orders.filter((o) => (o.trustScore?.rate || 0) >= 80).length}
                 </div>
-                <span className="ed-trend-sub">80%+ delivery success history</span>
+                <span className="ed-trend-sub">{t("80%+ delivery success history", "৮০%+ ডেলিভারি সফলতার হিস্টোরি")}</span>
               </div>
               <div className="ed-metric-card">
-                <span className="ed-card-title">Repeat Customers</span>
+                <span className="ed-card-title">{t("Repeat Customers", "রিপিট কাস্টমার")}</span>
                 <div className="ed-metric-value" style={{ color: '#a855f7' }}>
                   {orders.filter((o) => o.isRepeat || o.orderCount > 1).length}
                 </div>
-                <span className="ed-trend-sub">Loyal return shoppers</span>
+                <span className="ed-trend-sub">{t("Loyal return shoppers", "নিয়মিত রিপিট ক্রেতা")}</span>
               </div>
               <div className="ed-metric-card">
-                <span className="ed-card-title">High Risk Customers</span>
+                <span className="ed-card-title">{t("High Risk Customers", "উচ্চ ঝুঁকিপূর্ণ কাস্টমার")}</span>
                 <div className="ed-metric-value" style={{ color: '#f43f5e' }}>
                   {orders.filter((o) => (o.trustScore?.rate || 100) < 40).length}
                 </div>
-                <span className="ed-trend-sub">Low completion history</span>
+                <span className="ed-trend-sub">{t("Low completion history", "কম ডেলিভারি গ্রহণের রেকর্ড")}</span>
               </div>
             </div>
           </div>
@@ -1910,8 +1925,8 @@ export function EcomDriveDashboard({ onNav, onOrdersView, aFetch }: EcomDriveDas
         <div className="ed-activity-tab-view">
           <div className="ed-panel-card full-width">
             <div className="ed-panel-header">
-              <span className="ed-panel-title">Real-Time Store Activity Log</span>
-              <span className="ed-pill-badge">Live Feed</span>
+              <span className="ed-panel-title">{t("Real-Time Store Activity Log", "রিয়েল-টাইম স্টোর অ্যাক্টিভিটি লগ")}</span>
+              <span className="ed-pill-badge">{t("Live Feed", "লাইভ ফিড")}</span>
             </div>
             <div className="ed-products-list">
               {orders.slice(0, 10).map((o, idx) => (
