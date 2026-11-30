@@ -33558,6 +33558,10 @@ function CallsAdmin() {
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#e2e8f0', marginBottom: 6 }}>SIP Username / Extension</label>
                 <input
+                  name="sip_setting_extension"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-form-type="other"
                   value={settings.sipUsername || ''}
                   onChange={(e) => setSettings({ ...settings, sipUsername: e.target.value })}
                   placeholder="1001"
@@ -33569,6 +33573,10 @@ function CallsAdmin() {
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#e2e8f0', marginBottom: 6 }}>SIP Secret / Password</label>
                 <input
                   type="password"
+                  name="sip_setting_secret"
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-form-type="other"
                   value={settings.sipPassword || ''}
                   onChange={(e) => setSettings({ ...settings, sipPassword: e.target.value })}
                   placeholder="••••••••"
@@ -33599,6 +33607,9 @@ function CallsAdmin() {
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#e2e8f0', marginBottom: 6 }}>{adminTranslate("ElevenLabs API Key (Optional - Natural Voice)")}</label>
                 <input
                   type="password"
+                  name="elevenlabs_setting_key"
+                  autoComplete="new-password"
+                  data-lpignore="true"
                   value={settings.aiCalling?.elevenLabsKey || ''}
                   onChange={(e) => setSettings({ ...settings, aiCalling: { ...(settings.aiCalling || {}), elevenLabsKey: e.target.value } })}
                   placeholder="sk_..."
@@ -33609,6 +33620,9 @@ function CallsAdmin() {
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#e2e8f0', marginBottom: 6 }}>ElevenLabs Voice ID</label>
                 <input
+                  name="elevenlabs_setting_voice"
+                  autoComplete="off"
+                  data-lpignore="true"
                   value={settings.aiCalling?.elevenLabsVoiceId || ''}
                   onChange={(e) => setSettings({ ...settings, aiCalling: { ...(settings.aiCalling || {}), elevenLabsVoiceId: e.target.value } })}
                   placeholder="pNInz6obpgDQGcFmaJgB"
@@ -33623,6 +33637,9 @@ function CallsAdmin() {
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
                     type="password"
+                    name="gemini_setting_key"
+                    autoComplete="new-password"
+                    data-lpignore="true"
                     value={settings.geminiApiKey || ''}
                     onChange={(e) => setSettings({ ...settings, geminiApiKey: e.target.value })}
                     placeholder={adminTranslate("Paste new Gemini API Key (AIzaSy...) here")}
