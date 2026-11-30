@@ -6723,6 +6723,9 @@ function OrdersAdmin({
   me?: any;
   role?: string;
 }) {
+  const ordersAdminLang = useStoreLanguage();
+  const isBn = ordersAdminLang === 'bn';
+  const t = (en: string, bn: string) => (isBn ? bn : en);
   const currentUsername = String(me?.username || '').trim().toLowerCase();
   const currentName = String(me?.name || me?.username || 'Staff').trim();
   const [assignmentFilter, setAssignmentFilter] = useState<'all' | 'mine' | 'unassigned'>('all');
@@ -7706,7 +7709,7 @@ function OrdersAdmin({
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: '#c4b5fd', display: 'flex', alignItems: 'center', gap: 5 }}>
-              🛡️ কল গার্ড ও স্টাফ কিউ:
+              {t('🛡️ Call Guard & Staff Queue:', '🛡️ কল গার্ড ও কর্মী কিউ:')}
             </span>
             <button
               type="button"
@@ -7722,7 +7725,7 @@ function OrdersAdmin({
                 border: assignmentFilter === 'all' ? '1px solid #8b5cf6' : '1px solid rgba(255,255,255,0.1)'
               }}
             >
-              🌐 সব অর্ডার
+              {t('🌐 All Orders', '🌐 সব অর্ডার')}
             </button>
             <button
               type="button"
@@ -7739,7 +7742,7 @@ function OrdersAdmin({
               }}
               title="শুধু আপনার জন্য নির্ধারিত অর্ডারগুলো দেখুন"
             >
-              👤 আমার দায়িত্ব ({myAssignedCount})
+              {t(`👤 My Assigned (${myAssignedCount})`, `👤 আমার দায়িত্ব (${myAssignedCount})`)}
             </button>
             <button
               type="button"
@@ -7756,7 +7759,7 @@ function OrdersAdmin({
               }}
               title="Unassigned pending orders"
             >
-              Unassigned ({unassignedCount})
+              {t(`⏳ Unassigned (${unassignedCount})`, `⏳ বাকি অর্ডার (${unassignedCount})`)}
             </button>
             <button
               type="button"
@@ -7796,7 +7799,7 @@ function OrdersAdmin({
               title="Automatically dial pending orders in sequence with 3s wrapup"
             >
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#34d399', boxShadow: '0 0 6px #34d399' }} />
-              <span>POWER DIALER</span>
+              <span>{t('POWER DIALER', 'পাওয়ার ডায়ালপ্যাড')}</span>
             </button>
           </div>
 
@@ -7832,7 +7835,7 @@ function OrdersAdmin({
             onClick={() => switchTab('ready_to_ship')}
             title="Approved or confirmed orders without an existing courier consignment"
           >
-            <span>📦 Ready to Ship</span>
+            <span>📦 {t('Ready to Ship', 'শিপিংয়ের জন্য প্রস্তুত')}</span>
             <span className="sa-filter-count">{(Array.isArray(orders) ? orders : []).filter((o) => ['approved', 'confirmed'].includes(String(o.status || '').toLowerCase()) && !o.courier?.consignment).length}</span>
           </button>
           {['all', ...STATUSES].map((s) => {
@@ -7854,7 +7857,7 @@ function OrdersAdmin({
                   onClick={() => switchTab(s)}
                   title={isLostTab ? 'Parcels marked Lost / Missing / Damaged at Courier' : undefined}
                 >
-                  <span>{s === 'all' ? 'All' : isLostTab ? '🚨 Lost Parcel' : s}</span>
+                  <span>{s === 'all' ? t('All Orders', 'সব অর্ডার') : isLostTab ? t('🚨 Lost Parcel', '🚨 হারানো পার্সেল') : t(s.charAt(0).toUpperCase() + s.slice(1), s === 'pending' ? 'অপেক্ষমাণ' : s === 'incomplete' ? 'অসম্পূর্ণ' : s === 'confirmed' ? 'কনফার্মড' : s === 'processing' ? 'প্রসেসিং' : s === 'shipped' ? 'পাঠানো হয়েছে' : s === 'delivered' ? 'ডেলিভার্ড' : s === 'cancelled' ? 'বাতিল' : s === 'return' ? 'রিটার্ন' : s === 'hold' ? 'হোল্ড' : s)}</span>
                   <span className="sa-filter-count">{cnt}</span>
                 </button>
                 {s === 'shipped' && (
@@ -7864,7 +7867,7 @@ function OrdersAdmin({
                     onClick={() => switchTab('courier_hold')}
                     title="Parcels held/rescheduled/attempted at Courier"
                   >
-                    <span>⚠️ Courier Hold</span>
+                    <span>{t('⚠️ Courier Hold', '⚠️ কুরিয়ার হোল্ড')}</span>
                     <span className="sa-filter-count">{chCount}</span>
                   </button>
                 )}
@@ -7879,7 +7882,7 @@ function OrdersAdmin({
                 className={filter === 'exchange' ? 'on' : ''}
                 onClick={() => switchTab('exchange')}
               >
-                <span>🔄 Exchange</span>
+                <span>{t('🔄 Exchange', '🔄 এক্সচেঞ্জ')}</span>
                 <span className="sa-filter-count">{exCount}</span>
               </button>
             );
@@ -8186,12 +8189,12 @@ function OrdersAdmin({
       )}
       <div className="sa-summary">
         <div className="sumtotal">
-          <span className="sumtotal-label">Order value in this view</span>
+          <span className="sumtotal-label">{t('Order value in this view', 'এই ভিউয়ের মোট অর্ডার মূল্য')}</span>
           <div className="sumtotal-main">
             <b>{taka(shownTotal)}</b>
-            <span className="sumtotal-badge">{shown.length} order{shown.length !== 1 ? 's' : ''}</span>
+            <span className="sumtotal-badge">{isBn ? `${shown.length}টি অর্ডার` : `${shown.length} order${shown.length !== 1 ? 's' : ''}`}</span>
           </div>
-          <div className="sumtotal-sub">{taka(liveTotal)} net (excluding cancelled)</div>
+          <div className="sumtotal-sub">{taka(liveTotal)} {t('net (excluding cancelled)', 'নেট (বাতিল ব্যতীত)')}</div>
         </div>
         <div className="courierratio">
           {courierRatio.map(([name, n]) => (
@@ -8235,13 +8238,13 @@ function OrdersAdmin({
       <div className="sa-card ogwrap">
         <div className="ogrid-head">
           <span><input type="checkbox" checked={allChecked} onChange={toggleAll} /></span>
-          <span>Order & Date</span>
-          <span>{adminTranslate("Customer")}</span>
-          <span>Item & Option</span>
-          <span className="r">{adminTranslate("Total")}</span>
-          <span style={{ textAlign: 'center' }}>{adminTranslate("Status")}</span>
-          <span style={{ textAlign: 'center', color: '#c4b5fd' }}>🚚 Courier History</span>
-          <span style={{ textAlign: 'right' }}>{adminTranslate("Actions")}</span>
+          <span>{t('Order & Date', 'অর্ডার ও তারিখ')}</span>
+          <span>{t('Customer', 'কাস্টমার')}</span>
+          <span>{t('Item & Option', 'পণ্য ও অপশন')}</span>
+          <span className="r">{t('Total', 'মোট মূল্য')}</span>
+          <span style={{ textAlign: 'center' }}>{t('Status', 'স্ট্যাটাস')}</span>
+          <span style={{ textAlign: 'center', color: '#c4b5fd' }}>{t('🚚 Courier History', '🚚 কুরিয়ার ডেলিভারি')}</span>
+          <span style={{ textAlign: 'right' }}>{t('Actions', 'অ্যাকশন')}</span>
         </div>
         {paged.map((o) => {
           const first = o.items[0];
@@ -8350,7 +8353,7 @@ function OrdersAdmin({
                     const parsed = dt ? new Date(dt).getTime() : NaN;
                     return !isNaN(parsed) && Date.now() - parsed < 86400000 ? (
                       <span style={{ background: '#8b5cf6', color: '#fff', fontSize: 9, fontWeight: 800, padding: '1px 5px', borderRadius: 4 }}>
-                        NEW
+                        {t('NEW', 'নতুন')}
                       </span>
                     ) : null;
                   })()}
@@ -8453,7 +8456,7 @@ function OrdersAdmin({
                       }}
                       title={`Click to view all ${phoneCount[o.customer?.phone]} orders for this customer`}
                     >
-                      <span>Repeat</span>
+                      <span>{t('Repeat', 'রিপিট')}</span>
                       <span style={{ fontSize: 9.5, opacity: 0.9 }}>({phoneCount[o.customer?.phone]})</span>
                     </button>
                   )}
@@ -8549,7 +8552,7 @@ function OrdersAdmin({
 
                   const totalCallAttempts = orderCallEvents.length || (o.lastCall ? 1 : 0);
                   const isAiCall = latestEvent?.source === 'ai' || String(latestEvent?.staff?.role).toLowerCase() === 'ai' || String(latestEvent?.staff?.name).toLowerCase().includes('ai');
-                  const callerTypeLabel = isAiCall ? 'AI' : 'Staff';
+                  const callerTypeLabel = isAiCall ? (isBn ? 'এআই' : 'AI') : (isBn ? 'কর্মী' : 'Staff');
                   const callerNameDisplay = isAiCall ? 'Saika AI' : (latestEvent?.staff?.name || latestEvent?.staff?.username || latestEvent?.by || o.lastCall?.by || 'Staff');
                   const callDurSec = Number(latestEvent?.duration != null ? latestEvent.duration : o.lastCall?.duration || 0);
                   const callDurMins = Math.floor(callDurSec / 60);
@@ -8611,7 +8614,7 @@ function OrdersAdmin({
                             border: '1px solid rgba(255, 255, 255, 0.08)',
                             whiteSpace: 'nowrap'
                           }}>
-                            Attempt {totalCallAttempts}
+                            {t('Attempt', 'কল প্রচেষ্টা')} {totalCallAttempts}
                           </span>
                         </div>
                         {callTimeAgoStr && (
@@ -8660,7 +8663,7 @@ function OrdersAdmin({
                               }}
                               title="Listen to call recording"
                             >
-                              {playingAudioCallId === (latestEvent?.id || o.id) ? 'CLOSE' : 'AUDIO'}
+                              {playingAudioCallId === (latestEvent?.id || o.id) ? t('CLOSE', 'বন্ধ') : t('AUDIO', 'অডিও')}
                             </button>
                           )}
                           {totalCallAttempts > 1 && (
@@ -8679,7 +8682,7 @@ function OrdersAdmin({
                               }}
                               title="View all call attempts"
                             >
-                              LOGS ({totalCallAttempts})
+                              {t('LOGS', 'লগ')} ({totalCallAttempts})
                             </button>
                           )}
                         </div>
@@ -8755,7 +8758,7 @@ function OrdersAdmin({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
                   {o.assignedTo ? (
                     <span style={{ fontSize: 10, color: String(o.assignedTo).toLowerCase() === currentUsername ? '#34d399' : '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: 3, background: String(o.assignedTo).toLowerCase() === currentUsername ? 'rgba(52, 211, 153, 0.12)' : 'rgba(255,255,255,0.05)', padding: '1px 5px', borderRadius: 4, border: String(o.assignedTo).toLowerCase() === currentUsername ? '1px solid rgba(52, 211, 153, 0.3)' : '1px solid rgba(255,255,255,0.08)' }}>
-                      <span style={{ fontWeight: 600 }}>Assigned: {String(o.assignedTo).toLowerCase() === currentUsername ? 'You' : (o.assignedName || o.assignedTo)}</span>
+                      <span style={{ fontWeight: 600 }}>{t('Assigned:', 'নির্ধারিত:')} {String(o.assignedTo).toLowerCase() === currentUsername ? t('You', 'আপনি') : (o.assignedName || o.assignedTo)}</span>
                     </span>
                   ) : (
                     ['pending', 'incomplete'].includes(String(o.status || '').toLowerCase()) && (
@@ -8776,17 +8779,17 @@ function OrdersAdmin({
                         }}
                         title="Claim this order"
                       >
-                        Claim Order
+                        {t('Claim Order', 'অর্ডার গ্রহণ করুন')}
                       </button>
                     )
                   )}
 
                   {phone && (
                     <details className="og-manual-call-menu" onClick={(e) => e.stopPropagation()} style={{ marginLeft: 'auto' }}>
-                      <summary style={{ fontSize: 9.5, color: '#94a3b8', cursor: 'pointer', padding: '1px 5px' }}>+ Manual Log</summary>
+                      <summary style={{ fontSize: 9.5, color: '#94a3b8', cursor: 'pointer', padding: '1px 5px' }}>{t('+ Manual Log', '+ ম্যানুয়াল লগ')}</summary>
                       <div className="og-manual-call-options">
-                        <button type="button" onClick={(e) => { e.stopPropagation(); e.currentTarget.closest('details')?.removeAttribute('open'); void saveManualCallLog(o, 'talked'); }}>Talked to customer</button>
-                        <button type="button" onClick={(e) => { e.stopPropagation(); e.currentTarget.closest('details')?.removeAttribute('open'); void saveManualCallLog(o, 'attempted'); }}>Tried · no answer</button>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); e.currentTarget.closest('details')?.removeAttribute('open'); void saveManualCallLog(o, 'talked'); }}>{t('Talked to customer', 'কাস্টমারের সাথে কথা হয়েছে')}</button>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); e.currentTarget.closest('details')?.removeAttribute('open'); void saveManualCallLog(o, 'attempted'); }}>{t('Tried · no answer', 'চেষ্টা করা হয়েছে · রিং হয়নি')}</button>
                       </div>
                     </details>
                   )}
@@ -8890,7 +8893,7 @@ function OrdersAdmin({
               }}>
                 <details className="og-action-menu">
                   <summary className="og-action-trigger">
-                    Actions
+                    {t('Actions', 'অ্যাকশন')}
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>
                   </summary>
                   <div className="og-action-list">
@@ -29842,6 +29845,9 @@ function LandingsAdmin() {
 // IN-BROWSER IP SOFTPHONE DIALER
 // ==========================================
 function WebCallDialer() {
+  const dialerLang = useStoreLanguage();
+  const isBn = dialerLang === 'bn';
+  const t = (en: string, bn: string) => (isBn ? bn : en);
   const [target, setTarget] = useState<AdminIPCallTarget | null>(null);
   const [direction, setDirection] = useState<'outbound' | 'inbound'>('outbound');
   const [status, setStatus] = useState<'idle' | 'ringing' | 'calling' | 'connected' | 'call_failed' | 'wrapup'>('idle');
@@ -31066,12 +31072,12 @@ function WebCallDialer() {
               transition: 'transform 0.2s, box-shadow 0.2s',
               fontFamily: "'Inter', sans-serif"
             }}
-            title="Open Phone Dialpad"
+            title={t("Open Phone Dialpad", "ফোন ডায়ালপ্যাড খুলুন")}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
             </svg>
-            <span>Phone Dialpad</span>
+            <span>{t("Phone Dialpad", "ফোন ডায়ালপ্যাড")}</span>
             <span style={{
               width: 7,
               height: 7,
@@ -31110,7 +31116,7 @@ function WebCallDialer() {
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
                 </svg>
-                <span>IP Softphone Dialpad</span>
+                <span>{t("IP Softphone Dialpad", "আইপি সফটফোন ডায়ালপ্যাড")}</span>
                 <span style={{
                   fontSize: 9.5,
                   padding: '2px 7px',
@@ -31119,14 +31125,14 @@ function WebCallDialer() {
                   color: sipStatus === 'registered' ? '#34d399' : '#fbbf24',
                   fontWeight: 800
                 }}>
-                  {sipStatus === 'registered' ? 'SIP Live' : 'Simulation'}
+                  {sipStatus === 'registered' ? t('SIP Live', 'এসআইপি লাইভ') : t('Simulation', 'সিমুলেশন')}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setDialpadOpen(false)}
                 style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}
-                title="Close Dialpad"
+                title={t("Close Dialpad", "ডায়ালপ্যাড বন্ধ করুন")}
               >
                 ✕
               </button>
@@ -32138,7 +32144,7 @@ function WebCallDialer() {
                   justifyContent: 'center'
                 }}
               >
-                Return to Dialpad
+                {t("Return to Dialpad", "ডায়ালপ্যাডে ফিরে যান")}
               </button>
             </div>
           )}

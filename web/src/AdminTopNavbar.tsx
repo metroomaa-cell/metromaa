@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { setStoreLanguage } from './language';
+import { setStoreLanguage, useStoreLanguage } from './language';
 import { StaffChatModal, playTeamChatChime } from './StaffChatModal';
 
 export interface AdminTopNavbarProps {
@@ -25,14 +25,19 @@ export interface AdminTopNavbarProps {
 }
 
 function SmartNavSearchBar({
+  adminLanguage,
   query = '',
   onChange,
   onActivate,
 }: {
+  adminLanguage?: 'en' | 'bn';
   query?: string;
   onChange?: (q: string) => void;
   onActivate?: () => void;
 }) {
+  const currentLang = useStoreLanguage();
+  const isBn = (adminLanguage || currentLang) === 'bn';
+  const t = (en: string, bn: string) => (isBn ? bn : en);
   const [expanded, setExpanded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -136,7 +141,7 @@ function SmartNavSearchBar({
             type="text"
             value={query}
             onChange={(e) => onChange?.(e.target.value)}
-            placeholder="Search ID, customer, phone, SKU…"
+            placeholder={t("Search ID, customer, phone, SKU…", "অর্ডার আইডি, কাস্টমার, ফোন বা পণ্য খুঁজুন…")}
             style={{
               flex: 1,
               minWidth: 0,
@@ -158,7 +163,7 @@ function SmartNavSearchBar({
                 onChange?.('');
                 inputRef.current?.focus();
               }}
-              title="Clear search"
+              title={t("Clear search", "সার্চ মুছুন")}
               style={{
                 background: 'rgba(255, 255, 255, 0.12)',
                 border: 'none',
@@ -237,6 +242,8 @@ export function AdminTopNavbar({
   const messageRef = useRef<HTMLDivElement>(null);
 
   const myUsername = (user?.username || 'owner').toLowerCase();
+  const isBn = adminLanguage === 'bn';
+  const t = (en: string, bn: string) => (isBn ? bn : en);
 
   // Request browser notification permission once
   const requestBrowserNotification = () => {
@@ -340,6 +347,7 @@ export function AdminTopNavbar({
       <div className="sa-top-nav-left">
         {/* Smart Animated Search Bar */}
         <SmartNavSearchBar
+          adminLanguage={adminLanguage}
           query={searchQuery}
           onChange={onSearchChange}
           onActivate={onSearchClick}
@@ -350,14 +358,14 @@ export function AdminTopNavbar({
           type="button"
           className="sa-nav-link-btn"
           onClick={onNewOrderClick}
-          title="Create New Order (Phone / WhatsApp)"
+          title={t("Create New Order (Phone / WhatsApp)", "নতুন অর্ডার তৈরি করুন (ফোন / হোয়াটসঅ্যাপ)")}
         >
           <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="9" cy="21" r="1" />
             <circle cx="20" cy="21" r="1" />
             <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
           </svg>
-          <span>New Order</span>
+          <span>{t("New Order", "নতুন অর্ডার")}</span>
         </button>
 
         {/* Web Order List */}
@@ -365,14 +373,14 @@ export function AdminTopNavbar({
           type="button"
           className="sa-nav-link-btn"
           onClick={onWebOrderListClick}
-          title="Web Orders (Storefront & Landing Funnels)"
+          title={t("Web Orders (Storefront & Landing Funnels)", "ওয়েব অর্ডার (স্টোর ও ল্যান্ডিং পেজ)")}
         >
           <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="10" />
             <line x1="2" y1="12" x2="22" y2="12" />
             <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
           </svg>
-          <span>Web Order List</span>
+          <span>{t("Web Order List", "ওয়েব অর্ডার তালিকা")}</span>
         </button>
 
         {/* Order List */}
@@ -380,7 +388,7 @@ export function AdminTopNavbar({
           type="button"
           className="sa-nav-link-btn"
           onClick={onOrderListClick}
-          title="All Approved Orders"
+          title={t("All Approved Orders", "সকল অনুমোদিত অর্ডার তালিকা")}
         >
           <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <line x1="8" y1="6" x2="21" y2="6" />
@@ -390,7 +398,7 @@ export function AdminTopNavbar({
             <line x1="3" y1="12" x2="3.01" y2="12" />
             <line x1="3" y1="18" x2="3.01" y2="18" />
           </svg>
-          <span>Order List</span>
+          <span>{t("Order List", "অর্ডার তালিকা")}</span>
         </button>
 
         {/* Send Message with Quick Channels Dropdown */}
@@ -402,12 +410,12 @@ export function AdminTopNavbar({
               setMessageOpen((v) => !v);
               onSendMessageClick?.();
             }}
-            title="Send Message — WhatsApp, SMS Marketing, Webmail"
+            title={t("Send Message — WhatsApp, SMS Marketing, Webmail", "মেসেজ পাঠান — হোয়াটসঅ্যাপ, এসএমএস মার্কেটিং, ওয়েবমেইল")}
           >
             <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
-            <span>Send Message</span>
+            <span>{t("Send Message", "মেসেজ পাঠান")}</span>
           </button>
           {messageOpen && (
             <div className="sa-nav-dropdown" style={{ width: 230, left: 0, top: '100%', marginTop: 6, zIndex: 1000 }}>
@@ -473,14 +481,14 @@ export function AdminTopNavbar({
           type="button"
           className="sa-nav-link-btn"
           onClick={onExportCsvClick}
-          title="Export orders as CSV"
+          title={t("Export orders as CSV", "অর্ডারগুলো CSV হিসেবে ডাউনলোড করুন")}
         >
           <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
-          <span>Export CSV</span>
+          <span>{t("Export CSV", "সিএসভি এক্সপোর্ট")}</span>
         </button>
 
         {/* Import Excel / CSV */}
@@ -488,14 +496,14 @@ export function AdminTopNavbar({
           type="button"
           className="sa-nav-link-btn"
           onClick={onImportCsvClick}
-          title="Import orders from Excel (.xlsx) or CSV"
+          title={t("Import orders from Excel (.xlsx) or CSV", "এক্সেল বা সিএসভি থেকে অর্ডার ইমপোর্ট করুন")}
         >
           <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
             <polyline points="17 8 12 3 7 8" />
             <line x1="12" y1="3" x2="12" y2="15" />
           </svg>
-          <span>Import Excel / CSV</span>
+          <span>{t("Import Excel / CSV", "এক্সেল / সিএসভি ইমপোর্ট")}</span>
         </button>
       </div>
 
@@ -568,13 +576,13 @@ export function AdminTopNavbar({
           type="button"
           className="sa-nav-ai-btn"
           onClick={onAiClick}
-          title="Ask Saika — আপনার পার্সোনাল ভয়েস এআই বিজনেস অ্যাসিস্ট্যান্ট"
+          title={t("Ask Saika — Personal Voice AI Business Assistant", "সাইকা এআই — আপনার পার্সোনাল বিজনেস ভয়েস অ্যাসিস্ট্যান্ট")}
         >
           <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="#c084fc" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z" />
             <circle cx="19" cy="5" r="1.5" fill="#c084fc" stroke="none" />
           </svg>
-          <span>Ask Saika</span>
+          <span>{t("Ask Saika", "সাইকা এআই")}</span>
         </button>
 
         {/* Announcements / Megaphone */}
