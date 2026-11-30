@@ -2605,7 +2605,7 @@ export function Admin() {
       whatsapp: 'messages', message_marketing: 'messages', emails: 'messages', push_popups: 'messages', finance: 'finance', reports: 'reports', payment_gateways: 'purchase', coupons: 'purchase',
       customers: 'task_followup', reviews: 'task_followup', calls: 'call_center', staff: 'work_inbox', integrations: 'work_inbox', settings: 'store_settings', backup: 'work_inbox',
     };
-    const currentGroup = cur === 'integrations' && activeSubItem === 'Courier API Setup'
+    const currentGroup = cur === 'integrations' && activeSubItem === t('Courier API Setup', 'কুরিয়ার এপিআই সেটআপ')
       ? 'courier_hub'
       : cur === 'finance' && activeSubItem === 'Courier Invoice Upload'
       ? 'courier_hub'
@@ -9767,7 +9767,7 @@ function MultiCourierFraudReport({ fraud }: { fraud: any }) {
           <div className="sa-fraud-stat-box">
             <span className="sa-fraud-stat-lbl">Customer Profile</span>
             <span className="sa-fraud-stat-val" style={{ fontSize: 14 }}>
-              {effectiveRisk === 'low' ? '✓ Verified Buyer' : effectiveRisk === 'medium' ? '⚠ Moderate Returns' : '⛔ High Return Alert'}
+              {effectiveRisk === 'low' ? '✓ Verified Buyer' : effectiveRisk === 'medium' ? '⚠ Moderate Returns' : t('⛔ High Return Alert', '⛔ উচ্চ রিটার্ন ঝুঁকি')}
             </span>
           </div>
         </div>
@@ -14607,20 +14607,20 @@ function ProductForm({ product, cats, onClose, onSaved }: { product: any; cats: 
               {/* Warehouse Inventory Control */}
               <div style={{ background: '#161326', padding: 18, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                  <h4 style={{ margin: 0, fontSize: 14, color: '#c4b5fd' }}>📦 Warehouse Stock Tracking</h4>
+                  <h4 style={{ margin: 0, fontSize: 14, color: '#c4b5fd' }}>📦 {t('Warehouse Stock Tracking', 'গুদাম স্টক ট্র্যাকিং')}</h4>
                   {f.stock != null && f.stock <= (f.lowStockThreshold || 5) && f.stock > 0 && (
                     <span style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700 }}>
-                      ⚠️ Low Stock Warning Active
+                      ⚠️ {t('Low Stock Warning Active', 'স্বল্প স্টক সতর্কতা সক্রিয়')}
                     </span>
                   )}
                 </div>
 
                 <div className="sa-frow">
                   <div>
-                    <label style={{ display: 'block', marginBottom: 6 }}>Base Warehouse Stock Quantity</label>
+                    <label style={{ display: 'block', marginBottom: 6 }}>{t('Base Warehouse Stock Quantity', 'ওয়্যারহাউস প্রাথমিক স্টক পরিমাণ')}</label>
                     <input value={f.stock ?? ''} onChange={set('stock')} placeholder="e.g. 50 (Leave blank for Unlimited)" />
                     <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-                      <span style={{ fontSize: 11, color: '#94a3b8' }}>Quick Restock:</span>
+                      <span style={{ fontSize: 11, color: '#94a3b8' }}>{t('Quick Restock:', 'কুইক রিস্টক:')}</span>
                       {[5, 10, 25, 50, 100].map((n) => (
                         <button
                           key={n}
@@ -14862,16 +14862,16 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 24 }}>🛡️</span>
             <div>
-              <h1 style={{ margin: 0 }}>Fraud Detector &amp; Fake Order Protection</h1>
+              <h1 style={{ margin: 0 }}>{t('Fraud Detector & Fake Order Protection', 'ফ্রড ডিটেক্টর ও ভুয়া অর্ডার সুরক্ষা')}</h1>
               <p className="dim" style={{ fontSize: 13, margin: '2px 0 0' }}>
-                Multi-level device fingerprinting, IP network limiting, and automated incomplete order protection
+                {t('Multi-level device fingerprinting, IP network limiting, and automated incomplete order protection', 'ডিভাইস ফিঙ্গারপ্রিন্টিং, আইপি নেটওয়ার্ক সীমা ও অসম্পূর্ণ অর্ডার সুরক্ষা')}
               </p>
             </div>
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
-            <button className="sa-btn ghost" onClick={resetDefaults} title="Reset to default settings">↺ Reset Defaults</button>
+            <button className="sa-btn ghost" onClick={resetDefaults} title="Reset to default settings">↺ {t('Reset Defaults', 'ডিফল্ট রিসেট')}</button>
             <button className="sa-btn primary" disabled={busy} onClick={save} style={{ background: '#10b981', borderColor: '#059669', color: '#fff' }}>
-              {busy ? 'Saving…' : saved ? 'Saved ✓' : '💾 Save Settings'}
+              {busy ? t('Saving…', 'সংরক্ষণ হচ্ছে…') : saved ? t('Saved ✓', 'সংরক্ষিত ✓') : t('💾 Save Settings', '💾 সেটিংস সংরক্ষণ')}
             </button>
           </div>
         </div>
@@ -14883,10 +14883,10 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
             <span style={{ fontSize: 22 }}>🛡️</span>
             <div>
               <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: 'var(--text)' }}>
-                Fraud Detector &amp; Multi-Level Device / IP Protection
+                {t('Fraud Detector & Multi-Level Device / IP Protection', 'ফ্রড ডিটেক্টর ও মাল্টি-লেভেল ডিভাইস / আইপি সুরক্ষা')}
               </h2>
               <p className="dim" style={{ fontSize: 12.5, margin: '3px 0 0' }}>
-                Device limits, IP network limits, Landing Page enforcement, and incomplete lead spam shield
+                {t('Device limits, IP network limits, Landing Page enforcement, and incomplete lead spam shield', 'ডিভাইস সীমা, আইপি লিমিট, ল্যান্ডিং পেজ সুরক্ষা ও স্প্যাম শিল্ড')}
               </p>
             </div>
           </div>
@@ -14920,7 +14920,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
           </div>
           <div className="sa-sgrid">
             <label>
-              Same-Product Cooldown (Hours)
+              {t('Same-Product Cooldown (Hours)', 'একই পণ্যের কুলডাউন (ঘন্টা)')}
               <span className="dim" style={{ display: 'block', fontSize: 11.5, fontWeight: 400, marginTop: 2, lineHeight: 1.3 }}>
                 Customer cannot re-order the <b>exact same product</b> beyond limit within this period (e.g. 24h).
               </span>
@@ -14935,7 +14935,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
             </label>
 
             <label>
-              Same-Product Order Limit
+              {t('Same-Product Order Limit', 'একই পণ্যের অর্ডার সীমা')}
               <span className="dim" style={{ display: 'block', fontSize: 11.5, fontWeight: 400, marginTop: 2, lineHeight: 1.3 }}>
                 Max times a device/phone can order <b>this same product</b> within cooldown period (default: 1).
               </span>
@@ -14950,7 +14950,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
             </label>
 
             <label>
-              Max Orders per Device / 24 Hours
+              {t('Max Orders per Device / 24 Hours', 'ডিভাইস প্রতি সর্বোচ্চ অর্ডার / ২৪ ঘন্টা')}
               <span className="dim" style={{ display: 'block', fontSize: 11.5, fontWeight: 400, marginTop: 2, lineHeight: 1.3 }}>
                 Max total orders across <b>all products</b> from a single device in 24 hours (default: 1).
               </span>
@@ -14965,7 +14965,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
             </label>
 
             <label>
-              Max Orders per IP / 24 Hours
+              {t('Max Orders per IP / 24 Hours', 'আইপি প্রতি সর্বোচ্চ অর্ডার / ২৪ ঘন্টা')}
               <span className="dim" style={{ display: 'block', fontSize: 11.5, fontWeight: 400, marginTop: 2, lineHeight: 1.3 }}>
                 Max total orders allowed from the <b>same IP address / network</b> in 24 hours (default: 2).
               </span>
@@ -14980,7 +14980,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
             </label>
 
             <label>
-              Bot / Rapid Spam Protection (Seconds)
+              {t('Bot / Rapid Spam Protection (Seconds)', 'বট / দ্রুত স্প্যাম সুরক্ষা (সেকেন্ড)')}
               <span className="dim" style={{ display: 'block', fontSize: 11.5, fontWeight: 400, marginTop: 2, lineHeight: 1.3 }}>
                 Minimum gap required between consecutive orders to stop rapid automated clicks (default: 30s).
               </span>
@@ -14998,14 +14998,14 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
 
         <div style={{ marginTop: 20, padding: 16, border: '1px solid rgba(168,85,247,.3)', borderRadius: 12, background: 'linear-gradient(135deg,rgba(139,92,246,.09),rgba(15,23,42,.28))' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
-            <div><div style={{ fontSize: 14, fontWeight: 750 }}>Courier-risk phone verification</div><p className="dim" style={{ fontSize: 12, margin: '4px 0 0', lineHeight: 1.5 }}>If a courier API reports a low delivery success rate, send an OTP before the order is created. Configure an active SMS provider in Messages → Message Marketing.</p></div>
-            <label className="sa-chk" style={{ fontWeight: 700 }}><input type="checkbox" checked={fd.courierOtpEnabled === true} onChange={e => setFd('courierOtpEnabled', e.target.checked)} /> Require OTP for risky orders</label>
+            <div><div style={{ fontSize: 14, fontWeight: 750 }}>{t('Courier-risk phone verification', 'কুরিয়ার ঝুঁকিভিত্তিক ফোন যাচাইকরণ')}</div><p className="dim" style={{ fontSize: 12, margin: '4px 0 0', lineHeight: 1.5 }}>If a courier API reports a low delivery success rate, send an OTP before the order is created. Configure an active SMS provider in Messages → Message Marketing.</p></div>
+            <label className="sa-chk" style={{ fontWeight: 700 }}><input type="checkbox" checked={fd.courierOtpEnabled === true} onChange={e => setFd('courierOtpEnabled', e.target.checked)} /> {t('Require OTP for risky orders', 'ঝুঁকিপূর্ণ অর্ডারে ওটিপি বাধ্যতামূলক করুন')}</label>
           </div>
           <div className="sa-sgrid">
-            <label>Ask for OTP at or below this courier success rate (%)<input type="number" min="0" max="100" value={fd.courierOtpSuccessThreshold ?? 60} onChange={e => setFd('courierOtpSuccessThreshold', Math.max(0, Math.min(100, Number(e.target.value) || 0)))} placeholder="60" /></label>
-            <label>Minimum past courier parcels before scoring<input type="number" min="1" max="100" value={fd.courierOtpMinParcels ?? 3} onChange={e => setFd('courierOtpMinParcels', Math.max(1, Math.min(100, Number(e.target.value) || 1)))} placeholder="3" /></label>
+            <label>{t('Ask for OTP at or below this courier success rate (%)', 'এই হারের সমান বা নিচে সাকসেস রেটে ওটিপি চান (%)')}<input type="number" min="0" max="100" value={fd.courierOtpSuccessThreshold ?? 60} onChange={e => setFd('courierOtpSuccessThreshold', Math.max(0, Math.min(100, Number(e.target.value) || 0)))} placeholder="60" /></label>
+            <label>{t('Minimum past courier parcels before scoring', 'স্কোর নির্ধারণের জন্য সর্বনিম্ন পূর্বের পার্সেল সংখ্যা')}<input type="number" min="1" max="100" value={fd.courierOtpMinParcels ?? 3} onChange={e => setFd('courierOtpMinParcels', Math.max(1, Math.min(100, Number(e.target.value) || 1)))} placeholder="3" /></label>
           </div>
-          <label className="sa-chk" style={{ marginTop: 12, display: 'inline-flex' }}><input type="checkbox" checked={fd.otpWhenCourierCheckUnavailable === true} onChange={e => setFd('otpWhenCourierCheckUnavailable', e.target.checked)} /> Also require OTP when courier score is unavailable</label>
+          <label className="sa-chk" style={{ marginTop: 12, display: 'inline-flex' }}><input type="checkbox" checked={fd.otpWhenCourierCheckUnavailable === true} onChange={e => setFd('otpWhenCourierCheckUnavailable', e.target.checked)} /> {t('Also require OTP when courier score is unavailable', 'কুরিয়ার স্কোর পাওয়া না গেলেও ওটিপি চান')}</label>
           <p className="dim" style={{ fontSize: 11, margin: '8px 0 0', lineHeight: 1.5 }}>Only past delivery/cancel records are courier risk evidence; OTP confirms access to the phone. Scores are cached for 6 hours to reduce courier API calls. New customers without enough history are treated as unscored.</p>
         </div>
 
@@ -15022,7 +15022,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
                   checked={fd.blockByPhone !== false}
                   onChange={(e) => setFd('blockByPhone', e.target.checked)}
                 />
-                Phone Number Match Check
+                {t('Phone Number Match Check', 'ফোন নম্বর যাচাইকরণ')}
               </label>
               <span className="dim" style={{ display: 'block', fontSize: 11.5, marginTop: 4 }}>
                 Prevents bypassing limits by switching to incognito mode or clearing cookies.
@@ -15036,7 +15036,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
                   checked={fd.blockByIp !== false}
                   onChange={(e) => setFd('blockByIp', e.target.checked)}
                 />
-                IP Address Limit Check
+                {t('IP Address Limit Check', 'আইপি ঠিকানা সীমা যাচাই')}
               </label>
               <span className="dim" style={{ display: 'block', fontSize: 11.5, marginTop: 4 }}>
                 Enforces the 24-hour IP order cap using Cloudflare CF-Connecting-IP &amp; real client IP.
@@ -15050,7 +15050,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
                   checked={fd.protectIncompleteOrders !== false}
                   onChange={(e) => setFd('protectIncompleteOrders', e.target.checked)}
                 />
-                Incomplete Order Protection
+                {t('Incomplete Order Protection', 'অসম্পূর্ণ অর্ডার সুরক্ষা')}
               </label>
               <span className="dim" style={{ display: 'block', fontSize: 11.5, marginTop: 4 }}>
                 Filters fake numbers (01700000000...) and stops saving incomplete spam leads if limit is reached.
@@ -15064,7 +15064,7 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
                   checked={fd.applyOnLandingPages !== false}
                   onChange={(e) => setFd('applyOnLandingPages', e.target.checked)}
                 />
-                Apply on Landing Pages (/l/...)
+                {t('Apply on Landing Pages', 'ল্যান্ডিং পেজে প্রয়োগ করুন')} (/l/...)
               </label>
               <span className="dim" style={{ display: 'block', fontSize: 11.5, marginTop: 4 }}>
                 Strictly applies all Fraud Detector limits to one-page landing page checkouts.
@@ -20369,9 +20369,9 @@ function MessageMarketingAdmin() {
   const isRunning = campaign?.status === 'sending' || campaign?.status === 'queued';
   if (loading) return <div className="sa-top"><h1>{adminTranslate("Message Marketing")}</h1><p className="dim">Loading provider settings…</p></div>;
   return <div className="sa-page">
-    <div className="sa-top"><div><h1>{adminTranslate("Message Marketing")}</h1><p className="dim">Manage SMS providers, monitor balance, and send consent-based campaigns.</p></div><button className="sa-btn primary" onClick={() => void saveProviders()} disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button></div>
+    <div className="sa-top"><div><h1>{adminTranslate("Message Marketing")}</h1><p className="dim">{t('Manage SMS providers, monitor balance, and send consent-based campaigns.', 'এসএমএস প্রোভাইডার পরিচালনা করুন, ব্যালেন্স দেখুন এবং সম্মতিভিত্তিক ক্যাম্পেইন পাঠান।')}</p></div><button className="sa-btn primary" onClick={() => void saveProviders()} disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button></div>
     <div className="sa-card" style={{ padding: 18, marginBottom: 14 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}><div><h2 style={{ margin: 0, fontSize: 16 }}>SMS provider accounts</h2><p className="dim" style={{ margin: '5px 0 0', fontSize: 12 }}>Add more than one provider. Select the active account for bulk campaigns; order/status SMS keeps its existing connection.</p></div><button className="sa-btn" disabled={providers.length >= 12} onClick={() => { const next = freshProvider(); setProviders(current => [...current, next]); setSelectedId(next.id); setEditing(true); }}>+ Add provider</button></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}><div><h2 style={{ margin: 0, fontSize: 16 }}>{t('SMS provider accounts', 'এসএমএস প্রোভাইডার অ্যাকাউন্টসমূহ')}</h2><p className="dim" style={{ margin: '5px 0 0', fontSize: 12 }}>Add more than one provider. Select the active account for bulk campaigns; order/status SMS keeps its existing connection.</p></div><button className="sa-btn" disabled={providers.length >= 12} onClick={() => { const next = freshProvider(); setProviders(current => [...current, next]); setSelectedId(next.id); setEditing(true); }}>+ {t('Add provider', 'প্রোভাইডার যোগ করুন')}</button></div>
       {!providers.length && <div className="sa-empty" style={{ marginTop: 14 }}>No marketing provider added yet. Choose Add provider to configure an account.</div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(245px,1fr))', gap: 10, marginTop: 14 }}>
         {providers.map(provider => <div key={provider.id} style={{ border: `1px solid ${activeId === provider.id ? 'rgba(168,85,247,.65)' : 'rgba(255,255,255,.1)'}`, borderRadius: 10, padding: 13, background: activeId === provider.id ? 'rgba(139,92,246,.09)' : 'rgba(255,255,255,.02)' }}>
@@ -20411,19 +20411,19 @@ function MessageMarketingAdmin() {
       <p className="dim" style={{ fontSize: 11, lineHeight: 1.55, margin: '14px 0 0' }}>Balance is automatically checked every 15 minutes when a balance endpoint is configured. Provider credentials are encrypted at rest and are never displayed after saving.</p>
     </div>
     <div className="sa-card" style={{ padding: 18, marginBottom: 14, borderColor: 'rgba(168,85,247,.3)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}><div><h2 style={{ margin: 0, fontSize: 16 }}>Order phone verification</h2><p className="dim" style={{ margin: '5px 0 0', fontSize: 12 }}>Use courier delivery history to require an SMS code for risky checkout orders.</p></div><label className="sa-chk"><input type="checkbox" checked={riskSettings.courierOtpEnabled === true} onChange={e => setRiskSettings((s: any) => ({ ...s, courierOtpEnabled: e.target.checked }))} /> {adminTranslate("Enabled")}</label></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}><div><h2 style={{ margin: 0, fontSize: 16 }}>{t('Order phone verification', 'অর্ডার ফোন যাচাইকরণ')}</h2><p className="dim" style={{ margin: '5px 0 0', fontSize: 12 }}>Use courier delivery history to require an SMS code for risky checkout orders.</p></div><label className="sa-chk"><input type="checkbox" checked={riskSettings.courierOtpEnabled === true} onChange={e => setRiskSettings((s: any) => ({ ...s, courierOtpEnabled: e.target.checked }))} /> {adminTranslate("Enabled")}</label></div>
       <div className="sa-sgrid" style={{ marginTop: 12 }}>
-        <label>Require code at or below success rate (%)<input type="number" min="0" max="100" value={riskSettings.courierOtpSuccessThreshold ?? 60} onChange={e => setRiskSettings((s: any) => ({ ...s, courierOtpSuccessThreshold: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))} placeholder="60" /></label>
-        <label>Minimum past parcels for score<input type="number" min="1" max="100" value={riskSettings.courierOtpMinParcels ?? 3} onChange={e => setRiskSettings((s: any) => ({ ...s, courierOtpMinParcels: Math.max(1, Math.min(100, Number(e.target.value) || 1)) }))} placeholder="3" /></label>
+        <label>{t('Require code at or below success rate (%)', 'এই হারের সমান বা নিচে সাকসেস রেটে কোড চান (%)')}<input type="number" min="0" max="100" value={riskSettings.courierOtpSuccessThreshold ?? 60} onChange={e => setRiskSettings((s: any) => ({ ...s, courierOtpSuccessThreshold: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))} placeholder="60" /></label>
+        <label>{t('Minimum past parcels for score', 'স্কোর যাচাইয়ের জন্য সর্বনিম্ন পার্সেল সংখ্যা')}<input type="number" min="1" max="100" value={riskSettings.courierOtpMinParcels ?? 3} onChange={e => setRiskSettings((s: any) => ({ ...s, courierOtpMinParcels: Math.max(1, Math.min(100, Number(e.target.value) || 1)) }))} placeholder="3" /></label>
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 12 }}><label className="sa-chk"><input type="checkbox" checked={riskSettings.otpWhenCourierCheckUnavailable === true} onChange={e => setRiskSettings((s: any) => ({ ...s, otpWhenCourierCheckUnavailable: e.target.checked }))} /> Also ask for OTP when courier score is unavailable</label><button className="sa-btn" onClick={() => void saveRiskSettings()} disabled={riskSaving}>{riskSaving ? 'Saving…' : 'Save verification rules'}</button></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 12 }}><label className="sa-chk"><input type="checkbox" checked={riskSettings.otpWhenCourierCheckUnavailable === true} onChange={e => setRiskSettings((s: any) => ({ ...s, otpWhenCourierCheckUnavailable: e.target.checked }))} /> {t('Also ask for OTP when courier score is unavailable', 'কুরিয়ার স্কোর পাওয়া না গেলেও ওটিপি চান')}</label><button className="sa-btn" onClick={() => void saveRiskSettings()} disabled={riskSaving}>{riskSaving ? t('Saving…', 'সংরক্ষণ হচ্ছে…') : t('Save verification rules', 'যাচাইকরণ নিয়ম সংরক্ষণ')}</button></div>
       <p className="dim" style={{ margin: '8px 0 0', fontSize: 11, lineHeight: 1.5 }}>The OTP proves access to the phone; it does not guarantee the customer will accept delivery. The order enters the usual pending workflow after verification. Courier score is cached for 6 hours to reduce API usage. Add and activate an SMS provider above first.</p>
     </div>
     <div className="sa-card" style={{ padding: 18 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}><div><h2 style={{ margin: 0, fontSize: 16 }}>Bulk SMS campaign</h2><p className="dim" style={{ margin: '5px 0 0', fontSize: 12 }}>Choose customer recipients and send through the selected active provider.</p></div><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><select value={segment} onChange={e => { setSegment(e.target.value); setSelected([]); }}><option value="all">All contacts</option><option value="buyers">Customers with orders</option><option value="leads">Contacts without completed orders</option></select><button className="sa-btn ghost" onClick={() => void aFetch('/admin/sms/marketing/audiences').then(r => r.json()).then(d => setContacts(d.contacts || []))}>Refresh audience</button></div></div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(190px,1fr) auto auto', gap: 9, marginTop: 14 }}><input className="sa-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search customer name or phone" /><button className="sa-btn ghost" onClick={() => setSelected(current => [...new Set([...current, ...visibleContacts.map(c => c.phone)])].slice(0, 10000))}>Select all matching</button><button className="sa-btn ghost" onClick={() => setSelected([])}>{adminTranslate("Clear selection")}</button></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}><div><h2 style={{ margin: 0, fontSize: 16 }}>{t('Bulk SMS campaign', 'বাল্ক এসএমএস ক্যাম্পেইন')}</h2><p className="dim" style={{ margin: '5px 0 0', fontSize: 12 }}>Choose customer recipients and send through the selected active provider.</p></div><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><select value={segment} onChange={e => { setSegment(e.target.value); setSelected([]); }}><option value="all">All contacts</option><option value="buyers">Customers with orders</option><option value="leads">Contacts without completed orders</option></select><button className="sa-btn ghost" onClick={() => void aFetch('/admin/sms/marketing/audiences').then(r => r.json()).then(d => setContacts(d.contacts || []))}>{t('Refresh audience', 'অডিয়েন্স রিফ্রেশ')}</button></div></div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(190px,1fr) auto auto', gap: 9, marginTop: 14 }}><input className="sa-input" value={search} onChange={e => setSearch(e.target.value)} placeholder={t('Search customer name or phone', 'কাস্টমারের নাম বা ফোন নম্বর খুঁজুন')} /><button className="sa-btn ghost" onClick={() => setSelected(current => [...new Set([...current, ...visibleContacts.map(c => c.phone)])].slice(0, 10000))}>{t('Select all matching', 'সব ম্যাচিং সিলেক্ট করুন')}</button><button className="sa-btn ghost" onClick={() => setSelected([])}>{adminTranslate("Clear selection")}</button></div>
       <div style={{ margin: '8px 0', fontSize: 12 }}><b>{selected.length}</b> selected · {contacts.length} unique contacts · maximum 10,000 per campaign</div>
-      <div style={{ maxHeight: 220, overflow: 'auto', border: '1px solid rgba(255,255,255,.09)', borderRadius: 8 }}><table className="sa-table"><thead><tr><th>Select</th><th>{adminTranslate("Customer")}</th><th>{adminTranslate("Phone")}</th><th>{adminTranslate("Orders")}</th></tr></thead><tbody>{visibleContacts.slice(0, 1000).map(c => <tr key={c.phone}><td><input type="checkbox" checked={selected.includes(c.phone)} disabled={!selected.includes(c.phone) && selected.length >= 10000} onChange={e => setSelected(cur => e.target.checked ? [...cur, c.phone] : cur.filter(p => p !== c.phone))} /></td><td>{c.name}</td><td>{c.phone}</td><td>{c.ordersCount}</td></tr>)}</tbody></table>{visibleContacts.length > 1000 && <div className="dim" style={{ padding: 9 }}>Showing first 1,000 matching contacts. “Select all matching” includes up to 10,000.</div>}{!visibleContacts.length && <div className="sa-empty">No contacts match your search.</div>}</div>
+      <div style={{ maxHeight: 220, overflow: 'auto', border: '1px solid rgba(255,255,255,.09)', borderRadius: 8 }}><table className="sa-table"><thead><tr><th>Select</th><th>{adminTranslate("Customer")}</th><th>{adminTranslate("Phone")}</th><th>{adminTranslate("Orders")}</th></tr></thead><tbody>{visibleContacts.slice(0, 1000).map(c => <tr key={c.phone}><td><input type="checkbox" checked={selected.includes(c.phone)} disabled={!selected.includes(c.phone) && selected.length >= 10000} onChange={e => setSelected(cur => e.target.checked ? [...cur, c.phone] : cur.filter(p => p !== c.phone))} /></td><td>{c.name}</td><td>{c.phone}</td><td>{c.ordersCount}</td></tr>)}</tbody></table>{visibleContacts.length > 1000 && <div className="dim" style={{ padding: 9 }}>Showing first 1,000 matching contacts. “Select all matching” includes up to 10,000.</div>}{!visibleContacts.length && <div className="sa-empty">{t('No contacts match your search.', 'আপনার সার্চের সাথে কোনো কন্টাক্ট মেলেনি।')}</div>}</div>
       <label style={{ display: 'block', marginTop: 14 }}>Message<textarea rows={4} maxLength={1000} value={message} onChange={e => setMessage(e.target.value)} placeholder="Write your SMS message. You can use {name} and {phone}." style={{ width: '100%', marginTop: 6 }} /></label><div className="dim" style={{ textAlign: 'right', fontSize: 11 }}>{message.length}/1000 characters</div>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}><label className="sa-chk"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /> I have permission to message the selected recipients and will follow provider/local messaging rules.</label><div style={{ textAlign: 'right' }}><div className="dim" style={{ fontSize: 11 }}>Estimated duration: ~{Math.ceil(selected.length * (Number(selectedProvider?.delayMs) || 1000) / 60000)} min at this provider pace</div><button className="sa-btn primary" disabled={busy || isRunning || !activeId || !selected.length || selected.length > 10000 || !message.trim() || !consent} onClick={() => void startCampaign()}>{busy ? 'Starting…' : `Send SMS to ${selected.length}`}</button></div></div>
       {campaign && <div role="status" className="sa-card" style={{ marginTop: 14, padding: 13 }}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}><b>Campaign · {campaign.status}</b>{isRunning && <button className="sa-btn ghost sa-mini" onClick={() => void aFetch(`/admin/sms/marketing/campaigns/${campaignId}/stop`, { method: 'POST', body: '{}' })}>Stop</button>}</div><div style={{ marginTop: 7, fontSize: 12 }}>{campaign.current || 0} / {campaign.total || selected.length} processed · {campaign.sentCount || 0} sent · {campaign.failedCount || 0} failed</div>{campaign.errors?.length > 0 && <details style={{ marginTop: 8 }}><summary>View delivery errors ({campaign.errors.length})</summary>{campaign.errors.map((e: any, i: number) => <div key={i} className="dim">{e.phone || ''} {e.error}</div>)}</details>}</div>}
@@ -20705,13 +20705,13 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
   };
   return (
     <>
-      <div className="sa-top"><h1>{focusCourier ? 'Courier API Setup' : 'Integrations'}</h1><button className="sa-btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : saved ? 'Saved ✓' : 'Save all'}</button></div>
+      <div className="sa-top"><h1>{focusCourier ? 'Courier API Setup' : 'Integrations'}</h1><button className="sa-btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : saved ? 'Saved ✓' : t('Save all', 'সব সংরক্ষণ করুন')}</button></div>
       {focusCourier && <div className="sa-card courier-api-shortcuts" style={{ padding: 16, marginBottom: 16 }}>
-        <strong>Connect booking APIs and delivery-rating APIs here</strong>
+        <strong>{t('Connect booking APIs and delivery-rating APIs here', 'এখানে পার্সেল বুকিং এপিআই ও ডেলিভারি রেটিং এপিআই যুক্ত করুন')}</strong>
         <p className="dim" style={{ margin: '5px 0 12px', fontSize: 12 }}>Add courier merchant credentials below, test the connection, then save. Enabled booking accounts will appear in the Order List Courier column. Delivery history APIs power the customer success and return percentages.</p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <button type="button" className="sa-btn ghost sa-mini" onClick={() => jumpToCourierSetup('couriers', 'courier-booking-api')}>📦 Courier booking &amp; accounts</button>
-          <button type="button" className="sa-btn ghost sa-mini" onClick={() => jumpToCourierSetup('fraud', 'courier-rating-api')}>📊 Courier rating API (% success)</button>
+          <button type="button" className="sa-btn ghost sa-mini" onClick={() => jumpToCourierSetup('couriers', 'courier-booking-api')}>📦 {t('Courier booking & accounts', 'কুরিয়ার বুকিং ও অ্যাকাউন্ট')}</button>
+          <button type="button" className="sa-btn ghost sa-mini" onClick={() => jumpToCourierSetup('fraud', 'courier-rating-api')}>📊 {t('Courier rating API (% success)', 'কুরিয়ার রেটিং এপিআই (সাকসেস %)')}</button>
         </div>
       </div>}
       {msg && <div className="sa-card" style={{ padding: '10px 16px', marginBottom: 14 }}>{msg}</div>}
@@ -20721,8 +20721,8 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 18 }}>✉️</span>
             <div>
-              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>Email Integration &amp; 2FA Security (Resend / SMTP)</h2>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>Admin 2FA OTPs, password reset &amp; customer order receipts</div>
+              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>{t('Email Integration & 2FA Security (Resend / SMTP)', 'ইমেইল ইন্টিগ্রেশন ও ২এফএ সিকিউরিটি (Resend / SMTP)')}</h2>
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>{t('Admin 2FA OTPs, password reset & customer order receipts', 'অ্যাডমিন ২এফএ ওটিপি, পাসওয়ার্ড রিসেট ও কাস্টমার অর্ডার রসিদ')}</div>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -20769,8 +20769,8 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 18 }}>📱</span>
             <div>
-              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>Bulk SMS Gateways (HTTP API)</h2>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>Order placed and status update SMS (BulkSMSBD, Alpha, Mimsms)</div>
+              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>{t('Bulk SMS Gateways (HTTP API)', 'বাল্ক এসএমএস গেটওয়ে (HTTP API)')}</h2>
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>{t('Order placed and status update SMS (BulkSMSBD, Alpha, Mimsms)', 'অর্ডার প্লেস ও স্ট্যাটাস আপডেট এসএমএস (BulkSMSBD, Alpha, Mimsms)')}</div>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -20806,8 +20806,8 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 18 }}>🎯</span>
             <div>
-              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>Marketing &amp; Pixels (Meta CAPI &amp; TikTok Events)</h2>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>Server-side purchase tracking &amp; Event ID browser deduplication</div>
+              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>{t('Marketing & Pixels (Meta CAPI & TikTok Events)', 'মার্কেটিং ও পিক্সেল (Meta CAPI ও TikTok Events)')}</h2>
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>{t('Server-side purchase tracking & Event ID browser deduplication', 'সার্ভার-সাইড পারচেজ ট্র্যাকিং ও ইভেন্ট আইডি ডিডুপ্লিকেশান')}</div>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -20847,8 +20847,8 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 18 }}>🛡️</span>
             <div>
-              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>Multi-Courier Fraud &amp; Delivery History Checker</h2>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>BD Courier &amp; Steadfast historical delivery success rate detection</div>
+              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>{t('Multi-Courier Fraud & Delivery History Checker', 'মাল্টি-কুরিয়ার ফ্রড ও ডেলিভারি হিস্টোরি চেকার')}</h2>
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>{t('BD Courier & Steadfast historical delivery success rate detection', 'বিডি কুরিয়ার ও স্টেডফাস্ট হিস্টোরিক্যাল ডেলিভারি সাকসেস রেট')}</div>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -20986,7 +20986,7 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 18 }}>📦</span>
             <div>
-              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>Courier Booking APIs (Pathao, Steadfast, CarryBee, RedX &amp; Custom)</h2>
+              <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f8fafc' }}>{t('Courier Booking APIs (Pathao, Steadfast, CarryBee, RedX & Custom)', 'কুরিয়ার বুকিং এপিআই (পাঠাও, স্টেডফাস্ট, ক্যারিবি, রেডএক্স ও কাস্টম)')}</h2>
               <div style={{ fontSize: 12, color: '#94a3b8' }}>{(ig.couriers || []).length} connected courier accounts with 1-click booking</div>
             </div>
           </div>
@@ -21000,11 +21000,11 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
         {openSec.couriers && (
         <div style={{ padding: 20 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 10 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 600, margin: 0 }}>Connected Couriers</h2>
+          <h2 style={{ fontSize: 16, fontWeight: 600, margin: 0 }}>{t('Connected Couriers', 'সংযুক্ত কুরিয়ারসমূহ')}</h2>
           <div className="sa-rightctl" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             {['Pathao', 'Steadfast', 'CarryBee', 'RedX', 'Custom'].map((p) => <button key={p} className="sa-btn ghost sa-mini" onClick={() => addCourier(p)}>+ {p}</button>)}
             <button className="sa-btn primary sa-mini" disabled={busy} onClick={save} style={{ background: '#10b981', borderColor: '#059669', color: '#fff' }}>
-              {busy ? 'Saving…' : saved ? 'Saved ✓' : '💾 Save Couriers'}
+              {busy ? t('Saving…', 'সংরক্ষণ হচ্ছে…') : saved ? t('Saved ✓', 'সংরক্ষিত ✓') : t('💾 Save Couriers', '💾 কুরিয়ার সংরক্ষণ করুন')}
             </button>
           </div>
         </div>
@@ -21642,12 +21642,12 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
   };
 
   const financeTabs = [
-    { id: 'dashboard', label: 'Finance Dashboard', icon: '◫' },
-    { id: 'accounts', label: 'Accounts & Bank', icon: '▣' },
-    { id: 'income', label: 'Income & Expense', icon: '↕' },
-    { id: 'courier', label: 'Courier Settlement', icon: '▱' },
-    { id: 'cashflow', label: 'Cash Flow', icon: '⌁' },
-    { id: 'assets', label: 'Asset Management', icon: '◇' },
+    { id: 'dashboard', label: t('Finance Dashboard', 'ফাইন্যান্স ড্যাশবোর্ড'), icon: '◫' },
+    { id: 'accounts', label: t('Accounts & Bank', 'অ্যাকাউন্ট ও ব্যাংক'), icon: '▣' },
+    { id: 'income', label: t('Income & Expense', 'আয় ও ব্যয়'), icon: '↕' },
+    { id: 'courier', label: t('Courier Settlement', 'কুরিয়ার সেটেলমেন্ট'), icon: '▱' },
+    { id: 'cashflow', label: t('Cash Flow', 'ক্যাশ ফ্লো'), icon: '⌁' },
+    { id: 'assets', label: t('Asset Management', 'সম্পদ ব্যবস্থাপনা'), icon: '◇' },
   ] as const;
 
   const financeNav = (
@@ -21769,7 +21769,7 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
     <>
       <div className="sa-top">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <h1>Finance &amp; Courier Ledger</h1>
+          <h1>{t('Finance & Courier Ledger', 'ফাইন্যান্স ও কুরিয়ার লেজার')}</h1>
           {toast && (
             <span style={{ fontSize: 12, background: '#10b981', color: '#fff', padding: '4px 10px', borderRadius: 6, fontWeight: 600 }}>
               ✓ {toast}
@@ -21777,7 +21777,7 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
           )}
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button className="sa-btn ghost" onClick={() => setShowExpenses((v) => !v)}>💸 Daily Expenses ({(s.expenses || []).length})</button>
+          <button className="sa-btn ghost" onClick={() => setShowExpenses((v) => !v)}>💸 {t('Daily Expenses', 'দৈনিক খরচ')} ({(s.expenses || []).length})</button>
           <button
             className="sa-btn ghost"
             onClick={async () => {
@@ -21789,14 +21789,14 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
               load();
             }}
           >
-            🔄 Sync Courier Payouts
+            🔄 {t('Sync Courier Payouts', 'কুরিয়ার পে-আউট সিঙ্ক')}
           </button>
           <label id="courier-reconcile-upload" className={`sa-btn ghost${reconcileFocus ? ' sa-nav-focus-pulse' : ''}`} style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span>🧾 Reconcile Courier CSV</span>
+            <span>🧾 {t('Reconcile Courier CSV', 'কুরিয়ার CSV রিকনসাইল')}</span>
             <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={handleCourierCsv} />
           </label>
-          <button className="sa-btn ghost" onClick={load}>🔄 Refresh Ledger</button>
-          <button className="sa-btn" onClick={exportFinanceCSV}>📥 Export Statement (CSV)</button>
+          <button className="sa-btn ghost" onClick={load}>🔄 {t('Refresh Ledger', 'লেজার রিফ্রেশ')}</button>
+          <button className="sa-btn" onClick={exportFinanceCSV}>📥 {t('Export Statement (CSV)', 'স্টেটমেন্ট এক্সপোর্ট (CSV)')}</button>
         </div>
       </div>
       {financeNav}
@@ -21852,7 +21852,7 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
       {/* KPI Cards Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, marginBottom: 20 }}>
         <div className="sa-card" style={{ padding: '16px 20px', borderLeft: `4px solid ${(s.trueNetProfit || 0) >= 0 ? '#10b981' : '#ef4444'}`, background: 'linear-gradient(145deg, rgba(16,185,129,0.12) 0%, rgba(15,23,42,0.8) 100%)' }}>
-          <div style={{ fontSize: 12, color: '#6ee7b7', fontWeight: 700, textTransform: 'uppercase' }}>🏆 True Net Profit</div>
+          <div style={{ fontSize: 12, color: '#6ee7b7', fontWeight: 700, textTransform: 'uppercase' }}>🏆 {t('True Net Profit', 'প্রকৃত নিট লাভ')}</div>
           <div style={{ fontSize: 25, fontWeight: 900, color: (s.trueNetProfit || 0) >= 0 ? '#34d399' : '#f87171', marginTop: 4 }}>
             {(s.trueNetProfit || 0) >= 0 ? '+' : ''}৳{(s.trueNetProfit || 0).toLocaleString()}
           </div>
@@ -21861,15 +21861,15 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
           </div>
         </div>
         <div className="sa-card" style={{ padding: '16px 20px', borderLeft: '4px solid #38bdf8' }}>
-          <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>Total COD Collected</div>
+          <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>{t('Total COD Collected', 'মোট সংগৃহীত সিওডি')}</div>
           <div style={{ fontSize: 24, fontWeight: 800, color: '#f8fafc', marginTop: 4 }}>৳{(s.totalDelivered || 0).toLocaleString()}</div>
-          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>Collected from customers by the courier</div>
+          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{t('Collected from customers by the courier', 'কুরিয়ার কর্তৃক কাস্টমার থেকে সংগৃহীত')}</div>
         </div>
 
         <div className="sa-card" style={{ padding: '16px 20px', borderLeft: '4px solid #f43f5e' }}>
-          <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>Courier Charges & COD Fees</div>
+          <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>{t('Courier Charges & COD Fees', 'কুরিয়ার চার্জ ও সিওডি ফি')}</div>
           <div style={{ fontSize: 24, fontWeight: 800, color: '#f43f5e', marginTop: 4 }}>-৳{(s.totalCourierFees || 0).toLocaleString()}</div>
-          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>Delivery fee + 1% COD charge</div>
+          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{t('Delivery fee + 1% COD charge', 'ডেলিভারি ফি + ১% সিওডি চার্জ')}</div>
         </div>
 
         <div className="sa-card" style={{ padding: '16px 20px', borderLeft: '4px solid #10b981' }}>
@@ -21885,9 +21885,9 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
         </div>
 
         <div className="sa-card" style={{ padding: '16px 20px', borderLeft: '4px solid #a855f7' }}>
-          <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>Payments Reconciled</div>
+          <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>{t('Payments Reconciled', 'পরিশোধিত পেমেন্ট')}</div>
           <div style={{ fontSize: 24, fontWeight: 800, color: '#a855f7', marginTop: 4 }}>৳{(s.totalReconciled || 0).toLocaleString()}</div>
-          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>Received in your bank or bKash account</div>
+          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{t('Received in your bank or bKash account', 'ব্যাংক বা বিকাশ অ্যাকাউন্টে গৃহীত')}</div>
         </div>
       </div>
 
@@ -21901,16 +21901,16 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
           onChange={(e) => setSearch(e.target.value)}
         />
         <select className="sa-mini" value={courierFilter} onChange={(e) => setCourierFilter(e.target.value)}>
-          <option value="all">All Couriers</option>
+          <option value="all">{t('All Couriers', 'সব কুরিয়ার')}</option>
           <option value="steadfast">Steadfast</option>
           <option value="carrybee">CarryBee</option>
           <option value="pathao">Pathao</option>
           <option value="ecourier">eCourier</option>
         </select>
         <select className="sa-mini" value={payoutFilter} onChange={(e) => setPayoutFilter(e.target.value)}>
-          <option value="all">All Payout Statuses</option>
-          <option value="pending">⏳ Pending Payout Only</option>
-          <option value="received">✓ Paid Out / Received Only</option>
+          <option value="all">{t('All Payout Statuses', 'সব পে-আউট স্ট্যাটাস')}</option>
+          <option value="pending">⏳ {t('Pending Payout Only', 'শুধু বকেয়া পে-আউট')}</option>
+          <option value="received">✓ {t('Paid Out / Received Only', 'শুধু গৃহীত পেমেন্ট')}</option>
         </select>
         <span style={{ fontSize: 12, color: '#94a3b8', marginLeft: 'auto' }}>
           {adminTranslate("Showing") + " "}<b>{filteredOrders.length}</b> parcel(s)
@@ -21923,20 +21923,20 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
             <thead>
               <tr style={{ background: 'rgba(255,255,255,0.03)', borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', fontSize: 12 }}>
-                <th style={{ padding: '12px 16px' }}>Order &amp; Date</th>
+                <th style={{ padding: '12px 16px' }}>{t('Order & Date', 'অর্ডার ও তারিখ')}</th>
                 <th style={{ padding: '12px 16px' }}>{adminTranslate("Customer")}</th>
-                <th style={{ padding: '12px 16px' }}>Courier &amp; Tracking</th>
-                <th style={{ padding: '12px 16px', textAlign: 'right' }}>COD Bill</th>
-                <th style={{ padding: '12px 16px', textAlign: 'right' }}>Est. Fee</th>
+                <th style={{ padding: '12px 16px' }}>{t('Courier & Tracking', 'কুরিয়ার ও ট্র্যাকিং')}</th>
+                <th style={{ padding: '12px 16px', textAlign: 'right' }}>{t('COD Bill', 'সিওডি বিল')}</th>
+                <th style={{ padding: '12px 16px', textAlign: 'right' }}>{t('Est. Fee', 'আনুমানিক ফি')}</th>
                 <th style={{ padding: '12px 16px', textAlign: 'right' }}>{adminTranslate("Net Receivable")}</th>
-                <th style={{ padding: '12px 16px', textAlign: 'center' }}>Payout Action</th>
+                <th style={{ padding: '12px 16px', textAlign: 'center' }}>{t('Payout Action', 'পে-আউট অ্যাকশন')}</th>
               </tr>
             </thead>
             <tbody>
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td colSpan={7} style={{ padding: 32, textAlign: 'center', color: '#64748b' }}>
-                    No matching shipment records found in ledger.
+                    {t('No matching shipment records found in ledger.', 'লেজারে কোনো ম্যাচিং পার্সেল পাওয়া যায়নি।')}
                   </td>
                 </tr>
               ) : (
@@ -24292,17 +24292,17 @@ function WhatsAppAdmin() {
       {/* Top Header */}
       <div className="sa-top">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <h1>WhatsApp Marketing &amp; Automation Hub</h1>
+          <h1>{t('WhatsApp Marketing & Automation Hub', 'হোয়াটসঅ্যাপ মার্কেটিং ও অটোমেশন হাব')}</h1>
           {status.connected ? (
             <span className="sa-badge" style={{ background: 'rgba(34,197,94,0.15)', color: '#4ade80', border: '1px solid rgba(34,197,94,0.3)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', animation: 'waPulseDot 1.6s infinite' }} /> Connected &amp; Active
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', animation: 'waPulseDot 1.6s infinite' }} /> {t('Connected & Active', 'সংযুক্ত ও সক্রিয়')}
             </span>
           ) : (
             <span className="sa-badge danger">Not connected</span>
           )}
           <label className="sa-chk" title="Turn all automatic WhatsApp messages on or off">
             <input type="checkbox" checked={status.enabled !== false} disabled={saving} onChange={() => saveWhatsAppPatch({ enabled: status.enabled === false })} />
-            <span>{status.enabled === false ? 'Automation off' : 'Automation on'}</span>
+            <span>{status.enabled === false ? t('Automation off', 'অটোমেশন বন্ধ') : t('Automation on', 'অটোমেশন চালু')}</span>
           </label>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -24315,7 +24315,7 @@ function WhatsAppAdmin() {
             title="Export your store and WhatsApp contact records for backup"
           >
             <span>📥</span>
-            <span>{exportingCsv ? 'Exporting…' : 'Export contacts (CSV)'}</span>
+            <span>{exportingCsv ? t('Exporting…', 'এক্সপোর্ট হচ্ছে…') : t('Export contacts (CSV)', 'কন্টাক্টস এক্সপোর্ট (CSV)')}</span>
           </button>
           <button
             className="sa-btn"
@@ -24332,7 +24332,7 @@ function WhatsAppAdmin() {
             {saving ? 'Saving...' : '💾 Save Settings'}
           </button>
           {status.connected ? (
-            <button className="sa-btn ghost danger" onClick={handleDisconnect}>🔌 Disconnect WhatsApp</button>
+            <button className="sa-btn ghost danger" onClick={handleDisconnect}>🔌 {t('Disconnect WhatsApp', 'হোয়াটসঅ্যাপ ডিসকানেক্ট')}</button>
           ) : (
             <button className="sa-btn" style={{ background: '#25D366', color: '#000', fontWeight: 700 }} onClick={() => { setShowPairModal(true); if (!status.connected) startSession(true); }}>
               🔗 Link WhatsApp Device (QR)
@@ -24353,7 +24353,7 @@ function WhatsAppAdmin() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 24 }}>{status.connected ? '🟢' : '⚠️'}</span>
             <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#f8fafc' }}>
-              WhatsApp Web Multi-Device Gateway
+              {t('WhatsApp Web Multi-Device Gateway', 'হোয়াটসঅ্যাপ ওয়েব মাল্টি-ডিভাইস গেটওয়ে')}
             </h2>
             {status.connected && (
               <span style={{ fontSize: 12, padding: '2px 8px', borderRadius: 999, background: 'rgba(34,197,94,0.2)', color: '#4ade80', fontWeight: 700 }}>
@@ -24369,7 +24369,7 @@ function WhatsAppAdmin() {
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button className="sa-btn ghost sa-mini" onClick={testOnMyPhone} title="Send a test message to a number you control">
-            Send test message
+            {t('Send test message', 'টেস্ট মেসেজ পাঠান')}
           </button>
           {!status.connected && (
             <button className="sa-btn sa-mini" style={{ background: '#25D366', color: '#000', fontWeight: 700 }} onClick={() => { setShowPairModal(true); if (!status.connected) startSession(true); }}>
@@ -24430,7 +24430,7 @@ function WhatsAppAdmin() {
           onClick={() => setActiveTab('bot')}
         >
           <span>🤖</span>
-          <span>Order automation</span>
+          <span>{t('Order automation', 'অর্ডার অটোমেশন')}</span>
         </button>
         <button
           type="button"
@@ -24447,7 +24447,7 @@ function WhatsAppAdmin() {
           onClick={() => setActiveTab('vision')}
         >
           <span>📸</span>
-          <span>Vision AI</span>
+          <span>{t('Vision AI', 'ভিশন এআই')}</span>
         </button>
         <button
           type="button"
@@ -24463,7 +24463,7 @@ function WhatsAppAdmin() {
           onClick={() => setActiveTab('logs')}
         >
           <span>📜</span>
-          <span>Messages &amp; history ({status.logs?.length || 0})</span>
+          <span>{t('Messages & history', 'মেসেজ ও হিস্টোরি')} ({status.logs?.length || 0})</span>
         </button>
       </div>
 
@@ -24573,7 +24573,7 @@ function WhatsAppAdmin() {
                     <b style={{ fontSize: 14, color: '#f8fafc' }}>Recipients</b>
                   </div>
                   <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
-                    Choose store customers or add numbers manually
+                    {t('Choose store customers or add numbers manually', 'স্টোরের কাস্টমার বেছে নিন অথবা ম্যানুয়ালি নম্বর যোগ করুন')}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
@@ -24598,7 +24598,7 @@ function WhatsAppAdmin() {
                     title="Sync contacts from the linked WhatsApp session"
                     style={{ color: '#34d399', borderColor: 'rgba(16,185,129,0.3)', background: 'rgba(16,185,129,0.08)', fontSize: 11, padding: '4px 8px' }}
                   >
-                    {syncingChats ? 'Syncing…' : 'Sync chats'}
+                    {syncingChats ? t('Syncing…', 'সিঙ্ক হচ্ছে…') : t('Sync chats', 'চ্যাট সিঙ্ক করুন')}
                   </button>
                   <button
                     type="button"
@@ -24824,7 +24824,7 @@ function WhatsAppAdmin() {
                       <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6, background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', color: '#fff' }}>
                       STEP 2
                       </span>
-                    <b style={{ fontSize: 14, color: '#f8fafc' }}>Compose message</b>
+                    <b style={{ fontSize: 14, color: '#f8fafc' }}>{t('Compose message', 'মেসেজ লিখুন')}</b>
                     </div>
                     <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
                       Write a message, add an optional image, and choose campaign pacing
@@ -24902,7 +24902,7 @@ function WhatsAppAdmin() {
                   </div>
 
                   <div style={{ marginTop: 8 }}>
-                    <label style={{ display: 'block', fontSize: 11, color: '#a9a1b7', marginBottom: 5 }}>Add an image from your product catalog</label>
+                    <label style={{ display: 'block', fontSize: 11, color: '#a9a1b7', marginBottom: 5 }}>{t('Add an image from your product catalog', 'প্রোডাক্ট ক্যাটালগ থেকে ছবি যোগ করুন')}</label>
                     <select className="sa-search" value="" disabled={productsLoading || catalogProducts.length === 0} onChange={(e) => {
                       const product = catalogProducts.find(p => String(p.id) === e.target.value);
                       if (!product) return;
@@ -26587,7 +26587,7 @@ function CategoriesAdmin() {
     <>
       <div className="sa-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <div>
-          <h1 style={{ margin: 0 }}>Smart Categories &amp; Sub-Categories</h1>
+          <h1 style={{ margin: 0 }}>{t('Smart Categories & Sub-Categories', 'স্মার্ট ক্যাটাগরি ও সাব-ক্যাটাগরি')}</h1>
           <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 4 }}>
             {mainCategories.length} Main Categories · {list.length - mainCategories.length} Sub-Categories · {products.length} Total Products
           </div>
@@ -26627,13 +26627,13 @@ function CategoriesAdmin() {
               ))}
           </select>
           <input
-            placeholder={f.parentSlug ? 'Sub-Category Name (e.g. Sunscreen & Sun Care)' : 'Main Category Name (e.g. Beauty Care)'}
+            placeholder={f.parentSlug ? t('Sub-Category Name (e.g. Sunscreen & Sun Care)', 'সাব-ক্যাটাগরির নাম (যেমন: সানস্ক্রিন)') : t('Main Category Name (e.g. Beauty Care)', 'মূল ক্যাটাগরির নাম (যেমন: স্কিন কেয়ার)')}
             value={f.name}
             onChange={(e) => setF((s: any) => ({ ...s, name: e.target.value }))}
             style={{ flex: 1.3, minWidth: 180 }}
           />
           <input
-            placeholder="Short description / blurb (optional)"
+            placeholder={t('Short description / blurb (optional)', 'সংক্ষিপ্ত বিবরণ (ঐচ্ছিক)')}
             value={f.blurb}
             onChange={(e) => setF((s: any) => ({ ...s, blurb: e.target.value }))}
             style={{ flex: 1.2, minWidth: 160 }}
@@ -32744,12 +32744,12 @@ function CallsAdmin() {
             className="sa-btn ghost"
             onClick={() => window.dispatchEvent(new CustomEvent('open-admin-dialpad'))}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6, borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38bdf8' }}
-            title="Open Phone Dialpad"
+            title={t("Open Phone Dialpad", "ফোন ডায়ালপ্যাড খুলুন")}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
             </svg>
-            <span>Phone Dialpad</span>
+            <span>{t("Phone Dialpad", "ফোন ডায়ালপ্যাড")}</span>
           </button>
           <button
             type="button"
@@ -33962,7 +33962,7 @@ function MediaAdmin() {
             onChange={(e) => setQ(e.target.value)}
           />
           <button className="sa-btn" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-            {uploading ? 'Uploading…' : 'Upload Images'}
+            {uploading ? t('Uploading…', 'আপলোড হচ্ছে…') : t('Upload Images', 'ছবি আপলোড করুন')}
           </button>
           <input
             ref={fileInputRef}
@@ -34042,7 +34042,7 @@ function MediaAdmin() {
           {uploading ? (uploadProgress || 'Uploading images…') : 'Drag & drop images here to upload in bulk, or click to browse'}
         </div>
         <div className="media-dropzone-sub">
-          Auto-converts to optimized WebP format · Supports JPEG, PNG, WebP, GIF
+          {t('Auto-converts to optimized WebP format · Supports JPEG, PNG, WebP, GIF', 'স্বয়ংক্রিয়ভাবে অপ্টিমাইজড WebP ফরম্যাটে রূপান্তর হবে · JPEG, PNG, WebP, GIF সাপোর্টেড')}
         </div>
       </div>
 
@@ -34397,7 +34397,7 @@ function ScannerAdmin() {
         .catch((err: any) => {
           if (mounted) {
             setCameraActive(false);
-            setCamError('Camera not available or permission denied. You can use Barcode Gun or manual entry below.');
+            setCamError(t('Camera not available or permission denied. You can use Barcode Gun or manual entry below.', 'ক্যামেরা সক্রিয় নেই বা অনুমতি দেওয়া হয়নি। আপনি বারকোড গান বা নিচের ইনপুট ব্যবহার করতে পারেন।'));
           }
         });
     }).catch((err: any) => {
@@ -34445,10 +34445,10 @@ function ScannerAdmin() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <div>
           <h2 style={{ margin: 0, fontSize: 20, display: 'flex', alignItems: 'center', gap: 8 }}>
-            📦 Warehouse QR & Barcode Scanner
+            📦 {t('Warehouse QR & Barcode Scanner', 'ওয়্যারহাউস কিউআর ও বারকোড স্ক্যানার')}
           </h2>
           <p style={{ margin: '4px 0 0', fontSize: 13, color: '#94a3b8' }}>
-            Instant order dispatch, automatic return restocking & inventory updates
+            {t('Instant order dispatch, automatic return restocking & inventory updates', 'তাৎক্ষণিক অর্ডার ডিসপ্যাচ, অটো রিটার্ন রিস্টক ও ইনভেন্টরি আপডেট')}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -34458,14 +34458,14 @@ function ScannerAdmin() {
             onClick={() => setSoundEnabled(!soundEnabled)}
             title="Toggle Sound Effects"
           >
-            {soundEnabled ? '🔊 Sound On' : '🔇 Muted'}
+            {soundEnabled ? t('🔊 Sound On', '🔊 সাউন্ড চালু') : t('🔇 Muted', '🔇 মিউট')}
           </button>
           <button
             type="button"
             className="sa-btn small"
             onClick={() => setCameraEnabled(!cameraEnabled)}
           >
-            {cameraEnabled ? '📷 Cam Active' : '🚫 Cam Off'}
+            {cameraEnabled ? t('📷 Cam Active', '📷 ক্যামেরা চালু') : t('🚫 Cam Off', '🚫 ক্যামেরা বন্ধ')}
           </button>
         </div>
       </div>
@@ -34478,8 +34478,8 @@ function ScannerAdmin() {
           onClick={() => setMode('ship')}
         >
           <span className="m-icon">🚚</span>
-          <span className="m-title">Ship / Dispatch</span>
-          <span className="m-sub">Courier Handover</span>
+          <span className="m-title">{t('Ship / Dispatch', 'শিপ / ডিসপ্যাচ')}</span>
+          <span className="m-sub">{t('Courier Handover', 'কুরিয়ারে হস্তান্তর')}</span>
         </button>
         <button
           type="button"
@@ -34487,8 +34487,8 @@ function ScannerAdmin() {
           onClick={() => setMode('return')}
         >
           <span className="m-icon">🔄</span>
-          <span className="m-title">Receive Return</span>
-          <span className="m-sub">Auto Restock Stock</span>
+          <span className="m-title">{t('Receive Return', 'রিটার্ন গ্রহণ')}</span>
+          <span className="m-sub">{t('Auto Restock Stock', 'স্বয়ংক্রিয় স্টক বৃদ্ধি')}</span>
         </button>
         <button
           type="button"
@@ -34496,8 +34496,8 @@ function ScannerAdmin() {
           onClick={() => setMode('lookup')}
         >
           <span className="m-icon">🔍</span>
-          <span className="m-title">Lookup / Inspect</span>
-          <span className="m-sub">View Order Details</span>
+          <span className="m-title">{t('Lookup / Inspect', 'অনুসন্ধান ও পরিদর্শন')}</span>
+          <span className="m-sub">{t('View Order Details', 'অর্ডারের বিবরণ দেখুন')}</span>
         </button>
       </div>
 
@@ -34505,7 +34505,7 @@ function ScannerAdmin() {
       {mode === 'ship' && (
         <div className="scanner-courier-row">
           <div className="scanner-courier-label">
-            <span>🚚 Handover Courier:</span>
+            <span>🚚 {t('Handover Courier:', 'হস্তান্তর কুরিয়ার:')}</span>
           </div>
           <div className="scanner-courier-select-wrap">
             <select
@@ -34516,7 +34516,7 @@ function ScannerAdmin() {
                 try { localStorage.setItem('dot_scanner_courier', e.target.value); } catch {}
               }}
             >
-              <option value="auto">🎯 Auto (Detect / Follow Order Address)</option>
+              <option value="auto">🎯 {t('Auto (Detect / Follow Order Address)', 'অটো (অর্ডারের ঠিকানা অনুযায়ী নির্বাচন)')}</option>
               {activeCouriers.length > 0 && (
                 <optgroup label="Active Courier Integrations">
                   {activeCouriers.map((c) => (
@@ -35804,7 +35804,7 @@ function CourierIntelligenceAdmin() {
               <span>📤</span> {adminTranslate("Import Data (Excel/CSV)")}
             </button>
             <button type="button" className="sa-btn ghost" onClick={exportCSV} title="সম্পূর্ণ ডেটাবেজ CSV ফরম্যাটে ডাউনলোড করুন">
-              📥 Export CSV
+              📥 {t('Export CSV', 'CSV এক্সপোর্ট')}
             </button>
             <button type="button" className="sa-btn ghost" onClick={() => loadData(q, riskFilter, page, false)} title="ম্যানুয়াল রিলোড করুন">
               🔄 {adminTranslate("Refresh")}
@@ -38136,14 +38136,14 @@ function CampaignAnalyticsAdmin({
           <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: '#ffffff', letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: 10 }}>
             <span>📢</span>
             {currentTab === 'dashboard' && 'Ads Dashboard & Multi-Platform Intelligence'}
-            {currentTab === 'meta' && 'Meta (Facebook) Ads Manager'}
-            {currentTab === 'spend' && 'Record Ad Spend & Cost Tracking'}
-            {currentTab === 'profit' && 'Ad Profit Analysis (True Profit Tracker)'}
-            {currentTab === 'tiktok' && 'TikTok Ads Manager'}
-            {currentTab === 'google' && 'Google Ads Manager & Tracking'}
+            {currentTab === 'meta' && t('Meta (Facebook) Ads Manager', 'মেটা (ফেসবুক) অ্যাডস ম্যানেজার')}
+            {currentTab === 'spend' && t('Record Ad Spend & Cost Tracking', 'বিজ্ঞাপন খরচ এন্ট্রি ও ট্র্যাকিং')}
+            {currentTab === 'profit' && t('Ad Profit Analysis (True Profit Tracker)', 'বিজ্ঞাপনের নিট লাভ বিশ্লেষণ')}
+            {currentTab === 'tiktok' && t('TikTok Ads Manager', 'টিকটক অ্যাডস ম্যানেজার')}
+            {currentTab === 'google' && t('Google Ads Manager & Tracking', 'গুগল অ্যাডস ম্যানেজার ও ট্র্যাকিং')}
           </h1>
           <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span>Unified campaign analytics and courier-verified ROI attribution</span>
+            <span>{t('Unified campaign analytics and courier-verified ROI attribution', 'সমন্বিত বিজ্ঞাপন অ্যানালিটিক্স ও কুরিয়ার-ভেরিফাইড রিটার্ন ট্র্যাকিং')}</span>
             <span style={{ color: '#c4b5fd', fontWeight: 600 }}>· ⏱ Auto-Sync: Every 30 min</span>
             {data?.adsConfig?.lastSyncedAt && (
               <span style={{ color: '#a78bfa' }}>
@@ -38159,10 +38159,10 @@ function CampaignAnalyticsAdmin({
             disabled={metaSyncing}
             onClick={syncAllNow}
           >
-            {metaSyncing ? '⏳ Syncing…' : '🔄 Sync All Ads'}
+            {metaSyncing ? t('⏳ Syncing…', '⏳ সিঙ্ক হচ্ছে…') : t('🔄 Sync All Ads', '🔄 সব বিজ্ঞাপন সিঙ্ক করুন')}
           </button>
           <button type="button" className="sa-btn ghost sa-mini" onClick={() => setShowConfigBox((v) => !v)}>
-            ⚙️ Accounts &amp; Settings
+            ⚙️ {t('Accounts & Settings', 'অ্যাকাউন্ট ও সেটিংস')}
           </button>
           <button type="button" className="sa-btn ghost sa-mini" onClick={exportCsv}>📥 Export CSV</button>
           <button type="button" className="sa-btn ghost sa-mini" onClick={() => load(range)}>🔄 Refresh</button>
@@ -38172,12 +38172,12 @@ function CampaignAnalyticsAdmin({
       {/* 6 Sub-Navigation Tabs matching Admin Theme */}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px', background: '#13111c', borderRadius: 14, border: '1px solid rgba(255, 255, 255, 0.08)', width: 'fit-content' }}>
         {[
-          { id: 'dashboard', label: 'Ads Dashboard', icon: '🎯' },
-          { id: 'meta', label: 'Meta Ads', icon: '📘' },
-          { id: 'spend', label: 'Record Ad Spend', icon: '💵' },
-          { id: 'profit', label: 'Ad Profit Analysis', icon: '📈' },
-          { id: 'tiktok', label: 'TikTok Ads', icon: '🎵' },
-          { id: 'google', label: 'Google Ads', icon: '🔍' },
+          { id: 'dashboard', label: t('Ads Dashboard', 'বিজ্ঞাপন ড্যাশবোর্ড'), icon: '🎯' },
+          { id: 'meta', label: t('Meta Ads', 'মেটা বিজ্ঞাপন'), icon: '📘' },
+          { id: 'spend', label: t('Record Ad Spend', 'বিজ্ঞাপন খরচ লিখুন'), icon: '💵' },
+          { id: 'profit', label: t('Ad Profit Analysis', 'বিজ্ঞাপনের লাভ বিশ্লেষণ'), icon: '📈' },
+          { id: 'tiktok', label: t('TikTok Ads', 'টিকটক বিজ্ঞাপন'), icon: '🎵' },
+          { id: 'google', label: t('Google Ads', 'গুগল বিজ্ঞাপন'), icon: '🔍' },
         ].map((t) => (
           <button
             key={t.id}
@@ -38451,7 +38451,7 @@ function CampaignAnalyticsAdmin({
                 <table className="sa-table">
                   <thead>
                     <tr>
-                      <th>Campaign &amp; Channel</th>
+                      <th>{t('Campaign & Channel', 'ক্যাম্পেইন ও চ্যানেল')}</th>
                       <th>{adminTranslate("Status")}</th>
                       <th>{adminTranslate("Orders")}</th>
                       <th>Delivery %</th>
@@ -38621,7 +38621,7 @@ function CampaignAnalyticsAdmin({
           <div style={{ padding: 20, borderRadius: 16, border: '1px solid rgba(255, 255, 255, 0.08)', background: '#13111c' }}>
             {filterList(metaCamps).length === 0 ? (
               <div style={{ padding: 36, textAlign: 'center', color: '#94a3b8' }}>
-                No Meta campaigns found. Click "Sync All Ads" above or add your Meta Ad Account.
+                {t('No Meta campaigns found. Click "Sync All Ads" above or add your Meta Ad Account.', 'কোনো মেটা ক্যাম্পেইন পাওয়া যায়নি। ওপরে "সব বিজ্ঞাপন সিঙ্ক করুন" চাপুন অথবা মেটা অ্যাকাউন্ট যুক্ত করুন।')}
               </div>
             ) : (
               <div className="sa-table-wrap">
@@ -38749,7 +38749,7 @@ function CampaignAnalyticsAdmin({
           <div style={{ padding: 20, borderRadius: 16, background: '#13111c', border: '1px solid rgba(255, 255, 255, 0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
             <div>
               <strong style={{ fontSize: 15.5, color: '#ffffff', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>💵</span> Manual Ad Spend Entry &amp; CSV Bulk Import
+                <span>💵</span> {t('Manual Ad Spend Entry & CSV Bulk Import', 'ম্যানুয়াল বিজ্ঞাপন খরচ এন্ট্রি ও CSV বাল্ক ইমপোর্ট')}
               </strong>
               <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 4 }}>
                 Enter ad spend (BDT) per campaign or upload an export CSV from Meta / TikTok Ads Manager.
@@ -38757,15 +38757,15 @@ function CampaignAnalyticsAdmin({
             </div>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#cbd5e1' }}>
-                USD Rate:
+                {t('USD Rate:', 'ডলার রেট:')}
                 <input type="number" min={1} value={usdRate} onChange={(e) => setUsdRate(e.target.value)} style={{ width: 85, padding: '5px 8px' }} />
               </label>
               <label className="sa-btn ghost sa-mini" style={{ cursor: 'pointer', margin: 0 }}>
-                📤 Import CSV
+                📤 {t('Import CSV', 'CSV ইমপোর্ট')}
                 <input type="file" accept=".csv,text/csv" onChange={handleCsvImport} style={{ display: 'none' }} />
               </label>
               <button type="button" className="sa-btn sa-mini" disabled={savingAllSpends} onClick={saveAllSpends}>
-                {savingAllSpends ? 'Saving…' : '💾 Save All Spends'}
+                {savingAllSpends ? t('Saving…', 'সংরক্ষণ হচ্ছে…') : t('💾 Save All Spends', '💾 সব খরচ সংরক্ষণ করুন')}
               </button>
             </div>
           </div>
@@ -38794,8 +38794,8 @@ function CampaignAnalyticsAdmin({
                     <th>Total Orders</th>
                     <th>{adminTranslate("Delivered Orders")}</th>
                     <th style={{ width: 170 }}>Ad Spend (BDT ৳)</th>
-                    <th>USD ($) Equiv.</th>
-                    <th>Est. CPO</th>
+                    <th>{t('USD ($) Equiv.', 'সমপরিমাণ ডলার ($)')}</th>
+                    <th>{t('Est. CPO', 'আনুমানিক সিপিও')}</th>
                     <th>Est. CPD</th>
                     <th>{adminTranslate("Action")}</th>
                   </tr>
