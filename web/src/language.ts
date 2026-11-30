@@ -3153,4 +3153,12 @@ export function tr(text: string, language: StoreLanguage): string {
   return result;
 }
 
-export const adminTranslate = (text: string) => tr(text, getStoreLanguage());
+export const adminTranslate = (enOrText: string, bnText?: string): string => {
+  const lang = getStoreLanguage();
+  if (bnText !== undefined) {
+    return lang === 'bn' ? bnText : enOrText;
+  }
+  return tr(enOrText, lang);
+};
+
+export const t = (en: string, bn: string): string => (getStoreLanguage() === 'bn' ? bn : en);

@@ -5,7 +5,7 @@ import JsSIP from 'jssip';
 import './admin.css';
 import { taka, getCategories, fetchMasterColors, createMasterColor, deleteMasterColor, autoDetectCategoryAndSub, isWellnessOrExcludedCategory, type MasterColor } from './api';
 import { WhatsAppIcon } from './icons';
-import { STORE_COPY_KEYS, getStoreLanguage, setStoreLanguage, tr, useStoreLanguage } from './language';
+import { STORE_COPY_KEYS, getStoreLanguage, setStoreLanguage, tr, useStoreLanguage, adminTranslate, t } from './language';
 import { PushPopupsAdmin } from './PushPopupsAdmin';
 import { EmailsAdmin } from './EmailsAdmin';
 import { exportOrdersExcel } from './exportOrdersExcel';
@@ -18,7 +18,7 @@ import { SaikaAiAdmin, type SaikaSection } from './SaikaAiAdmin';
 import { EcomDriveDashboard } from './EcomDriveDashboard';
 
 const KEY = 'dot_admin';
-const adminTranslate = (text: string) => tr(text, getStoreLanguage());
+// adminTranslate and t are imported from ./language
 const getTok = () => localStorage.getItem(KEY) || '';
 function getAdminSiteDomain() {
   if (typeof window === 'undefined') return 'store';
