@@ -2547,6 +2547,9 @@ const EN_FROM_BN: Record<string, string> = {
 const sortedBnKeys = Object.keys(EN_FROM_BN).filter(k => k.length >= 2).sort((a, b) => b.length - a.length);
 const sortedEnKeys = Object.keys(BN).filter(k => k.length >= 2).sort((a, b) => b.length - a.length);
 
+const trCacheBn = new Map<string, string>();
+const trCacheEn = new Map<string, string>();
+
 export const STORE_COPY_KEYS = Object.keys(BN).sort((a, b) => a.localeCompare(b));
 
 export function tr(text: string, language: StoreLanguage): string {
@@ -2555,45 +2558,45 @@ export function tr(text: string, language: StoreLanguage): string {
   const override = copyOverrides[trimmed]?.[language] || copyOverrides[text]?.[language];
   if (typeof override === 'string' && override.length) return override;
 
+  const cache = language === 'bn' ? trCacheBn : trCacheEn;
+  const cached = cache.get(text);
+  if (cached !== undefined) return cached;
+
+  let result = text;
   if (language === 'bn') {
-    if (BN[text]) return BN[text];
-    if (BN[trimmed]) return text.replace(trimmed, BN[trimmed]);
-    
-    // Replace known English phrases
-    if (/[a-zA-Z]/.test(text)) {
+    if (BN[text]) result = BN[text];
+    else if (BN[trimmed]) result = text.replace(trimmed, BN[trimmed]);
+    else if (/[a-zA-Z]/.test(text)) {
       let res = text;
       for (const enKey of sortedEnKeys) {
         if (enKey.length >= 3 && res.includes(enKey)) {
           res = res.split(enKey).join(BN[enKey]);
         }
       }
-      return res;
+      result = res;
     }
-    return text;
-  }
-
-  // language === 'en'
-  if (EN_FROM_BN[text]) return EN_FROM_BN[text];
-  if (EN_FROM_BN[trimmed]) return text.replace(trimmed, EN_FROM_BN[trimmed]);
-
-  // Strip emojis to test base phrase
-  const stripped = trimmed.replace(/^[\p{Emoji}\s•·\-✓✕👁️🔄🛡️⚡📝🚚⚠️📍📋🟢🔴🟡]+|[\p{Emoji}\s•·\-✓✕👁️🔄🛡️⚡📝🚚⚠️📍📋🟢🔴🟡]+$/gu, '').trim();
-  if (stripped && EN_FROM_BN[stripped]) {
-    return text.replace(stripped, EN_FROM_BN[stripped]);
-  }
-
-  // Replace known Bengali phrases if text contains Bengali
-  if (/[\u0980-\u09FF]/.test(text)) {
-    let res = text;
-    for (const bnKey of sortedBnKeys) {
-      if (bnKey.length >= 2 && res.includes(bnKey)) {
-        res = res.split(bnKey).join(EN_FROM_BN[bnKey]);
+  } else {
+    // language === 'en'
+    if (EN_FROM_BN[text]) result = EN_FROM_BN[text];
+    else if (EN_FROM_BN[trimmed]) result = text.replace(trimmed, EN_FROM_BN[trimmed]);
+    else {
+      const stripped = trimmed.replace(/^[\p{Emoji}\s•·\-✓✕👁️🔄🛡️⚡📝🚚⚠️📍📋🟢🔴🟡]+|[\p{Emoji}\s•·\-✓✕👁️🔄🛡️⚡📝🚚⚠️📍📋🟢🔴🟡]+$/gu, '').trim();
+      if (stripped && EN_FROM_BN[stripped]) {
+        result = text.replace(stripped, EN_FROM_BN[stripped]);
+      } else if (/[\u0980-\u09FF]/.test(text)) {
+        let res = text;
+        for (const bnKey of sortedBnKeys) {
+          if (bnKey.length >= 2 && res.includes(bnKey)) {
+            res = res.split(bnKey).join(EN_FROM_BN[bnKey]);
+          }
+        }
+        result = res;
       }
     }
-    return res;
   }
 
-  return text;
+  cache.set(text, result);
+  return result;
 }
 
 export const adminTranslate = (text: string) => tr(text, getStoreLanguage());

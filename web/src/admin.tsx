@@ -2362,62 +2362,11 @@ export function Admin() {
   const adminLanguage = useStoreLanguage();
   const adminText = (text: string) => tr(text, adminLanguage);
 
-  // Global Realtime Bilingual DOM Sync
+  // Synchronize document language tag
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const lang = adminLanguage;
-
-    const translateNode = (node: Node) => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        const val = node.nodeValue;
-        if (!val || !val.trim()) return;
-        const parent = node.parentElement;
-        if (!parent) return;
-        const tag = parent.tagName.toUpperCase();
-        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'CODE' || tag === 'PRE') return;
-        if (parent.closest('.no-auto-tr') || parent.closest('.wa-inbox-message-text') || parent.closest('.wa-preview-text')) return;
-
-        const next = tr(val, lang);
-        if (next !== val) {
-          node.nodeValue = next;
-        }
-      } else if (node.nodeType === Node.ELEMENT_NODE) {
-        const el = node as HTMLElement;
-        const tag = el.tagName.toUpperCase();
-        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'CODE' || tag === 'PRE') return;
-        if (el.closest('.no-auto-tr') || el.closest('.wa-inbox-message-text')) return;
-
-        if (el.hasAttribute('placeholder')) {
-          const ph = el.getAttribute('placeholder') || '';
-          const trPh = tr(ph, lang);
-          if (trPh !== ph) el.setAttribute('placeholder', trPh);
-        }
-        if (el.hasAttribute('title')) {
-          const ttl = el.getAttribute('title') || '';
-          const trTtl = tr(ttl, lang);
-          if (trTtl !== ttl) el.setAttribute('title', trTtl);
-        }
-
-        for (let i = 0; i < el.childNodes.length; i++) {
-          translateNode(el.childNodes[i]);
-        }
-      }
-    };
-
-    translateNode(document.body);
-
-    const observer = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        if (m.type === 'childList') {
-          m.addedNodes.forEach(translateNode);
-        } else if (m.type === 'characterData') {
-          translateNode(m.target);
-        }
-      }
-    });
-
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = adminLanguage;
+    }
   }, [adminLanguage]);
   const [authed, setAuthed] = useState(() => !!getTok());
   const [adminTheme, setAdminTheme] = useState<'dark' | 'light'>(() => {
