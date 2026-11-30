@@ -11994,66 +11994,201 @@ httpServer.listen(PORT, HOST, () => {
 });
 
 
-export function formatStaffDailyReport(monitoringData) {
+function formatBengaliDate(isoOrDate = new Date()) {
+  try {
+    return new Date(isoOrDate).toLocaleDateString('bn-BD', {
+      timeZone: 'Asia/Dhaka',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    });
+  } catch {
+    return String(isoOrDate).slice(0, 10);
+  }
+}
+
+function formatBengaliTime(isoOrDate = new Date()) {
+  try {
+    return new Date(isoOrDate).toLocaleTimeString('bn-BD', {
+      timeZone: 'Asia/Dhaka',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+  } catch {
+    return '';
+  }
+}
+
+function isTsTodayBD(ts, todayKey) {
+  if (!ts) return false;
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return false;
+  const bdMs = d.getTime() + (6 * 60 * 60 * 1000);
+  return new Date(bdMs).toISOString().slice(0, 10) === todayKey;
+}
+
+export function formatStaffDailyReport(monitoringData, hostDomain = '') {
   const brand = resolveStoreBrand();
-  const staffList = monitoringData.staff || [];
-  const dateStr = monitoringData.date;
-  
-  let msg = `📊 *[${brand.name}] স্টাফ দৈনিক পারফরম্যান্স রিপোর্ট*\n`;
-  msg += `📅 তারিখ: ${dateStr}\n`;
-  msg += `⏰ সময়: রাত ১১:০০ টা\n`;
+  const domain = hostDomain ? hostDomain.replace(/^www\./, '') : brand.domain || 'secrate.shop';
+  const now = new Date();
+  const todayKey = getBangladeshDate(now);
+  const bnDate = formatBengaliDate(now);
+  const bnTime = formatBengaliTime(now);
+
+  const allOrders = getOrders() || [];
+  const staffList = monitoringData?.staff || [];
+  const allActivity = getStaffActivity() || {};
+  const todayActivity = allActivity[todayKey] || {};
+
+  // 1. Overall Store Daily Summary (computed directly from allOrders)
+  let storeCreatedToday = 0;
+  let storeConfirmedToday = 0;
+  let storeConfirmedRevenue = 0;
+  let storeBookedToday = 0;
+  let storePendingToday = 0;
+  let storeCancelledToday = 0;
+  let storeHoldToday = 0;
+
+  for (const o of allOrders) {
+    const isCreatedToday = isTsTodayBD(o.createdAt || o.date, todayKey);
+    const isConfirmedToday = isTsTodayBD(o.confirmedAt, todayKey) || (isCreatedToday && (o.status === 'confirmed' || o.status === 'approved'));
+    const isBookedToday = isTsTodayBD(o.courierBookedAt || o.shippedAt, todayKey) || (isCreatedToday && (o.status === 'shipped' || !!o.trackingCode));
+    const isCancelledToday = (o.status === 'cancelled' && isCreatedToday) || (o.history && o.history.some(h => h.status === 'cancelled' && isTsTodayBD(h.at, todayKey)));
+
+    if (isCreatedToday) storeCreatedToday++;
+
+    if (isConfirmedToday || (o.history && o.history.some(h => (h.status === 'confirmed' || h.status === 'approved') && isTsTodayBD(h.at, todayKey)))) {
+      storeConfirmedToday++;
+      storeConfirmedRevenue += Number(o.total || 0);
+    } else if (isCancelledToday) {
+      storeCancelledToday++;
+    } else if (o.status === 'pending' || o.status === 'processing') {
+      if (isCreatedToday) storePendingToday++;
+    } else if (o.status === 'hold' || o.status === 'on_hold') {
+      if (isCreatedToday) storeHoldToday++;
+    }
+
+    if (isBookedToday || (o.history && o.history.some(h => (h.status === 'shipped' || (h.note && h.note.includes('courier'))) && isTsTodayBD(h.at, todayKey)))) {
+      storeBookedToday++;
+    }
+  }
+
+  // 2. Staff Wise Metrics
+  const staffStats = new Map();
+  for (const s of staffList) {
+    const un = s.username.toLowerCase();
+    staffStats.set(un, {
+      id: s.id,
+      username: s.username,
+      name: s.name || s.username,
+      role: s.role || 'staff',
+      status: s.status,
+      activeSeconds: s.activeSeconds || 0,
+      idleSeconds: s.idleSeconds || 0,
+      firstLogin: s.firstLogin,
+      lastActive: s.lastActive,
+      confirmed: s.ordersHandled?.confirmed || 0,
+      cancelled: s.ordersHandled?.cancelled || 0,
+      booked: s.couriersBooked || 0,
+      revenue: s.totalRevenueProcessed || 0,
+      callsMade: s.callsMade || 0,
+      callsAnswered: s.callsAnswered || 0,
+      callDurationSec: s.callDurationSec || 0
+    });
+  }
+
+  // Also augment staff stats from actual orders history to guarantee 100% accuracy
+  for (const o of allOrders) {
+    const totalAmount = Number(o.total || 0);
+    if (Array.isArray(o.history)) {
+      for (const h of o.history) {
+        if (!h.at || !isTsTodayBD(h.at, todayKey)) continue;
+        const un = String(h.staff?.username || '').toLowerCase();
+        if (!un || !staffStats.has(un)) continue;
+        const st = staffStats.get(un);
+        if (h.status === 'confirmed' || h.status === 'approved') {
+          if (st.confirmed === 0) {
+            st.confirmed++;
+            st.revenue += totalAmount;
+          }
+        } else if (h.status === 'cancelled') {
+          if (st.cancelled === 0) st.cancelled++;
+        } else if (h.status === 'shipped' || (h.note && h.note.includes('courier'))) {
+          if (st.booked === 0) st.booked++;
+        }
+      }
+    }
+  }
+
+  let msg = `📊 *[${brand.name}] দৈনিক পারফরম্যান্স ও সেলস রিপোর্ট*\n`;
+  msg += `📅 তারিখ: ${bnDate}\n`;
+  msg += `⏰ সময়: ${bnTime} (বাংলাদেশ সময়)\n`;
   msg += `━━━━━━━━━━━━━━━━━━━━\n\n`;
 
-  let totalConfirmedAll = 0;
-  let totalBookedAll = 0;
-  let topStaff = null;
-  let maxOrders = -1;
+  msg += `📈 *আজকের সার্বিক স্টোর সারাংশ:*\n`;
+  msg += `  • 🛍️ মোট নতুন অর্ডার: ${storeCreatedToday} টি\n`;
+  msg += `  • 💰 মোট কনফার্মড সেলস: ৳ ${storeConfirmedRevenue.toLocaleString()}\n`;
+  msg += `  • ✅ কনফার্মড অর্ডার: ${storeConfirmedToday} টি\n`;
+  msg += `  • 🚚 কুরিয়ারে বুকিং: ${storeBookedToday} টি\n`;
+  msg += `  • ⏳ প্রসেসিং / পেন্ডিং: ${storePendingToday} টি\n`;
+  msg += `  • ❌ বাতিল অর্ডার: ${storeCancelledToday} টি\n`;
+  if (storeHoldToday > 0) {
+    msg += `  • ⏸️ হোল্ড / রি-কল: ${storeHoldToday} টি\n`;
+  }
+  msg += `\n━━━━━━━━━━━━━━━━━━━━\n`;
+  msg += `👥 *স্টাফদের কাজের বিস্তারিত রিপোর্ট:*\n\n`;
 
-  for (const s of staffList) {
-    if (s.role === 'owner' && s.activeSeconds === 0 && (s.ordersHandled?.total || 0) === 0) {
-      continue;
+  let topStaff = null;
+  let topStaffOrders = -1;
+  let staffCountShown = 0;
+
+  for (const [, s] of staffStats) {
+    const hasActivity = s.activeSeconds > 0 || s.confirmed > 0 || s.cancelled > 0 || s.booked > 0 || s.firstLogin;
+    if (s.role === 'owner' && !hasActivity) continue;
+
+    staffCountShown++;
+    if (s.confirmed > topStaffOrders && s.role !== 'owner') {
+      topStaffOrders = s.confirmed;
+      topStaff = s.name;
     }
+
     const activeHrs = Math.floor(s.activeSeconds / 3600);
     const activeMins = Math.floor((s.activeSeconds % 3600) / 60);
     const idleHrs = Math.floor(s.idleSeconds / 3600);
     const idleMins = Math.floor((s.idleSeconds % 3600) / 60);
-
     const activeStr = activeHrs > 0 ? `${activeHrs} ঘণ্টা ${activeMins} মি.` : `${activeMins} মিনিট`;
     const idleStr = idleHrs > 0 ? `${idleHrs} ঘণ্টা ${idleMins} মি.` : `${idleMins} মিনিট`;
 
     const statusEmoji = s.status === 'active' ? '🟢 Active (অনলাইন)' : s.status === 'idle' ? '🟡 Away (আইডল)' : '⚪ Offline (অফলাইন)';
-
-    const confirmed = s.ordersHandled?.confirmed || 0;
-    const cancelled = s.ordersHandled?.cancelled || 0;
-    const booked = s.couriersBooked || 0;
-    const rev = s.totalRevenueProcessed || 0;
-
-    totalConfirmedAll += confirmed;
-    totalBookedAll += booked;
-
-    if (confirmed > maxOrders && s.role !== 'owner') {
-      maxOrders = confirmed;
-      topStaff = s.name;
-    }
-
-    const firstLoginTime = s.firstLogin ? new Date(s.firstLogin).toLocaleTimeString('bn-BD', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit' }) : 'N/A';
-    const lastActiveTime = s.lastActive ? new Date(s.lastActive).toLocaleTimeString('bn-BD', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit' }) : 'N/A';
+    const firstLoginTime = s.firstLogin ? formatBengaliTime(s.firstLogin) : 'লগইন হয়নি';
+    const lastActiveTime = s.lastActive ? formatBengaliTime(s.lastActive) : 'N/A';
 
     msg += `👤 *${s.name}* (${s.role.toUpperCase()})\n`;
     msg += `  • স্ট্যাটাস: ${statusEmoji}\n`;
     msg += `  • ⏱️ কাজের সময়: ${activeStr} (সক্রিয়) | আইডল: ${idleStr}\n`;
     msg += `  • 🚪 প্রথম লগইন: ${firstLoginTime} | শেষ অ্যাক্টিভ: ${lastActiveTime}\n`;
-    msg += `  • 📦 প্রসেস করা অর্ডার: ${confirmed + cancelled} টি (কনফার্মড: ${confirmed}, বাতিল: ${cancelled})\n`;
-    msg += `  • 🚚 কুরিয়ার বুকিং: ${booked} টি\n`;
-    if (rev > 0) msg += `  • 💰 মোট প্রসেসড সেলস: ৳ ${rev.toLocaleString()}\n`;
+    msg += `  • 📦 প্রসেস করা অর্ডার: ${s.confirmed + s.cancelled} টি (কনফার্মড: ${s.confirmed}, বাতিল: ${s.cancelled})\n`;
+    msg += `  • 🚚 কুরিয়ার বুকিং: ${s.booked} টি\n`;
+    if (s.revenue > 0) {
+      msg += `  • 💰 মোট প্রসেসড সেলস: ৳ ${s.revenue.toLocaleString()}\n`;
+    }
+    if (s.callsMade > 0) {
+      const callMins = Math.round((s.callDurationSec || 0) / 60);
+      msg += `  • 📞 কাস্টমার কল: ${s.callsMade} টি (কথা হয়েছে: ${s.callsAnswered} টি, সময়: ${callMins} মিনিট)\n`;
+    }
     msg += `\n`;
   }
 
+  if (staffCountShown === 0) {
+    msg += `  (আজকে কোনো স্টাফ সদস্য এখনও লগইন করেননি)\n\n`;
+  }
+
   msg += `━━━━━━━━━━━━━━━━━━━━\n`;
-  msg += `📦 *মোট কনফার্মড পার্সেল:* ${totalConfirmedAll} টি\n`;
-  msg += `🚚 *মোট কুরিয়ারে বুকিং:* ${totalBookedAll} টি\n`;
-  if (topStaff) msg += `🏆 *আজকের সেরা পারফর্মার:* ${topStaff}\n`;
-  msg += `🔗 *লাইভ ড্যাশবোর্ড:* https://timingboost.xyz/wp-admin\n`;
+  if (topStaff && topStaffOrders > 0) {
+    msg += `🏆 *আজকের সেরা পারফর্মার:* ${topStaff} (${topStaffOrders} টি কনফার্মড অর্ডার)\n`;
+  }
+  msg += `🔗 *লাইভ ড্যাশবোর্ড:* https://${domain}/wp-admin\n`;
 
   return msg;
 }
@@ -12093,21 +12228,52 @@ app.get('/api/admin/audit-logs', adminAuth, requireRole('owner', 'manager'), (re
   res.json(logs.slice(0, Math.min(500, parseInt(limit, 10) || 200)));
 });
 
-// ---- Send Daily Staff Performance Report to WhatsApp ----
-app.post('/api/admin/staff/send-daily-report', adminAuth, requireRole('owner'), async (req, res) => {
+// ---- Staff Daily Performance Report Preview ----
+app.get('/api/admin/staff/daily-report-preview', adminAuth, requireRole('owner', 'manager'), (req, res) => {
   try {
     const settings = getSettings();
-    const recipient = req.body?.phone || settings.whatsapp || settings.phone || '8801878374762';
+    const data = getStaffMonitoringData();
+    const reportText = formatStaffDailyReport(data, req.headers.host);
+    const waStatus = getWhatsAppLiveStatus();
+    res.json({
+      ok: true,
+      preview: reportText,
+      phone: settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768',
+      whatsappConnected: !!waStatus?.connected
+    });
+  } catch (err) {
+    res.status(500).json({ error: String(err?.message || err) });
+  }
+});
+
+// ---- Send Daily Staff Performance Report to WhatsApp ----
+app.post('/api/admin/staff/send-daily-report', adminAuth, requireRole('owner', 'manager'), async (req, res) => {
+  try {
+    const settings = getSettings();
+    const phoneInput = req.body?.phone;
+    const recipient = phoneInput || settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768';
     const cleanPhone = String(recipient).replace(/\D/g, '');
     if (!cleanPhone) {
       return res.status(400).json({ error: 'No recipient phone number configured for Super Admin WhatsApp' });
     }
 
+    // Persist this phone number so nightly cron and reload remembers it
+    if (cleanPhone && cleanPhone !== settings.superAdminReportPhone) {
+      saveSettings({ ...settings, superAdminReportPhone: cleanPhone });
+    }
+
     const data = getStaffMonitoringData();
-    const reportText = formatStaffDailyReport(data);
+    const reportText = formatStaffDailyReport(data, req.headers.host);
 
     // Send via Baileys WhatsApp
     const r = await sendBaileysMessage(cleanPhone, reportText, null, 'staff_daily_report');
+    if (r && r.connected === false) {
+      return res.status(400).json({
+        error: 'WhatsApp is not connected on server. Please scan QR in WhatsApp Automation tab.',
+        connected: false,
+        message: reportText
+      });
+    }
     res.json({ ok: true, recipient: cleanPhone, sent: r?.sent !== false, message: reportText });
   } catch (err) {
     res.status(500).json({ error: String(err?.message || err) });
@@ -12129,12 +12295,13 @@ setInterval(async () => {
     if (hr === 23 && min === 0 && lastNightlyReportDateSent !== today) {
       lastNightlyReportDateSent = today;
       const settings = getSettings();
-      const recipient = settings.whatsapp || settings.phone || '8801878374762';
+      const recipient = settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768';
       const cleanPhone = String(recipient).replace(/\D/g, '');
       if (cleanPhone) {
         console.log(`[StaffMonitor] Auto-dispatching nightly report to ${cleanPhone}...`);
         const data = getStaffMonitoringData();
-        const text = formatStaffDailyReport(data);
+        const brand = resolveStoreBrand();
+        const text = formatStaffDailyReport(data, brand.domain);
         await sendBaileysMessage(cleanPhone, text, null, 'staff_daily_report_auto');
         console.log('[StaffMonitor] Nightly report dispatched successfully via WhatsApp.');
       }

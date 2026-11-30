@@ -36321,8 +36321,9 @@ function StaffAdmin() {
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditStaffFilter, setAuditStaffFilter] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('');
-  const [reportPhone, setReportPhone] = useState('8801878374762');
+  const [reportPhone, setReportPhone] = useState('8801916691768');
   const [sendingReport, setSendingReport] = useState(false);
+  const [loadingReportPreview, setLoadingReportPreview] = useState(false);
   const [reportSentMsg, setReportSentMsg] = useState('');
   const [reportPreviewMsg, setReportPreviewMsg] = useState('');
 
@@ -36404,7 +36405,23 @@ function StaffAdmin() {
 
   useEffect(() => {
     if (staffTab === 'audit') loadFilteredAuditLogs();
+    if (staffTab === 'whatsapp') fetchDailyReportPreview();
   }, [staffTab, auditStaffFilter, auditActionFilter]);
+
+  const fetchDailyReportPreview = async () => {
+    setLoadingReportPreview(true);
+    try {
+      const res = await aFetch('/admin/staff/daily-report-preview');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.preview) setReportPreviewMsg(data.preview);
+        if (data.phone) setReportPhone(data.phone);
+      }
+    } catch (_) {}
+    finally {
+      setLoadingReportPreview(false);
+    }
+  };
 
   const sendWhatsAppReportNow = async () => {
     setSendingReport(true);
@@ -37202,23 +37219,20 @@ function StaffAdmin() {
 
           {/* Report Preview */}
           <div className="sa-card" style={{ padding: 22 }}>
-            <h4 style={{ margin: '0 0 12px', fontSize: 14, color: '#fff', fontWeight: 700 }}>👁️ WhatsApp Message Preview</h4>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+              <h4 style={{ margin: 0, fontSize: 14, color: '#fff', fontWeight: 700 }}>👁️ {adminTranslate('WhatsApp Message Preview')}</h4>
+              <button
+                type="button"
+                className="sa-btn"
+                disabled={loadingReportPreview}
+                onClick={fetchDailyReportPreview}
+                style={{ padding: '6px 14px', fontSize: 12, background: 'rgba(255,255,255,0.08)', color: '#93c5fd', borderColor: 'rgba(147,197,253,0.3)', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                {loadingReportPreview ? '⏳ রিফ্রেশ হচ্ছে…' : '🔄 লাইভ ডাটা রিফ্রেশ করুন'}
+              </button>
+            </div>
             <div style={{ background: '#0e0c18', padding: 16, borderRadius: 10, border: '1px solid rgba(255,255,255,0.08)', fontFamily: 'monospace', fontSize: 13, color: '#e2e8f0', whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-              {reportPreviewMsg || `📊 *[${getAdminSiteBrand()}] স্টাফ দৈনিক পারফরম্যান্স রিপোর্ট*
-📅 তারিখ: ${new Date().toLocaleDateString('bn-BD', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'long', year: 'numeric' })}
-⏰ সময়: রাত ১১:০০ টা
-━━━━━━━━━━━━━━━━━━━━
-
-👤 *Rocky (STAFF)*
-  • স্ট্যাটাস: 🟢 Active (অনলাইন)
-  • ⏱️ কাজের সময়: ৪ ঘণ্টা ২০ মিনিট (সক্রিয়) | আইডল: ২৫ মিনিট
-  • 📦 প্রসেস করা অর্ডার: ৩৮ টি (কনফার্মড: ৩৫, বাতিল: ৩)
-  • 🚚 কুরিয়ার বুকিং: ৩৪ টি
-  • 💰 মোট প্রসেসড সেলস: ৳ ৩৮,৫০০
-
-━━━━━━━━━━━━━━━━━━━━
-🏆 *আজকের সেরা পারফর্মার:* Rocky
-🔗 *লাইভ ড্যাশবোর্ড:* https://${getAdminSiteDomain()}/wp-admin`}
+              {reportPreviewMsg || (loadingReportPreview ? '⏳ লাইভ পারফরম্যান্স রিপোর্ট তৈরি হচ্ছে...' : 'আজকের লাইভ অর্ডার ও স্টাফ পারফরম্যান্স ডাটা লোড হচ্ছে...')}
             </div>
           </div>
         </div>
