@@ -29650,13 +29650,14 @@ function LandingsAdmin() {
 function WebCallDialer() {
   const [target, setTarget] = useState<AdminIPCallTarget | null>(null);
   const [direction, setDirection] = useState<'outbound' | 'inbound'>('outbound');
-  const [status, setStatus] = useState<'idle' | 'ringing' | 'calling' | 'connected' | 'wrapup'>('idle');
+  const [status, setStatus] = useState<'idle' | 'ringing' | 'calling' | 'connected' | 'call_failed' | 'wrapup'>('idle');
+  const [failedReason, setFailedReason] = useState('');
   const [sipStatus, setSipStatus] = useState<'simulation' | 'connecting' | 'registered' | 'error'>('simulation');
   const [seconds, setSeconds] = useState(0);
   const [muted, setMuted] = useState(false);
   const [held, setHeld] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const [outcome, setOutcome] = useState<'confirmed' | 'call_later' | 'no_answer' | 'cancelled' | ''>('no_answer');
+  const [outcome, setOutcome] = useState<'confirmed' | 'call_later' | 'no_answer' | 'cancelled' | 'inquiry' | ''>('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -29732,11 +29733,89 @@ function WebCallDialer() {
       });
       setOrderConfirmedSuccess(true);
       setOutcome('confirmed');
+      setSyncOrderStatus(true);
       window.dispatchEvent(new CustomEvent('admin-orders-updated'));
     } catch (err: any) {
       alert('অর্ডার কনফার্ম করা যায়নি: ' + (err?.message || 'Error'));
     } finally {
       setOrderConfirming(false);
+    }
+  };
+
+  const handleInCallCancelOrder = async () => {
+    if (!target?.orderId) return;
+    const reason = window.prompt('অর্ডার বাতিলের কারণ লিখুন (Cancel reason):', 'Customer cancelled over phone');
+    if (reason === null) return;
+    try {
+      await aFetch('/orders/' + encodeURIComponent(target.orderId), {
+        method: 'PUT',
+        body: JSON.stringify({ status: 'cancelled', notes: reason })
+      });
+      setOutcome('cancelled');
+      setSyncOrderStatus(true);
+      setNotes((prev) => (prev ? `${prev} · Cancelled: ${reason}` : `Cancelled: ${reason}`));
+      window.dispatchEvent(new CustomEvent('admin-orders-updated'));
+      alert('অর্ডারটি বাতিল হিসেবে মার্ক করা হয়েছে।');
+    } catch (err: any) {
+      alert('বাতিল করা যায়নি: ' + (err?.message || 'Error'));
+    }
+  };
+
+  const handleRedial = () => {
+    if (!target) return;
+    const curTarget = target;
+    setTarget(null);
+    setStatus('idle');
+    setTimeout(() => {
+      triggerAdminIPCall(curTarget);
+    }, 200);
+  };
+
+  const handleUnansweredCall = (reason?: string) => {
+    stopRingtone();
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try { audioCtxRef.current.close(); } catch (_) {}
+      audioCtxRef.current = null;
+    }
+    rtcSessionRef.current = null;
+    wasConnectedRef.current = false;
+    setOutcome('no_answer');
+    setSyncOrderStatus(false);
+
+    let msg = 'কাস্টমার কল রিসিভ করেনি (No Answer)';
+    const r = String(reason || '').toLowerCase();
+    if (r.includes('busy')) {
+      msg = 'কাস্টমারের লাইন ব্যস্ত ছিল (Busy)';
+    } else if (r.includes('reject')) {
+      msg = 'কলটি কেটে দেওয়া হয়েছে (Declined)';
+    } else if (r.includes('unavailable') || r.includes('not found') || r.includes('congestion')) {
+      msg = 'নম্বরটি নেটওয়ার্কের বাইরে বা লাইন পাওয়া যায়নি (Unavailable)';
+    }
+    setFailedReason(msg);
+    setStatus('call_failed');
+
+    const t = targetRef.current;
+    if (t) {
+      aFetch('/calls', {
+        method: 'POST',
+        body: JSON.stringify({
+          direction: directionRef.current,
+          orderId: t.orderId || null,
+          customerName: t.name || t.order?.customer?.name || '',
+          customerPhone: t.phone,
+          productName: t.product || t.order?.items?.[0]?.name || '',
+          duration: 0,
+          outcome: 'no_answer',
+          notes: msg
+        })
+      }).then(() => {
+        window.dispatchEvent(new CustomEvent('admin-calls-updated'));
+      }).catch(() => {});
     }
   };
 
@@ -30179,7 +30258,11 @@ function WebCallDialer() {
           session.on('ended', () => {
             stopRingtone();
             logMissedIfUnanswered();
-            endCallCleanupOnly();
+            if (wasConnectedRef.current && secondsRef.current > 0) {
+              endCallCleanupOnly();
+            } else {
+              handleUnansweredCall('ended');
+            }
           });
           session.on('failed', () => {
             stopRingtone();
@@ -30285,6 +30368,9 @@ function WebCallDialer() {
         else if (/^1[3-9]\d{8}$/.test(cleanDial)) cleanDial = '0' + cleanDial;
 
         const eventHandlers = {
+          progress: () => {
+            setStatus('ringing');
+          },
           accepted: () => {
             wasConnectedRef.current = true;
             setStatus('connected');
@@ -30293,8 +30379,20 @@ function WebCallDialer() {
             wasConnectedRef.current = true;
             setStatus('connected');
           },
-          ended: () => endCallCleanupOnly(),
-          failed: () => endCallCleanupOnly()
+          ended: () => {
+            if (wasConnectedRef.current && secondsRef.current > 0) {
+              endCallCleanupOnly();
+            } else {
+              handleUnansweredCall('ended');
+            }
+          },
+          failed: (ev: any) => {
+            if (wasConnectedRef.current && secondsRef.current > 0) {
+              endCallCleanupOnly();
+            } else {
+              handleUnansweredCall(ev?.cause || 'failed');
+            }
+          }
         };
         const session = uaRef.current.call(`sip:${cleanDial}@${cfg.sipServer}`, {
           eventHandlers,
@@ -30523,8 +30621,8 @@ function WebCallDialer() {
     }
     rtcSessionRef.current = null;
     if (!wasConnectedRef.current || secondsRef.current === 0) {
-      setOutcome('no_answer');
-      setSyncOrderStatus(false);
+      handleUnansweredCall('0s call');
+      return;
     }
     setStatus((prev) => (prev === 'idle' ? 'idle' : 'wrapup'));
 
@@ -31121,7 +31219,104 @@ function WebCallDialer() {
 
         {/* Body */}
         <div style={{ padding: 18 }}>
-          {status !== 'wrapup' ? (
+          {status === 'call_failed' ? (
+            <div style={{ textAlign: 'center', padding: '6px 0' }}>
+              <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'rgba(239, 68, 68, 0.15)', border: '2px solid #ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, margin: '0 auto 12px' }}>
+                📵
+              </div>
+              <h3 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 700, color: '#fff' }}>
+                {target?.name || 'Customer'}
+              </h3>
+              <div style={{ fontSize: 13.5, color: '#38bdf8', fontWeight: 600, marginBottom: 10, fontFamily: 'monospace' }}>
+                {target?.phone}
+              </div>
+
+              <div style={{ background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, textAlign: 'center' }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#fca5a5', marginBottom: 3 }}>
+                  ⚠️ {failedReason || 'কাস্টমার কল ধরেনি বা লাইন ব্যস্ত ছিল'}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                  অর্ডার স্ট্যাটাস অপরিবর্তিত রাখা হয়েছে (No change to order).
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={handleRedial}
+                  style={{
+                    width: '100%',
+                    height: 42,
+                    borderRadius: 21,
+                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                    border: 'none',
+                    color: '#fff',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)'
+                  }}
+                >
+                  <span>↻</span>
+                  <span>আবার কল দিন (Redial)</span>
+                </button>
+
+                {target?.phone && target.phone !== 'Website Visitor' && (
+                  <a
+                    href={`https://wa.me/${(() => { const d = String(target.phone).replace(/\D/g, ''); return d.startsWith('0') ? '88' + d : d; })()}?text=${encodeURIComponent(`আসসালামু আলাইকুম! আপনার সাথে কল করেছিলাম কিন্তু কল সংযোগ হয়নি। আপনার অর্ডার সংক্রান্ত তথ্যের জন্য দয়া করে রিপ্লাই দিন।`)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      width: '100%',
+                      height: 38,
+                      boxSizing: 'border-box',
+                      borderRadius: 19,
+                      background: 'rgba(37,211,102,0.15)',
+                      border: '1px solid rgba(37,211,102,0.4)',
+                      color: '#4ade80',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      textDecoration: 'none'
+                    }}
+                  >
+                    <span>💬</span>
+                    <span>হোয়াটসঅ্যাপে মেসেজ পাঠান (WhatsApp)</span>
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTarget(null);
+                    setStatus('idle');
+                    setDialpadOpen(true);
+                  }}
+                  style={{
+                    width: '100%',
+                    height: 36,
+                    borderRadius: 18,
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    color: '#c4b5fd',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  ☎️ ডায়াল প্যাডে ফিরে যান (Back to Dialpad)
+                </button>
+              </div>
+            </div>
+          ) : status !== 'wrapup' ? (
             <div style={{ textAlign: 'center' }}>
               <div style={{ width: 64, height: 64, borderRadius: '50%', background: status === 'connected' || status === 'ringing' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(139, 92, 246, 0.15)', border: status === 'connected' || status === 'ringing' ? '2px solid #10b981' : '2px solid #8b5cf6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, margin: '0 auto 12px', animation: status === 'ringing' ? 'pulse 1s infinite' : 'none' }}>
                 {direction === 'inbound' ? '📲' : '👤'}
@@ -31265,28 +31460,49 @@ function WebCallDialer() {
                           📍 {target.order.customer.address}
                         </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={handleInCallConfirmOrder}
-                        disabled={orderConfirming || orderConfirmedSuccess || target.order?.status === 'confirmed'}
-                        style={{
-                          width: '100%',
-                          padding: '7px 12px',
-                          borderRadius: 7,
-                          background: orderConfirmedSuccess || target.order?.status === 'confirmed' ? '#059669' : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                          border: 'none',
-                          color: '#fff',
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: orderConfirmedSuccess || target.order?.status === 'confirmed' ? 'default' : 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 6
-                        }}
-                      >
-                        {orderConfirming ? 'কনফার্ম হচ্ছে...' : orderConfirmedSuccess || target.order?.status === 'confirmed' ? '✅ অর্ডার কনফার্মড!' : '✅ ১-ক্লিকে অর্ডার কনফার্ম করুন'}
-                      </button>
+                      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 6, marginTop: 4 }}>
+                        <button
+                          type="button"
+                          onClick={handleInCallConfirmOrder}
+                          disabled={orderConfirming || orderConfirmedSuccess || target.order?.status === 'confirmed'}
+                          style={{
+                            padding: '8px 12px',
+                            borderRadius: 8,
+                            background: orderConfirmedSuccess || target.order?.status === 'confirmed' ? '#059669' : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                            border: 'none',
+                            color: '#fff',
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: orderConfirmedSuccess || target.order?.status === 'confirmed' ? 'default' : 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 5
+                          }}
+                        >
+                          {orderConfirming ? 'কনফার্ম হচ্ছে...' : orderConfirmedSuccess || target.order?.status === 'confirmed' ? '✅ কনফার্মড!' : '✅ ১-ক্লিকে কনফার্ম'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleInCallCancelOrder}
+                          style={{
+                            padding: '8px 10px',
+                            borderRadius: 8,
+                            background: 'rgba(239, 68, 68, 0.18)',
+                            border: '1px solid rgba(239, 68, 68, 0.35)',
+                            color: '#fca5a5',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 4
+                          }}
+                        >
+                          ❌ বাতিল
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -31457,41 +31673,39 @@ function WebCallDialer() {
               )}
             </div>
           ) : (
-            /* Wrap-up & Audit Save Screen */
+            /* Wrap-up & Audit Save Screen (Only for Connected Calls) */
             <div>
               <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', marginBottom: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>কল শেষ হয়েছে ({mins}m {secs}s)</span>
-                <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}>🔴 অডিও রেকর্ড প্রস্তুত</span>
+                <span style={{ color: '#6ee7b7' }}>✅ কল সম্পন্ন হয়েছে ({mins}m {secs}s)</span>
+                <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}>🔴 রেকর্ড প্রস্তুত</span>
               </div>
-              {(!wasConnectedRef.current || seconds === 0) ? (
-                <div style={{ background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.4)', borderRadius: 8, padding: '8px 10px', fontSize: 11.5, color: '#fcd34d', marginBottom: 12, lineHeight: 1.4 }}>
-                  ⚠️ কল সংযোগ হয়নি (0m 0s) - কাস্টমার কল রিসিভ করেনি। অর্ডার স্ট্যাটাস অপরিবর্তিত রাখা হয়েছে।
-                </div>
-              ) : (
-                <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 14 }}>
-                  কলের ফলাফল সিলেক্ট করুন এবং অডিট সেভ করুন:
-                </div>
-              )}
+              <div style={{ fontSize: 11.5, color: '#94a3b8', marginBottom: 10 }}>
+                ফলাফল সিলেক্ট করুন এবং কাস্টমার অডিট সংরক্ষণ করুন:
+              </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginBottom: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginBottom: 10 }}>
                 {[
-                  { id: 'confirmed', label: '✅ Order Confirmed', color: '#10b981' },
-                  { id: 'call_later', label: '⏰ Call Later / Reschedule', color: '#38bdf8' },
-                  { id: 'no_answer', label: '⚠️ No Answer / Ringing', color: '#fbbf24' },
-                  { id: 'cancelled', label: '❌ Cancelled by Customer', color: '#f87171' }
+                  { id: 'confirmed', label: '✅ Order Confirmed', color: '#10b981', bg: 'rgba(16, 185, 129, 0.15)' },
+                  { id: 'call_later', label: '⏰ Call Later / Reschedule', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.15)' },
+                  { id: 'cancelled', label: '❌ Cancelled by Customer', color: '#f87171', bg: 'rgba(239, 68, 68, 0.15)' },
+                  { id: 'inquiry', label: 'ℹ️ Customer Inquiry', color: '#c4b5fd', bg: 'rgba(139, 92, 246, 0.15)' }
                 ].map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setOutcome(opt.id)}
+                    onClick={() => {
+                      setOutcome(opt.id as any);
+                      if (opt.id === 'confirmed') setSyncOrderStatus(true);
+                      else setSyncOrderStatus(false);
+                    }}
                     style={{
-                      padding: '8px 10px',
-                      borderRadius: 6,
+                      padding: '9px 10px',
+                      borderRadius: 8,
                       border: outcome === opt.id ? `1.5px solid ${opt.color}` : '1px solid rgba(255,255,255,0.1)',
-                      background: outcome === opt.id ? 'rgba(255,255,255,0.08)' : 'transparent',
+                      background: outcome === opt.id ? opt.bg : 'rgba(255,255,255,0.03)',
                       color: outcome === opt.id ? opt.color : '#cbd5e1',
                       fontSize: 11.5,
-                      fontWeight: 600,
+                      fontWeight: 700,
                       textAlign: 'left',
                       cursor: 'pointer'
                     }}
@@ -31499,6 +31713,34 @@ function WebCallDialer() {
                     {opt.label}
                   </button>
                 ))}
+              </div>
+
+              {/* 1-Click Fast Note Chips */}
+              <div style={{ marginBottom: 8 }}>
+                <div style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 600, marginBottom: 4 }}>
+                  দ্রুত নোট সিলেক্ট করুন (1-Click Tags):
+                </div>
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  {['সাইজ নিশ্চিত', 'কালার ওকে', 'ঠিকানা আপডেট', 'কালকে ডেলিভারি', 'চার্জ নিশ্চিত', 'পরে ফোন দিতে বলেছে'].map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setNotes((prev) => (prev ? `${prev} · ${tag}` : tag))}
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: 6,
+                        background: 'rgba(139, 92, 246, 0.14)',
+                        border: '1px solid rgba(139, 92, 246, 0.3)',
+                        color: '#c4b5fd',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      + {tag}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <textarea
@@ -32179,16 +32421,6 @@ function CallsAdmin() {
           <button
             type="button"
             className="sa-btn ghost"
-            onClick={() => window.dispatchEvent(new CustomEvent('simulate-incoming-ip-call', { detail: { phone: '01711223344', name: 'Demo Incoming Customer' } }))}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, borderColor: 'rgba(16, 185, 129, 0.45)', color: '#34d399' }}
-            title={adminTranslate("Test incoming call ringing and auto-recording")}
-          >
-            <span>📲</span>
-            <span>Test Incoming</span>
-          </button>
-          <button
-            type="button"
-            className="sa-btn ghost"
             onClick={powerActive ? stopPowerDialer : startPowerDialer}
             style={{
               display: 'inline-flex',
@@ -32424,14 +32656,6 @@ function CallsAdmin() {
                   📋 Check Pending Orders
                 </button>
                 {aiDispatchMsg && <span style={{ maxWidth: 330, fontSize: 11.5, color: '#94a3b8' }}>{aiDispatchMsg}</span>}
-                <button
-                  type="button"
-                  className="sa-btn primary"
-                  onClick={() => setAiTestOpen(true)}
-                  style={{ background: 'linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%)', border: 'none', fontSize: 12, fontWeight: 700 }}
-                >
-                  🎙️ Test AI Voice Call
-                </button>
                 <select
                   value={ai.voiceName || 'Aoede'}
                   onChange={(e) => toggleAiOption('voiceName', e.target.value)}
@@ -32820,53 +33044,6 @@ function CallsAdmin() {
           </div>
         )}
       </div>
-
-      {/* Manual Call Modal */}
-      {manualCallOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ background: '#161326', borderRadius: 14, border: '1px solid rgba(139, 92, 246, 0.4)', padding: 24, width: 'min(420px, 95%)' }}>
-            <h3 style={{ margin: '0 0 14px', fontSize: 16, color: '#fff', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span>📞</span>
-              <span>{adminTranslate("New Manual IP Call")}</span>
-            </h3>
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#94a3b8', marginBottom: 6 }}>{adminTranslate("Customer Name")}</label>
-              <input
-                value={manualName}
-                onChange={(e) => setManualName(e.target.value)}
-                placeholder={adminTranslate("e.g. Shakil Ahmed")}
-                style={{ width: '100%', padding: '9px 12px', background: '#0e0c18', color: '#fff', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, fontSize: 13 }}
-              />
-            </div>
-            <div style={{ marginBottom: 18 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#94a3b8', marginBottom: 6 }}>{adminTranslate("Phone Number")} *</label>
-              <input
-                value={manualPhone}
-                onChange={(e) => setManualPhone(e.target.value)}
-                placeholder="01XXXXXXXXX"
-                style={{ width: '100%', padding: '9px 12px', background: '#0e0c18', color: '#fff', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, fontSize: 13 }}
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button type="button" className="sa-btn ghost" onClick={() => setManualCallOpen(false)}>{adminTranslate("Cancel")}</button>
-              <button
-                type="button"
-                className="sa-btn primary"
-                disabled={!manualPhone}
-                onClick={() => {
-                  setManualCallOpen(false);
-                  triggerAdminIPCall({ phone: manualPhone, name: manualName });
-                  setManualPhone('');
-                  setManualName('');
-                }}
-                style={{ background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', border: 'none', fontWeight: 700 }}
-              >
-                📞 {adminTranslate("Start Call")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Telephony Settings Modal */}
       {settingsOpen && (
