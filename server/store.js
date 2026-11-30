@@ -369,11 +369,10 @@ export function getSettings(reqOrHost) {
   const savedInfoPages = savedSiteContent.infoPages && typeof savedSiteContent.infoPages === 'object' && !Array.isArray(savedSiteContent.infoPages) ? savedSiteContent.infoPages : {};
   const defaultSiteContent = DEFAULT_SETTINGS.siteContent;
 
-  let resolvedStoreName = saved.storeName || brand.name;
-  if (resolvedStoreName === 'dot.' || resolvedStoreName === 'Dot Store' ||
-      (brand.name === 'Secrate' && resolvedStoreName.toLowerCase().includes('time')) ||
-      (brand.name === 'TimeBoost' && resolvedStoreName.toLowerCase().includes('secrate')) ||
-      (brand.name === 'METRROMA' && !resolvedStoreName.toLowerCase().includes('metr'))) {
+  let resolvedStoreName = brand.name || saved.storeName || 'Store';
+  if (brand.name === 'Secrate' || brand.name === 'TimeBoost' || brand.name === 'METRROMA') {
+    resolvedStoreName = brand.name;
+  } else if (!resolvedStoreName || resolvedStoreName === 'dot.' || resolvedStoreName === 'Dot Store') {
     resolvedStoreName = brand.name;
   }
 
@@ -2759,9 +2758,30 @@ export function updateCall(callId, patch = {}) {
     ...(patch.recordingUrl !== undefined ? { recordingUrl: patch.recordingUrl } : {}),
     ...(patch.fileSize !== undefined ? { fileSize: parseInt(patch.fileSize, 10) || 0 } : {}),
     ...(patch.duration !== undefined ? { duration: Math.max(0, parseInt(patch.duration, 10) || 0) } : {}),
+    ...(patch.transcript !== undefined ? { transcript: String(patch.transcript || '') } : {}),
+    ...(patch.aiSummary !== undefined ? { aiSummary: String(patch.aiSummary || '') } : {}),
+    ...(patch.sentiment !== undefined ? { sentiment: String(patch.sentiment || 'neutral') } : {}),
+    ...(patch.tags !== undefined ? { tags: Array.isArray(patch.tags) ? patch.tags : [] } : {}),
+    ...(patch.suggestedAction !== undefined ? { suggestedAction: String(patch.suggestedAction || '') } : {}),
     updatedAt: new Date().toISOString()
   };
   writeFileSync(CALLS_FILE, JSON.stringify(list, null, 2));
+
+  // If orderId is attached, update order's lastCall outcome as well
+  if (list[idx].orderId && patch.outcome) {
+    try {
+      const orders = getOrders();
+      const ord = orders.find(o => o.id === list[idx].orderId || o.trackingId === list[idx].orderId);
+      if (ord) {
+        if (!ord.lastCall) ord.lastCall = {};
+        ord.lastCall.outcome = patch.outcome;
+        if (patch.notes) ord.lastCall.notes = patch.notes;
+        if (patch.aiSummary) ord.lastCall.aiSummary = patch.aiSummary;
+        saveOrders(orders);
+      }
+    } catch (_) {}
+  }
+
   return list[idx];
 }
 
@@ -2832,6 +2852,14 @@ export function getTelephonySettings() {
     retentionDays: 30,
     autoRecord: true,
     testMode: false,
+    echoTestExt: '*43',
+    iptspProvider: 'custom',
+    iptspHost: '',
+    iptspPort: 5060,
+    iptspUser: '',
+    iptspPass: '',
+    aiTranscribe: true,
+    aiAutoSummarize: true,
     aiCalling: {
       enabled: true,
       voiceEngine: 'gemini_browser', // 'gemini_browser' | 'elevenlabs'

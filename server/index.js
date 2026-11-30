@@ -2015,6 +2015,7 @@ app.post('/api/admin/resend-otp', async (req, res) => {
   
   const otp = String(Math.floor(100000 + Math.random() * 900000));
   pending.otp = otp;
+  pending.attempts = 0;
   pending.expiresAt = Date.now() + 10 * 60 * 1000;
   pendingOtps.set(tempToken, pending);
   persistPendingOtps();
@@ -3336,6 +3337,176 @@ app.post('/api/calls/upload-recording', adminAuth, express.json({ limit: '25mb' 
   } catch (e) {
     console.error('[Telephony] Upload recording error:', e);
     res.status(500).json({ error: 'Failed to save call recording: ' + e.message });
+  }
+});
+
+app.put('/api/calls/:id', adminAuth, (req, res) => {
+  try {
+    const updated = updateCall(req.params.id, req.body || {});
+    if (!updated) return res.status(404).json({ error: 'Call record not found' });
+    res.json(updated);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post(['/api/calls/:id/ai-analyze', '/api/calls/:id/ai-audit'], adminAuth, async (req, res) => {
+  try {
+    const list = getCalls();
+    const call = list.find((c) => c.id === req.params.id);
+    if (!call) return res.status(404).json({ error: 'Call not found' });
+    if (!call.recordingUrl) return res.status(400).json({ error: 'No audio recording attached to this call' });
+
+    const fname = String(call.recordingUrl).replace(/^\/uploads\/recordings\//, '').replace(/^recordings\//, '');
+    const fpath = join(UPLOADS, 'recordings', fname);
+    if (!existsSync(fpath)) {
+      return res.status(404).json({ error: 'Audio file not found on server disk' });
+    }
+
+    const apiKey = getStoreGeminiApiKey();
+    if (!apiKey) {
+      return res.status(400).json({ error: 'Gemini API key is not configured in Call Center / AI settings.' });
+    }
+
+    let mimeType = 'audio/webm';
+    if (fname.endsWith('.mp3')) mimeType = 'audio/mp3';
+    else if (fname.endsWith('.wav')) mimeType = 'audio/wav';
+    else if (fname.endsWith('.ogg')) mimeType = 'audio/ogg';
+    else if (fname.endsWith('.m4a')) mimeType = 'audio/m4a';
+
+    const audioBuf = readFileSync(fpath);
+    if (audioBuf.length > 20 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Audio recording exceeds 20MB limit' });
+    }
+
+    const ai = new GoogleGenAI({ apiKey });
+    const prompt = `You are Saika Call Copilot, an expert AI listening to an e-commerce customer support phone call in Bangladesh.
+Customer Name: "${call.customerName || 'Customer'}", Phone: "${call.customerPhone || 'N/A'}", Product: "${call.productName || 'N/A'}", Order ID: "${call.orderId || 'N/A'}".
+Listen to the attached audio recording carefully.
+Return strictly valid JSON with this exact structure:
+{
+  "transcript": "Bengali speech-to-text transcript of the conversation with [Agent] and [Customer] labels",
+  "summary": "1-2 sentence Bengali summary of what was discussed, confirmed or requested",
+  "outcome": "confirmed | cancelled | call_later | address_incomplete | complaint | general_inquiry",
+  "sentiment": "positive | neutral | hesitant | angry",
+  "tags": ["Confirmed", "AddressUpdated", "DeliveryTuesday"],
+  "suggestedAction": "1 concise sentence recommending what staff should do next"
+}`;
+
+    const resp = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [
+        prompt,
+        {
+          inlineData: {
+            mimeType,
+            data: audioBuf.toString('base64')
+          }
+        }
+      ],
+      config: {
+        responseMimeType: 'application/json'
+      }
+    });
+
+    const parsed = JSON.parse(resp.text || '{}');
+    const aiAuditObj = {
+      score: parsed.score || 9,
+      summary: parsed.summary || '',
+      customerMood: parsed.sentiment || 'neutral',
+      coachingTip: parsed.suggestedAction || '',
+      transcript: parsed.transcript || ''
+    };
+    const updated = updateCall(call.id, {
+      transcript: parsed.transcript || '',
+      aiSummary: parsed.summary || '',
+      sentiment: parsed.sentiment || 'neutral',
+      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+      suggestedAction: parsed.suggestedAction || '',
+      aiAudit: aiAuditObj,
+      ...(parsed.outcome ? { outcome: parsed.outcome } : {})
+    });
+
+    res.json({ ok: true, call: updated, analysis: parsed, aiAudit: aiAuditObj });
+  } catch (err) {
+    console.error('[AI Call Copilot] Analyze error:', err);
+    res.status(500).json({ error: err.message || 'AI Call Analysis failed' });
+  }
+});
+
+app.post('/api/telephony/sync-asterisk-trunk', adminAuth, requireRole('owner', 'manager'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const updatedSettings = saveTelephonySettings(b);
+    const host = String(b.iptspHost || '').trim();
+    const user = String(b.iptspUser || '').trim();
+    const pass = String(b.iptspPass || '').trim();
+
+    let asteriskOutput = 'Asterisk not present or managed remotely';
+    if (existsSync('/etc/asterisk/pjsip.conf')) {
+      const trunkConfPath = '/etc/asterisk/pjsip_trunk.conf';
+      if (host && user) {
+        const trunkContent = `
+; --- Auto-generated IPTSP Trunk Configuration by Admin ---
+[iptsp-trunk]
+type=registration
+transport=transport-udp
+outbound_auth=iptsp-auth
+server_uri=sip:${host}
+client_uri=sip:${user}@${host}
+retry_interval=60
+
+[iptsp-auth]
+type=auth
+auth_type=userpass
+username=${user}
+password=${pass}
+
+[iptsp-aor]
+type=aor
+contact=sip:${host}
+
+[iptsp-trunk]
+type=endpoint
+transport=transport-udp
+context=from-iptsp
+disallow=all
+allow=ulaw,alaw,g729
+outbound_auth=iptsp-auth
+aors=iptsp-aor
+from_user=${user}
+from_domain=${host}
+direct_media=no
+
+[iptsp-identify]
+type=identify
+endpoint=iptsp-trunk
+match=${host}
+`.trim() + '\n';
+        writeFileSync(trunkConfPath, trunkContent);
+        const mainPjsip = readFileSync('/etc/asterisk/pjsip.conf', 'utf8');
+        if (!mainPjsip.includes('pjsip_trunk.conf')) {
+          appendFileSync('/etc/asterisk/pjsip.conf', '\n#include /etc/asterisk/pjsip_trunk.conf\n');
+        }
+      } else if (existsSync(trunkConfPath)) {
+        writeFileSync(trunkConfPath, '; No active IPTSP trunk configured\n');
+      }
+
+      try {
+        const { exec } = await import('child_process');
+        asteriskOutput = await new Promise((resolve) => {
+          exec("asterisk -rx 'pjsip reload' && asterisk -rx 'dialplan reload'", (err, stdout, stderr) => {
+            resolve(stdout || stderr || 'Reloaded');
+          });
+        });
+      } catch (e) {
+        asteriskOutput = e.message;
+      }
+    }
+
+    res.json({ ok: true, settings: updatedSettings, asteriskStatus: asteriskOutput });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

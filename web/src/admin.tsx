@@ -37,19 +37,6 @@ function getAdminDomainBrand() {
 }
 function getAdminSiteBrand() {
   const def = getAdminDomainBrand();
-  try {
-    const cached = localStorage.getItem('metromaa_cached_settings') || localStorage.getItem('metrroma_settings_cache');
-    if (cached) {
-      const parsed = JSON.parse(cached);
-      if (parsed?.storeName && parsed.storeName !== 'dot.' && parsed.storeName !== 'Dot Store') {
-        const s = String(parsed.storeName);
-        if (def.name === 'Secrate' && s.toLowerCase().includes('time')) return 'Secrate';
-        if (def.name === 'TimeBoost' && s.toLowerCase().includes('secrate')) return 'TimeBoost';
-        if (def.name === 'METRROMA' && !s.toLowerCase().includes('metr')) return 'METRROMA';
-        return s;
-      }
-    }
-  } catch {}
   return def.name;
 }
 function qrSvg(text: string) {
@@ -2351,14 +2338,7 @@ function applyAdminSettings(
   setBrandLogo: (v: string) => void
 ) {
   const def = getAdminDomainBrand();
-  let name = s?.storeName || def.name;
-  if (name === 'dot.' || name === 'Dot Store' ||
-      (def.name === 'Secrate' && name.toLowerCase().includes('time')) ||
-      (def.name === 'TimeBoost' && name.toLowerCase().includes('secrate')) ||
-      (def.name === 'METRROMA' && !name.toLowerCase().includes('metr'))) {
-    name = def.name;
-  }
-  setStore(name);
+  setStore(def.name);
   const icon = s?.favicon && !s.favicon.includes('img_mvsqgtsqxzgig') && !s.favicon.includes('img_mvddqd311xu5c') ? s.favicon : '';
   const logo = s?.logo && !s.logo.includes('img_mvsqgtsqxzgig') && !s.logo.includes('img_mvddqd311xu5c') ? s.logo : '';
   setBrandIcon(icon);
@@ -4093,6 +4073,10 @@ function Video1OtpVerify({
         throw new Error(d.error || 'Failed to resend code');
       }
       setSuccessMsg('✓ A new verification code has been sent to your email!');
+      setDigits(['', '', '', '', '', '']);
+      setActiveIdx(0);
+      inputRefs.current[0]?.focus();
+      setErr('');
       await onResend();
       setTimeout(() => setSuccessMsg(''), 5000);
     } catch (e: any) {
@@ -29683,6 +29667,95 @@ function WebCallDialer() {
     try { return localStorage.getItem('cc_agent_dnd') === '1'; } catch (_) { return false; }
   });
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [showKeypad, setShowKeypad] = useState(false);
+  const [keypadInput, setKeypadInput] = useState('');
+  const [orderConfirming, setOrderConfirming] = useState(false);
+  const [orderConfirmedSuccess, setOrderConfirmedSuccess] = useState(false);
+  const [aiAnalyzing, setAiAnalyzing] = useState(false);
+  const [aiAnalysisResult, setAiAnalysisResult] = useState<any>(null);
+
+  // Play Web Audio DTMF tone and send SIP INFO DTMF
+  const playDtmfTone = (digit: string) => {
+    try {
+      const dtmfFrequencies: Record<string, [number, number]> = {
+        '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
+        '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
+        '7': [852, 1209], '8': [852, 1336], '9': [852, 1477],
+        '*': [941, 1209], '0': [941, 1336], '#': [941, 1477]
+      };
+      const freqs = dtmfFrequencies[digit];
+      if (!freqs) return;
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc1.frequency.value = freqs[0];
+      osc2.frequency.value = freqs[1];
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(ctx.destination);
+      osc1.start();
+      osc2.start();
+      osc1.stop(ctx.currentTime + 0.16);
+      osc2.stop(ctx.currentTime + 0.16);
+      setTimeout(() => { try { ctx.close(); } catch (_) {} }, 250);
+    } catch (_) {}
+  };
+
+  const sendDtmf = (digit: string) => {
+    playDtmfTone(digit);
+    setKeypadInput((prev) => prev + digit);
+    if (rtcSessionRef.current) {
+      try {
+        rtcSessionRef.current.sendDTMF(digit);
+      } catch (e) {
+        console.warn('Failed to send DTMF over WebRTC:', e);
+      }
+    }
+  };
+
+  const handleInCallConfirmOrder = async () => {
+    if (!target?.orderId || orderConfirming || orderConfirmedSuccess) return;
+    setOrderConfirming(true);
+    try {
+      await aFetch('/orders/' + encodeURIComponent(target.orderId), {
+        method: 'PUT',
+        body: JSON.stringify({ status: 'confirmed' })
+      });
+      setOrderConfirmedSuccess(true);
+      setOutcome('confirmed');
+      window.dispatchEvent(new CustomEvent('admin-orders-updated'));
+    } catch (err: any) {
+      alert('অর্ডার কনফার্ম করা যায়নি: ' + (err?.message || 'Error'));
+    } finally {
+      setOrderConfirming(false);
+    }
+  };
+
+  const handleRunAiAnalysis = async () => {
+    const cId = savedCallIdRef.current;
+    if (!cId || aiAnalyzing) return;
+    setAiAnalyzing(true);
+    try {
+      const res = await aFetch(`/calls/${encodeURIComponent(cId)}/ai-analyze`, { method: 'POST' }).then((r) => r.json());
+      if (res && res.aiSummary) {
+        setAiAnalysisResult(res);
+        if (res.aiSummary && !notes) {
+          setNotes(res.aiSummary);
+        }
+      } else {
+        alert(res?.error || 'AI বিশ্লেষণ সম্পন্ন করা যায়নি');
+      }
+    } catch (err: any) {
+      alert('AI বিশ্লেষণ এরর: ' + err.message);
+    } finally {
+      setAiAnalyzing(false);
+    }
+  };
 
   useEffect(() => {
     const unlockAudio = () => {
@@ -29826,7 +29899,13 @@ function WebCallDialer() {
     audioChunksRef.current = [];
     audioBlobRef.current = null;
     try {
-      const localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const localStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
       streamRef.current = localStream;
 
       let streamToRecord: MediaStream = localStream;
@@ -30126,9 +30205,20 @@ function WebCallDialer() {
       setSaveSuccess(false);
       setSyncOrderStatus(true);
       setFollowUpAt('');
+      setShowKeypad(false);
+      setKeypadInput('');
+      setOrderConfirming(false);
+      setOrderConfirmedSuccess(false);
+      setAiAnalyzing(false);
+      setAiAnalysisResult(null);
 
       try {
-        const cleanDial = String(d.phone).replace(/[^0-9+]/g, '');
+        let cleanDial = String(d.phone).replace(/[^0-9+*#]/g, '');
+        // Normalize BD mobile numbers for Asterisk dialplan:
+        if (cleanDial.startsWith('+880')) cleanDial = cleanDial.replace('+88', '');
+        else if (cleanDial.startsWith('880')) cleanDial = cleanDial.replace(/^88/, '');
+        else if (/^1[3-9]\d{8}$/.test(cleanDial)) cleanDial = '0' + cleanDial;
+
         const eventHandlers = {
           accepted: () => setStatus('connected'),
           confirmed: () => setStatus('connected'),
@@ -30137,7 +30227,15 @@ function WebCallDialer() {
         };
         const session = uaRef.current.call(`sip:${cleanDial}@${cfg.sipServer}`, {
           eventHandlers,
-          mediaConstraints: { audio: true, video: false }
+          mediaConstraints: {
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            },
+            video: false
+          },
+          pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
         });
         rtcSessionRef.current = session;
         attachPeerConnectionAudio(session);
@@ -30167,6 +30265,12 @@ function WebCallDialer() {
       setNotes('');
       setSaving(false);
       setSaveSuccess(false);
+      setShowKeypad(false);
+      setKeypadInput('');
+      setOrderConfirming(false);
+      setOrderConfirmedSuccess(false);
+      setAiAnalyzing(false);
+      setAiAnalysisResult(null);
       startRingtone();
       notifyIncomingCall(callerInfo);
     };
@@ -30226,7 +30330,14 @@ function WebCallDialer() {
       try {
         attachPeerConnectionAudio(rtcSessionRef.current);
         rtcSessionRef.current.answer({
-          mediaConstraints: { audio: true, video: false },
+          mediaConstraints: {
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            },
+            video: false
+          },
           pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
         });
       } catch (err) {
@@ -30700,6 +30811,75 @@ function WebCallDialer() {
                 </div>
               )}
 
+              {/* In-Call Live Waveform & Screen Pop Context */}
+              {status === 'connected' && (
+                <div style={{ marginBottom: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3, height: 18, marginBottom: 8 }}>
+                    {[0.35, 0.75, 1.0, 0.55, 0.95, 0.45, 0.85, 0.6, 0.4].map((h, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          width: 3,
+                          height: `${Math.round(h * 16)}px`,
+                          borderRadius: 2,
+                          background: 'linear-gradient(180deg, #34d399 0%, #059669 100%)',
+                          animation: `pulse ${0.35 + (i % 4) * 0.15}s infinite alternate ease-in-out`
+                        }}
+                      />
+                    ))}
+                    <span style={{ fontSize: 10, color: '#34d399', fontWeight: 700, marginLeft: 6, letterSpacing: 0.3 }}>
+                      HD Voice · Noise Cancellation Active
+                    </span>
+                  </div>
+
+                  {/* Screen Pop Order Context & 1-Click Confirmation */}
+                  {target.orderId && (
+                    <div style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.28)', borderRadius: 10, padding: '10px 12px', textAlign: 'left', marginBottom: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: '#6ee7b7' }}>
+                          📦 অর্ডার #{String(target.orderId).replace('DOT-', '')}
+                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: '#fff' }}>
+                          ৳{target.order?.pricing?.total || target.order?.total || ''}
+                        </span>
+                      </div>
+                      {target.order?.items && (
+                        <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 4, lineHeight: 1.35 }}>
+                          {target.order.items.map((it: any) => `${it.qty || 1}x ${it.name || it.title}`).join(', ')}
+                        </div>
+                      )}
+                      {target.order?.customer?.address && (
+                        <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          📍 {target.order.customer.address}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleInCallConfirmOrder}
+                        disabled={orderConfirming || orderConfirmedSuccess || target.order?.status === 'confirmed'}
+                        style={{
+                          width: '100%',
+                          padding: '7px 12px',
+                          borderRadius: 7,
+                          background: orderConfirmedSuccess || target.order?.status === 'confirmed' ? '#059669' : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                          border: 'none',
+                          color: '#fff',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: orderConfirmedSuccess || target.order?.status === 'confirmed' ? 'default' : 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6
+                        }}
+                      >
+                        {orderConfirming ? 'কনফার্ম হচ্ছে...' : orderConfirmedSuccess || target.order?.status === 'confirmed' ? '✅ অর্ডার কনফার্মড!' : '✅ ১-ক্লিকে অর্ডার কনফার্ম করুন'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Call State & Timer */}
               {status !== 'ringing' && (
                 <div style={{ padding: '8px 12px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 18 }}>
@@ -30771,13 +30951,13 @@ function WebCallDialer() {
                   </button>
                 </div>
               ) : (
-                <div style={{ display: 'flex', justifyContent: 'center', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
                   {status === 'connected' && (
                     <>
                       <button
                         type="button"
                         onClick={toggleMute}
-                        style={{ width: 44, height: 44, borderRadius: '50%', background: muted ? '#ef4444' : 'rgba(255,255,255,0.08)', border: 'none', color: '#fff', fontSize: 16, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                        style={{ width: 42, height: 42, borderRadius: '50%', background: muted ? '#ef4444' : 'rgba(255,255,255,0.08)', border: 'none', color: '#fff', fontSize: 16, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                         title={muted ? 'Unmute microphone' : 'Mute microphone'}
                       >
                         {muted ? '🔇' : '🎙️'}
@@ -30785,15 +30965,23 @@ function WebCallDialer() {
                       <button
                         type="button"
                         onClick={toggleHold}
-                        style={{ width: 44, height: 44, borderRadius: '50%', background: held ? '#fbbf24' : 'rgba(255,255,255,0.08)', border: 'none', color: held ? '#000' : '#fff', fontSize: 16, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                        style={{ width: 42, height: 42, borderRadius: '50%', background: held ? '#fbbf24' : 'rgba(255,255,255,0.08)', border: 'none', color: held ? '#000' : '#fff', fontSize: 16, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                         title={held ? 'Resume call' : 'Hold call'}
                       >
                         ⏸️
                       </button>
                       <button
                         type="button"
+                        onClick={() => setShowKeypad((k) => !k)}
+                        style={{ width: 42, height: 42, borderRadius: '50%', background: showKeypad ? '#8b5cf6' : 'rgba(255,255,255,0.08)', border: 'none', color: '#fff', fontSize: 16, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                        title="DTMF Keypad (IVR Navigation)"
+                      >
+                        🔢
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setTransferOpen((v) => !v)}
-                        style={{ width: 44, height: 44, borderRadius: '50%', background: transferOpen ? '#6366f1' : 'rgba(255,255,255,0.08)', border: 'none', color: '#fff', fontSize: 16, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                        style={{ width: 42, height: 42, borderRadius: '50%', background: transferOpen ? '#6366f1' : 'rgba(255,255,255,0.08)', border: 'none', color: '#fff', fontSize: 16, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                         title="Transfer call to another agent"
                       >
                         🔄
@@ -30803,10 +30991,31 @@ function WebCallDialer() {
                   <button
                     type="button"
                     onClick={endCall}
-                    style={{ height: 44, padding: '0 24px', borderRadius: 22, background: '#dc2626', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 4px 14px rgba(220, 38, 38, 0.4)' }}
+                    style={{ height: 42, padding: '0 20px', borderRadius: 21, background: '#dc2626', border: 'none', color: '#fff', fontSize: 13.5, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, boxShadow: '0 4px 14px rgba(220, 38, 38, 0.4)' }}
                   >
                     <span>📞 End Call</span>
                   </button>
+                </div>
+              )}
+              {status === 'connected' && showKeypad && (
+                <div style={{ marginTop: 12, padding: 12, borderRadius: 12, background: 'rgba(0,0,0,0.45)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  {keypadInput && (
+                    <div style={{ fontSize: 17, fontWeight: 800, color: '#38bdf8', letterSpacing: 4, textAlign: 'center', marginBottom: 8, fontFamily: 'monospace' }}>
+                      {keypadInput}
+                    </div>
+                  )}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, maxWidth: 210, margin: '0 auto' }}>
+                    {['1','2','3','4','5','6','7','8','9','*','0','#'].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => sendDtmf(d)}
+                        style={{ height: 38, borderRadius: 8, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#fff', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               {status === 'connected' && transferOpen && (
@@ -30881,6 +31090,42 @@ function WebCallDialer() {
                 placeholder="অডিট নোট লিখুন (যেমন: কাস্টমার সাইজ কনফার্ম করেছেন)..."
                 style={{ width: '100%', padding: '8px 10px', background: '#0e0c18', color: '#fff', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, fontSize: 12, boxSizing: 'border-box', marginBottom: 10 }}
               />
+
+              {/* Saika AI Gemini Call Analysis */}
+              <div style={{ marginBottom: 12, padding: 10, borderRadius: 10, background: 'rgba(139, 92, 246, 0.1)', border: '1px solid rgba(139, 92, 246, 0.25)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#c4b5fd' }}>✨ Saika AI Call Analysis</span>
+                  <button
+                    type="button"
+                    onClick={handleRunAiAnalysis}
+                    disabled={aiAnalyzing}
+                    style={{ padding: '4px 10px', borderRadius: 6, background: '#7c3aed', border: 'none', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    {aiAnalyzing ? 'বিশ্লেষণ হচ্ছে...' : '🤖 AI দিয়ে ট্রান্সক্রিপ্ট করুন'}
+                  </button>
+                </div>
+                {aiAnalysisResult && (
+                  <div style={{ marginTop: 8, fontSize: 11.5, color: '#e2e8f0', lineHeight: 1.45, textAlign: 'left' }}>
+                    {aiAnalysisResult.sentiment && (
+                      <div style={{ marginBottom: 4 }}>
+                        <span style={{ fontSize: 10.5, padding: '2px 8px', borderRadius: 999, background: aiAnalysisResult.sentiment === 'positive' ? 'rgba(16,185,129,0.2)' : aiAnalysisResult.sentiment === 'negative' ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)', color: aiAnalysisResult.sentiment === 'positive' ? '#34d399' : aiAnalysisResult.sentiment === 'negative' ? '#f87171' : '#fbbf24', fontWeight: 700 }}>
+                          {aiAnalysisResult.sentiment === 'positive' ? '😊 সন্তুষ্ট কাস্টমার' : aiAnalysisResult.sentiment === 'negative' ? '😠 অসন্তুষ্ট / আপত্তি' : '😐 সাধারণ জিজ্ঞাসা'}
+                        </span>
+                      </div>
+                    )}
+                    {aiAnalysisResult.aiSummary && (
+                      <div style={{ color: '#cbd5e1', marginBottom: 4 }}>
+                        <b>সারসংক্ষেপ:</b> {aiAnalysisResult.aiSummary}
+                      </div>
+                    )}
+                    {aiAnalysisResult.suggestedAction && (
+                      <div style={{ color: '#a78bfa' }}>
+                        <b>পরবর্তী করণীয়:</b> {aiAnalysisResult.suggestedAction}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {target.orderId && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12, padding: '8px 10px', borderRadius: 8, background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.22)' }}>
@@ -32196,6 +32441,100 @@ function CallsAdmin() {
 
             <div style={{ background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 12, lineHeight: 1.5, color: '#bae6fd' }}>
               💡 <b>IPTSP বা SIP API কানেকশন গাইড:</b> আপনার IPTSP অপারেটর (যেমন: Amber IT, Brilliant Cloud, BDCOM) থেকে পাওয়া <b>Caller ID</b>, <b>SIP Server IP</b>, <b>Extension/Username</b> ও <b>{adminTranslate("Password")}</b> এখানে ইনপুট করে সেভ করুন। প্রোভাইডারের WebRTC সাপোর্ট থাকলে <b>WSS Gateway URL</b> দিন।
+            </div>
+
+            {/* Quick Provider Presets */}
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#94a3b8', marginBottom: 8 }}>
+                ⚡ দ্রুত প্রিসেট সিলেক্ট করুন (1-Click Auto Configure):
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setSettings({
+                    ...settings,
+                    provider: 'iptsp',
+                    sipServer: 'sip.amberit.com.bd',
+                    wssUrl: '',
+                    callerId: settings.callerId || '09612000000'
+                  })}
+                  style={{ padding: '6px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#fbbf24', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  🔶 Amber IT (09612...)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettings({
+                    ...settings,
+                    provider: 'brilliant',
+                    sipServer: 'pbx.brilliant.com.bd',
+                    wssUrl: '',
+                    callerId: settings.callerId || '09638752122'
+                  })}
+                  style={{ padding: '6px 12px', borderRadius: 8, background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.4)', color: '#34d399', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  🚀 Brilliant Cloud (09638...)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettings({
+                    ...settings,
+                    provider: 'custom_sip',
+                    sipServer: 'sip.alaap.com.bd',
+                    wssUrl: '',
+                    callerId: settings.callerId || '09646000000'
+                  })}
+                  style={{ padding: '6px 12px', borderRadius: 8, background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', color: '#f87171', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  🏛️ BTCL Alaap (09646...)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettings({
+                    ...settings,
+                    provider: 'custom_sip',
+                    sipServer: 'timingboost.xyz',
+                    wssUrl: 'wss://timingboost.xyz/ws',
+                    sipUsername: '1001',
+                    callerId: settings.callerId || '09638752122'
+                  })}
+                  style={{ padding: '6px 12px', borderRadius: 8, background: 'rgba(139, 92, 246, 0.2)', border: '1px solid rgba(139, 92, 246, 0.5)', color: '#c4b5fd', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  🖥️ Asterisk WebRTC PBX (VPS 2)
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  triggerAdminIPCall({ phone: '*43', name: '🎙️ হেডসেট ও মাইক্রোফোন অডিও টেস্ট' });
+                }}
+                style={{ flex: 1, minWidth: 200, padding: '9px 14px', borderRadius: 8, background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', border: 'none', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+              >
+                🎙️ টেস্ট হেডসেট অডিও (Echo Test *43)
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setSettingsMsg('⏳ Asterisk PBX-এ ট্রাঙ্ক সিঙ্ক হচ্ছে...');
+                  try {
+                    const r = await aFetch('/telephony/sync-asterisk-trunk', { method: 'POST' }).then((x) => x.json());
+                    if (r.ok) {
+                      setSettingsMsg('✅ Asterisk PBX Trunk সফলভাবে সিঙ্ক ও রিলোড হয়েছে!');
+                    } else {
+                      setSettingsMsg('⚠️ সিঙ্ক সতর্কতা: ' + (r.error || r.message));
+                    }
+                  } catch (e: any) {
+                    setSettingsMsg('❌ সিঙ্ক এরর: ' + e.message);
+                  }
+                }}
+                style={{ padding: '9px 14px', borderRadius: 8, background: 'rgba(139, 92, 246, 0.2)', border: '1px solid rgba(139, 92, 246, 0.45)', color: '#d8b4fe', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                ⚡ Asterisk Trunk Sync
+              </button>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14, marginBottom: 16 }}>
