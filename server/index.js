@@ -3286,6 +3286,26 @@ app.get('/api/calls/stats', adminAuth, (_req, res) => {
   }
 });
 
+app.post('/api/calls/order-summaries', adminAuth, (req, res) => {
+  try {
+    const orderIds = Array.isArray(req.body?.orderIds) ? req.body.orderIds.map(String) : [];
+    if (!orderIds.length) return res.json({ summaries: {} });
+    const all = getCalls();
+    const idSet = new Set(orderIds);
+    const summaries = {};
+    for (const c of all) {
+      if (c.orderId && idSet.has(String(c.orderId))) {
+        const key = String(c.orderId);
+        if (!summaries[key]) summaries[key] = [];
+        summaries[key].push(c);
+      }
+    }
+    res.json({ summaries });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.post('/api/calls', adminAuth, (req, res) => {
   try {
     const staff = req.adminUser ? {

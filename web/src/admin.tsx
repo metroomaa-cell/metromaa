@@ -6786,6 +6786,8 @@ function OrdersAdmin({
     lastCall?: any;
     onProceed?: () => void;
   }>({ isOpen: false, order: null, type: 'in_call' });
+  const [playingAudioCallId, setPlayingAudioCallId] = useState<string | null>(null);
+  const [expandedCallHistoryOrderId, setExpandedCallHistoryOrderId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -8544,23 +8546,227 @@ function OrdersAdmin({
 
                 {/* Collision & Staff Locks */}
                 {isLockedByOther && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: 'rgba(239, 68, 68, 0.16)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.35)', borderRadius: 4, padding: '2px 6px', fontSize: 10, fontWeight: 700, width: 'fit-content' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: 'rgba(239, 68, 68, 0.14)', color: '#fca5a5', border: '1px solid rgba(239, 68, 68, 0.35)', borderRadius: 4, padding: '2px 6px', fontSize: 10, fontWeight: 700, width: 'fit-content' }}>
                     <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
-                    <span>🔴 {rowLock.name || rowLock.username} হ্যান্ডেল/কল করছেন</span>
-                  </div>
-                )}
-                {!isLockedByOther && isRecentCalledByOther && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: 4, padding: '2px 6px', fontSize: 10, fontWeight: 600, width: 'fit-content' }}>
-                    <span>⚠️ {diffMins} মি. আগে {recentCallerName} কল করেছেন</span>
+                    <span>ACTIVE: Handled by {rowLock.name || rowLock.username}</span>
                   </div>
                 )}
 
-                {/* Staff Assignment & Claim */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 1, flexWrap: 'wrap' }}>
+                {/* Pro Call Center Status, Caller Tracking & In-line Audio Player */}
+                {(() => {
+                  const latestEvent = latestOrderCall || (o.lastCall ? { ...o.lastCall, source: 'ip' } : null);
+                  const hasAnyCall = orderCallEvents.length > 0 || !!o.lastCall || !!o.lastCalledAt;
+                  if (!hasAnyCall) return null;
+
+                  const totalCallAttempts = orderCallEvents.length || (o.lastCall ? 1 : 0);
+                  const isAiCall = latestEvent?.source === 'ai' || String(latestEvent?.staff?.role).toLowerCase() === 'ai' || String(latestEvent?.staff?.name).toLowerCase().includes('ai');
+                  const callerTypeLabel = isAiCall ? 'AI' : 'Staff';
+                  const callerNameDisplay = isAiCall ? 'Saika AI' : (latestEvent?.staff?.name || latestEvent?.staff?.username || latestEvent?.by || o.lastCall?.by || 'Staff');
+                  const callDurSec = Number(latestEvent?.duration != null ? latestEvent.duration : o.lastCall?.duration || 0);
+                  const callDurMins = Math.floor(callDurSec / 60);
+                  const callDurSecs = callDurSec % 60;
+                  const callDurStr = callDurSec > 0 ? (callDurMins > 0 ? `${callDurMins}m ${callDurSecs}s` : `${callDurSecs}s`) : '0s';
+                  const callIsConnected = callDurSec > 0;
+                  const callOutcomeRaw = String(latestEvent?.outcome || o.lastCall?.outcome || '').toLowerCase();
+                  const callOutcomeDisplay = callIsConnected
+                    ? (callOutcomeRaw === 'confirmed' ? 'Confirmed' : 'Connected')
+                    : (callOutcomeRaw.includes('busy') ? 'Busy' : callOutcomeRaw.includes('cancel') ? 'Declined' : 'No Answer');
+                  const callRecUrl = latestEvent?.recordingUrl || o.lastCall?.recordingUrl || null;
+                  const callTimestamp = latestEvent?.at || latestEvent?.createdAt || o.lastCall?.at || o.lastCalledAt;
+                  const callDiffMins = callTimestamp ? Math.floor((Date.now() - new Date(callTimestamp).getTime()) / 60000) : -1;
+                  const callTimeAgoStr = callDiffMins < 0 ? '' : callDiffMins === 0 ? 'Just now' : callDiffMins < 60 ? `${callDiffMins}m ago` : callDiffMins < 1440 ? `${Math.floor(callDiffMins / 60)}h ago` : new Date(callTimestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+                  return (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        marginTop: 4,
+                        padding: '6px 8px',
+                        borderRadius: 7,
+                        background: '#121020',
+                        border: `1px solid ${callIsConnected ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)'}`,
+                        fontSize: 11,
+                        boxSizing: 'border-box',
+                        width: '100%',
+                        maxWidth: 220
+                      }}
+                    >
+                      {/* Top Row: Caller identity & Attempt tag */}
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, overflow: 'hidden' }}>
+                          <span style={{
+                            fontSize: 9.5,
+                            fontWeight: 800,
+                            padding: '1px 5px',
+                            borderRadius: 4,
+                            background: isAiCall ? 'rgba(139, 92, 246, 0.2)' : 'rgba(56, 189, 248, 0.15)',
+                            color: isAiCall ? '#c4b5fd' : '#38bdf8',
+                            border: `1px solid ${isAiCall ? 'rgba(139, 92, 246, 0.35)' : 'rgba(56, 189, 248, 0.3)'}`,
+                            whiteSpace: 'nowrap',
+                            textOverflow: 'ellipsis',
+                            overflow: 'hidden',
+                            maxWidth: 120
+                          }} title={`${callerTypeLabel}: ${callerNameDisplay}`}>
+                            {callerTypeLabel}: {callerNameDisplay}
+                          </span>
+                          <span style={{
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            color: '#94a3b8',
+                            padding: '1px 5px',
+                            borderRadius: 4,
+                            background: 'rgba(255, 255, 255, 0.05)',
+                            border: '1px solid rgba(255, 255, 255, 0.08)',
+                            whiteSpace: 'nowrap'
+                          }}>
+                            Attempt {totalCallAttempts}
+                          </span>
+                        </div>
+                        {callTimeAgoStr && (
+                          <span style={{ fontSize: 9.5, color: '#64748b', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                            {callTimeAgoStr}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Middle Row: Duration, Outcome & Audio button */}
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <span style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: '50%',
+                            background: callIsConnected ? '#10b981' : '#f59e0b',
+                            boxShadow: callIsConnected ? '0 0 6px rgba(16, 185, 129, 0.6)' : '0 0 6px rgba(245, 158, 11, 0.5)',
+                            flexShrink: 0
+                          }} />
+                          <span style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            color: callIsConnected ? '#34d399' : '#fbbf24',
+                            whiteSpace: 'nowrap'
+                          }}>
+                            {callOutcomeDisplay} · {callDurStr}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                          {callRecUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setPlayingAudioCallId((p) => p === (latestEvent?.id || o.id) ? null : (latestEvent?.id || o.id))}
+                              style={{
+                                background: playingAudioCallId === (latestEvent?.id || o.id) ? '#8b5cf6' : 'rgba(139, 92, 246, 0.18)',
+                                color: playingAudioCallId === (latestEvent?.id || o.id) ? '#fff' : '#c4b5fd',
+                                border: '1px solid rgba(139, 92, 246, 0.4)',
+                                borderRadius: 4,
+                                padding: '1.5px 6px',
+                                fontSize: 9.5,
+                                fontWeight: 800,
+                                letterSpacing: '0.04em',
+                                cursor: 'pointer'
+                              }}
+                              title="Listen to call recording"
+                            >
+                              {playingAudioCallId === (latestEvent?.id || o.id) ? 'CLOSE' : 'AUDIO'}
+                            </button>
+                          )}
+                          {totalCallAttempts > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedCallHistoryOrderId((p) => p === o.id ? null : o.id)}
+                              style={{
+                                background: expandedCallHistoryOrderId === o.id ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+                                color: '#cbd5e1',
+                                border: '1px solid rgba(255, 255, 255, 0.12)',
+                                borderRadius: 4,
+                                padding: '1.5px 5px',
+                                fontSize: 9.5,
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                              title="View all call attempts"
+                            >
+                              LOGS ({totalCallAttempts})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Inline Audio Player */}
+                      {callRecUrl && playingAudioCallId === (latestEvent?.id || o.id) && (
+                        <div style={{ marginTop: 3, paddingTop: 4, borderTop: '1px solid rgba(139, 92, 246, 0.2)' }}>
+                          <audio
+                            src={callRecUrl}
+                            controls
+                            autoPlay
+                            style={{ width: '100%', height: 26, borderRadius: 4, colorScheme: 'dark' }}
+                          />
+                        </div>
+                      )}
+
+                      {/* Expandable Attempts History */}
+                      {expandedCallHistoryOrderId === o.id && (
+                        <div style={{
+                          marginTop: 4,
+                          padding: '5px 7px',
+                          borderRadius: 6,
+                          background: '#090810',
+                          border: '1px solid rgba(139, 92, 246, 0.25)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4
+                        }}>
+                          <div style={{ fontSize: 9, fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                            Call History ({orderCallEvents.length} Attempts)
+                          </div>
+                          {orderCallEvents.map((evt: any, idx: number) => {
+                            const evIsAi = evt.source === 'ai' || String(evt.staff?.role).toLowerCase() === 'ai';
+                            const evCaller = evIsAi ? 'AI' : (evt.staff?.name || evt.staff?.username || evt.by || 'Staff');
+                            const evDur = Number(evt.duration || 0);
+                            const evM = Math.floor(evDur / 60); const evS = evDur % 60;
+                            const evDurStr = evDur > 0 ? (evM > 0 ? `${evM}m ${evS}s` : `${evS}s`) : '0s';
+                            const evOutcome = String(evt.outcome || 'completed');
+                            const evDate = evt.at ? new Date(evt.at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '';
+
+                            return (
+                              <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10, padding: '2px 0', borderBottom: idx < orderCallEvents.length - 1 ? '1px solid rgba(255,255,255,0.04)' : 'none' }}>
+                                <span style={{ color: '#e2e8f0', fontWeight: 600 }}>
+                                  #{orderCallEvents.length - idx} {evCaller}
+                                </span>
+                                <span style={{ color: evDur > 0 ? '#34d399' : '#f59e0b', fontWeight: 700 }}>
+                                  {evDurStr} ({evOutcome})
+                                </span>
+                                <span style={{ color: '#64748b', fontSize: 9.5 }}>
+                                  {evDate}
+                                </span>
+                                {evt.recordingUrl && (
+                                  <a
+                                    href={evt.recordingUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ color: '#8b5cf6', fontWeight: 700, textDecoration: 'none', fontSize: 9.5, padding: '1px 4px', borderRadius: 3, background: 'rgba(139, 92, 246, 0.15)' }}
+                                  >
+                                    PLAY
+                                  </a>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Staff Assignment & Manual Call Log */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
                   {o.assignedTo ? (
                     <span style={{ fontSize: 10, color: String(o.assignedTo).toLowerCase() === currentUsername ? '#34d399' : '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: 3, background: String(o.assignedTo).toLowerCase() === currentUsername ? 'rgba(52, 211, 153, 0.12)' : 'rgba(255,255,255,0.05)', padding: '1px 5px', borderRadius: 4, border: String(o.assignedTo).toLowerCase() === currentUsername ? '1px solid rgba(52, 211, 153, 0.3)' : '1px solid rgba(255,255,255,0.08)' }}>
-                      <span>👤</span>
-                      <span style={{ fontWeight: 600 }}>{String(o.assignedTo).toLowerCase() === currentUsername ? 'আপনার' : (o.assignedName || o.assignedTo)}</span>
+                      <span style={{ fontWeight: 600 }}>Assigned: {String(o.assignedTo).toLowerCase() === currentUsername ? 'You' : (o.assignedName || o.assignedTo)}</span>
                     </span>
                   ) : (
                     ['pending', 'incomplete'].includes(String(o.status || '').toLowerCase()) && (
@@ -8577,42 +8783,29 @@ function OrdersAdmin({
                           fontWeight: 700,
                           cursor: 'pointer',
                           display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 3
+                          alignItems: 'center'
                         }}
-                        title="এই অর্ডারটি নিজের নামে নিয়ে নিন যাতে অন্য স্টাফ ভুল করে কল না দেয়"
+                        title="Claim this order"
                       >
-                        ✋ আমি নিচ্ছি (Claim)
+                        Claim Order
                       </button>
                     )
                   )}
-                </div>
 
-                {district && (
-                  <div style={{ fontSize: 11, color: '#64748b', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', maxWidth: 175 }} title={o.customer?.address}>
-                    {district}
-                  </div>
-                )}
-                {phone && (
-                  <div className="og-customer-call-meta" onClick={(e) => e.stopPropagation()}>
-                    <div className="og-call-origin-list">
-                      {(['ai', 'ip', 'manual'] as const).map((source) => callOriginCounts[source] ? (
-                        <span key={source} className={`og-call-origin is-${source}`} title={`${source === 'ai' ? 'Auto AI' : source === 'ip' ? 'IP phone' : 'Manually logged'} · ${callOriginCounts[source]} call${callOriginCounts[source] === 1 ? '' : 's'}`}>
-                          {source === 'ai' ? 'AI' : source === 'ip' ? 'IP' : 'Manual'} {callOriginCounts[source]}
-                        </span>
-                      ) : null)}
-                      {!orderCallEvents.length && <span className="og-call-none">{adminTranslate("No calls logged")}</span>}
-                    </div>
-                    {latestOrderCall && <span className={`og-call-result ${latestCallOutcome === 'manual_talked' || latestCallOutcome === 'confirmed' ? 'is-talked' : latestCallOutcome === 'manual_attempted' || latestCallOutcome === 'no_answer' || latestCallOutcome === 'missed' ? 'is-attempted' : ''}`} title={`${latestOrderCall.staff?.name || latestOrderCall.staff?.username || latestCallSourceLabel} · ${new Date(latestOrderCall.at || Date.now()).toLocaleString()}`}>
-                      {latestCallSourceLabel} · {latestCallLabel}
-                    </span>}
-                    <details className="og-manual-call-menu">
-                      <summary title="Record a call made outside the system">{adminTranslate("Manual log")}</summary>
+                  {phone && (
+                    <details className="og-manual-call-menu" onClick={(e) => e.stopPropagation()} style={{ marginLeft: 'auto' }}>
+                      <summary style={{ fontSize: 9.5, color: '#94a3b8', cursor: 'pointer', padding: '1px 5px' }}>+ Manual Log</summary>
                       <div className="og-manual-call-options">
                         <button type="button" onClick={(e) => { e.stopPropagation(); e.currentTarget.closest('details')?.removeAttribute('open'); void saveManualCallLog(o, 'talked'); }}>Talked to customer</button>
                         <button type="button" onClick={(e) => { e.stopPropagation(); e.currentTarget.closest('details')?.removeAttribute('open'); void saveManualCallLog(o, 'attempted'); }}>Tried · no answer</button>
                       </div>
                     </details>
+                  )}
+                </div>
+
+                {district && (
+                  <div style={{ fontSize: 11, color: '#64748b', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', maxWidth: 175, marginTop: 2 }} title={o.customer?.address}>
+                    {district}
                   </div>
                 )}
               </div>
