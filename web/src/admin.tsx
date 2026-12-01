@@ -23894,11 +23894,12 @@ function WhatsAppAdmin() {
   }, [showPairModal, status.connected]);
 
   // When opening modal for QR tab, make sure session is started on server
+  // Start a session ONLY ONCE when modal opens if not already connecting/pairing (NEVER reset during 515 post-QR handshake!)
   useEffect(() => {
-    if (showPairModal && pairTab === 'qr' && !status.connected && !status.qrDataUrl) {
-      startSession(true);
+    if (showPairModal && pairTab === 'qr' && !status.connected && !status.qrDataUrl && !status.isConnecting && !status.pairingInProgress) {
+      startSession(false);
     }
-  }, [showPairModal, pairTab, status.connected, status.qrDataUrl]);
+  }, [showPairModal, pairTab]);
 
   const selectAudience = (segment: 'all' | 'buyers' | 'incomplete' | 'wa_chats' | 'custom') => {
     setSelectedSegment(segment);
@@ -25863,12 +25864,18 @@ function WhatsAppAdmin() {
                         />
                       ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 14, textAlign: 'center' }}>
-                          <div style={{ fontSize: 28, marginBottom: 8, animation: 'waPulseDot 1.4s infinite' }}>⏳</div>
+                          <div style={{ fontSize: 28, marginBottom: 8, animation: 'waPulseDot 1.4s infinite' }}>
+                            {status.pairingInProgress ? '✅' : '⏳'}
+                          </div>
                           <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
-                            {connecting ? 'Creating Session…' : 'Generating QR Code…'}
+                            {status.pairingInProgress
+                              ? 'QR Scanned! Logging in…'
+                              : connecting ? 'Creating Session…' : 'Generating QR Code…'}
                           </div>
                           <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
-                            Connecting to WhatsApp Web Multi-Device Gateway
+                            {status.pairingInProgress
+                              ? 'Completing WhatsApp handshake (2-3s), please wait…'
+                              : 'Connecting to WhatsApp Web Multi-Device Gateway'}
                           </div>
                         </div>
                       )}

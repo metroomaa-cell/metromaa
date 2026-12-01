@@ -29,6 +29,8 @@ let currentRawQr = null;
 let qrGeneratedAt = 0;
 let isConnected = false;
 let isConnecting = false;
+let isPairingRestart = false;
+let pairingRestartAt = 0;
 let connectedPhone = '';
 let connectionError = null;
 let consecutiveFailures = 0;
@@ -238,12 +240,20 @@ export async function startWhatsAppSocket(forceNew = false) {
     return { connected: true, phone: connectedPhone };
   }
 
+  // CRITICAL: Never wipe auth session if WhatsApp is currently finishing a 515 post-QR pairing restart!
+  const activePairingWindow = isPairingRestart && (Date.now() - pairingRestartAt) < 25000;
+  if (activePairingWindow && forceNew) {
+    console.log('[Baileys] Ignoring forceNew reset while 515 post-QR pairing handshake is completing.');
+    return { connected: isConnected, pairingInProgress: true };
+  }
+
   const ok = await loadBaileysModules();
   if (!ok) {
     return { ok: false, error: connectionError || 'Baileys dependencies not available' };
   }
 
-  if (forceNew) {
+  if (forceNew && !activePairingWindow) {
+    isPairingRestart = false;
     clearWhatsAppSession();
   }
 
@@ -312,18 +322,30 @@ export async function startWhatsAppSocket(forceNew = false) {
         isConnecting = false;
         currentQrDataUrl = null;
         currentRawQr = null;
-        consecutiveFailures++;
 
+        const isRestartRequired = statusCode === 515 || (DisconnectReason && statusCode === DisconnectReason.restartRequired);
         const isLoggedOut = DisconnectReason && statusCode === DisconnectReason.loggedOut;
-        // 428 is a normal connection-closed signal in Baileys; don't erase a valid linked session for it.
         const isCorruptSession = statusCode === 401 || statusCode === 403 || statusCode === 411 || statusCode === 405;
 
-        if (isLoggedOut || (isCorruptSession && consecutiveFailures >= 2)) {
+        if (isRestartRequired) {
+          // 515 is normal right after QR scan — immediately reconnect WITHOUT clearing credentials!
+          isPairingRestart = true;
+          pairingRestartAt = Date.now();
+          consecutiveFailures = 0;
+          console.log('[Baileys] QR paired! Reconnecting immediately (350ms) to complete WhatsApp login...');
+          reconnectTimer = setTimeout(() => {
+            if (!isConnected) {
+              startWhatsAppSocket(false).catch(() => {});
+            }
+          }, 350);
+        } else if (isLoggedOut || (isCorruptSession && consecutiveFailures >= 2)) {
+          consecutiveFailures++;
+          isPairingRestart = false;
           console.warn(`[Baileys] Session invalidated by WhatsApp (code: ${statusCode}). Resetting session storage to allow fresh scan.`);
           clearWhatsAppSession();
         } else {
-          // Reconnect with backoff
-          const delay = Math.min(10000, 3000 * Math.max(1, consecutiveFailures));
+          consecutiveFailures++;
+          const delay = Math.min(10000, 2500 * Math.max(1, consecutiveFailures));
           reconnectTimer = setTimeout(() => {
             if (!isConnected) {
               startWhatsAppSocket(false).catch(() => {});
@@ -333,6 +355,7 @@ export async function startWhatsAppSocket(forceNew = false) {
       } else if (connection === 'open') {
         isConnected = true;
         isConnecting = false;
+        isPairingRestart = false;
         consecutiveFailures = 0;
         currentQrDataUrl = null;
         currentRawQr = null;
@@ -1086,6 +1109,7 @@ export function getWhatsAppLiveStatus() {
     hasQr: !!currentQrDataUrl,
     qrAgeMs: qrGeneratedAt ? Date.now() - qrGeneratedAt : null,
     isConnecting,
+    pairingInProgress: isPairingRestart && (Date.now() - pairingRestartAt) < 25000,
     error: connectionError,
     triggers: settings.triggers,
     logs: settings.logs || [],
