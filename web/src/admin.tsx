@@ -3235,10 +3235,10 @@ export function Admin() {
             ]
           )}
 
-          {/* 2. Approved Orders */}
+          {/* 2. Orders */}
           {renderGroup(
             'approved_orders',
-            'Approved Orders',
+            'Orders',
             <svg className="sa-grp-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" style={{ width: 18, height: 18, flexShrink: 0 }}>
               <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
               <rect x="8" y="2" width="8" height="4" rx="1" />
