@@ -8850,7 +8850,30 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       }
     }
 
-    const geo = await resolveGeoIp(clientIp, req.headers);
+    // Instant zero-latency Geo-IP (uses cache or Cloudflare headers immediately, enriches ISP in background)
+    const cachedGeoEntry = geoIpCache.get(String(clientIp || '').replace(/^.*:/, '').trim());
+    const geo = cachedGeoEntry?.data || {
+      ip: clientIp,
+      city: req.headers['cf-ipcity'] || 'Dhaka',
+      district: '',
+      region: '',
+      country: (req.headers['cf-ipcountry'] || 'BD') === 'BD' ? 'Bangladesh' : String(req.headers['cf-ipcountry']),
+      isp: 'Internet',
+      locationStr: req.headers['cf-ipcity'] ? `${req.headers['cf-ipcity']}, Bangladesh` : 'Bangladesh'
+    };
+    if (!cachedGeoEntry) {
+      resolveGeoIp(clientIp, req.headers).then((freshGeo) => {
+        try {
+          const allS = loadWebChats();
+          const targetS = allS.find((x) => x.sessionId === sessionId);
+          if (targetS && freshGeo) {
+            targetS.geo = freshGeo;
+            saveWebChats(allS);
+          }
+        } catch (_) {}
+      }).catch(() => {});
+    }
+
     const sessions = loadWebChats();
     let session = sessions.find((s) => s.sessionId === sessionId);
     if (!session) {
@@ -8889,7 +8912,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const userMsgObj = {
       id: `m_${now}_${Math.random().toString(36).slice(2, 6)}`,
       role: 'user',
-      text: userText || (lang === 'bn' ? '📷 ছবি পাঠানো হয়েছে' : '📷 Image sent'),
+      text: userText || (lang === 'en' ? '📷 Image sent' : '📷 ছবি পাঠানো হয়েছে'),
       hasImage: !!validImageMatch,
       imagePreview: validImageMatch && rawImage.length < 350_000 ? rawImage : undefined,
       ts: now
@@ -8920,7 +8943,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       });
     }
 
-    // Build real live catalog + store context for Saika AI
+    // Build ultra-fast, compact live catalog + store context for Saika AI
     const brand = resolveStoreBrand();
     const settings = getSettings() || {};
     const storeName = settings.storeName || brand.name || 'Secrate';
@@ -8940,33 +8963,32 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
 
     const insideDhakaFee = Number(settings.deliveryInsideDhaka ?? settings.shippingDhaka ?? 70);
     const outsideDhakaFee = Number(settings.deliveryOutsideDhaka ?? settings.shippingOutside ?? 120);
-    const catalogSummary = allProducts.slice(0, 35).map((p) => ({
+
+    // Compact catalog (short keys) for sub-second Gemini latency
+    const catalogSummary = allProducts.slice(0, 24).map((p) => ({
       id: String(p.id),
-      name: p.name,
-      category: p.category || '',
-      price: Number(p.salePrice || p.price || 0),
-      originalPrice: Number(p.originalPrice || p.regularPrice || p.price || 0),
-      inStock: p.inStock !== false && (p.stock == null || Number(p.stock) > 0),
-      desc: String(p.shortDesc || p.description || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+      n: String(p.name || '').slice(0, 60),
+      p: Number(p.salePrice || p.price || 0),
+      c: String(p.category || '').slice(0, 28)
     }));
 
-    const sysPrompt = `You are "Saika" (সাইকা), the ultra-luxury, warm, polite, smart Bangladeshi personal shopping concierge for "${storeName}".
-Store Delivery Fees: Inside Dhaka ৳${insideDhakaFee}, Outside Dhaka ৳${outsideDhakaFee}. Cash on Delivery (COD) available all over Bangladesh.
-Visitor Context: Name="${session.visitorName}", Phone="${session.visitorPhone || 'Not provided'}", Location="${geo.locationStr || 'Bangladesh'}".
-${activeProduct ? `Currently Viewing Product: ID=${activeProduct.id}, Name="${activeProduct.name}", Price=৳${activeProduct.salePrice || activeProduct.price}, Desc="${String(activeProduct.shortDesc || activeProduct.description || '').replace(/<[^>]*>/g, ' ').slice(0, 200)}"` : ''}
-${trackedOrderCard ? `Matched Order From User Message: #${trackedOrderCard.id}, Status="${trackedOrderCard.statusLabelBn}", Total=৳${trackedOrderCard.total}, Courier="${trackedOrderCard.courierName || 'Processing'}", Tracking="${trackedOrderCard.trackingCode || 'Pending'}"` : ''}
+    // Detect if user wrote pure English vs Bengali/Banglish (Bangla is STRICT 1st Priority!)
+    const hasBanglaScript = /[\u0980-\u09FF]/.test(userText);
+    const isBanglish = /\b(koto|dam|kemon|lagbe|order\s*korbo|kivabe|dhaka|baire|tk|taka|valo|bhalo|ache|ase|din|chai|bhai|apu|vai|korbo|hobe|parbo|ki|keno|kothay)\b/i.test(userText);
+    const preferEnglish = !hasBanglaScript && !isBanglish && lang === 'en' && /^[A-Za-z0-9\s.,?!'"-]+$/.test(userText) && userText.split(/\s+/).length >= 3;
 
-Available Store Products Catalog (JSON):
-${JSON.stringify(catalogSummary)}
+    const sysPrompt = `You are "Saika" (সাইকা), the warm, fast, smart Bangladeshi shopping concierge for "${storeName}".
+Delivery: Inside Dhaka ৳${insideDhakaFee} (24-48h), Outside Dhaka ৳${outsideDhakaFee} (2-3 days). Cash on Delivery (COD) all over Bangladesh.
+${activeProduct ? `Visitor is currently viewing: id="${activeProduct.id}", name="${activeProduct.name}", price=৳${activeProduct.salePrice || activeProduct.price}.` : ''}
+${trackedOrderCard ? `Matched Order: #${trackedOrderCard.id}, status="${trackedOrderCard.statusLabelBn}", total=৳${trackedOrderCard.total}, courier="${trackedOrderCard.courierName || 'Processing'}".` : ''}
+Products: ${JSON.stringify(catalogSummary)}
 
-Instructions:
-1. Reply naturally in ${lang === 'bn' ? 'warm, polite Bangladeshi Bengali (unless the user writes purely in English, then reply in English)' : 'polite English (or Bengali if user writes Bengali)'}.
-2. Keep replies concise (2-4 short sentences max), helpful, persuasive, and luxury-toned.
-3. Whenever the user asks about products, prices, recommendations, offers, or sends a product screenshot, include up to 3 matching product IDs in "productIds" so visual cards with "Order Now" buttons appear!
-4. If the user sends an image/screenshot, inspect it carefully and match it to our catalog or help with their issue.
-5. If the user explicitly provides ALL FOUR details to place an order right now (Full Name + valid 11-digit BD Mobile Number starting with 01 + Delivery Address + Product), populate "createOrder" object; otherwise keep "createOrder": null and politely ask for any missing detail (or tell them they can click the "Order Now" button on the product card).
-6. ALWAYS output ONLY valid JSON in this exact schema (no markdown code fences):
-{"reply":"string","productIds":["id1"],"createOrder":null}`;
+STRICT RULES:
+1. LANGUAGE PRIORITY: ${preferEnglish ? 'The customer wrote clearly in English, so reply concisely in polite English.' : 'FIRST PRIORITY IS BANGLA (বাংলা)! Always reply in natural, warm, polite Bangladeshi Bengali (বাংলা), even if the user wrote Banglish or short English words.'}
+2. Be VERY concise (1-3 short natural sentences max). Never repeat product IDs or raw JSON in the reply text.
+3. When user asks for products, best-sellers, prices, offers, or sends a product image, put 1-3 exact matching product "id" strings into "productIds" so product cards with "অর্ডার করুন" buttons render below your reply.
+4. Only set "createOrder" if user gave Name + 11-digit BD phone (01...) + Full Address + Product; otherwise set "createOrder": null.
+5. Output ONLY valid JSON: {"reply":"...","productIds":["..."],"createOrder":null}`;
 
     let aiReplyText = '';
     let suggestedProductIds = [];
@@ -8975,12 +8997,12 @@ Instructions:
 
     if (apiKey) {
       const contents = [];
-      const historySlice = session.messages.slice(-10, -1);
+      const historySlice = session.messages.slice(-6, -1);
       for (const h of historySlice) {
         if (h.role === 'sys') continue;
         contents.push({
           role: h.role === 'user' ? 'user' : 'model',
-          parts: [{ text: String(h.text || '').slice(0, 600) }]
+          parts: [{ text: String(h.text || '').slice(0, 350) }]
         });
       }
       const userParts = [{ text: userText || 'এই ছবিটি দেখে আমাকে সাহায্য করুন।' }];
@@ -8994,29 +9016,41 @@ Instructions:
       }
       contents.push({ role: 'user', parts: userParts });
 
-      const models = ['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash'];
-      for (const model of models) {
+      // Use thinkingBudget: 0 on 2.5-flash for ultra-fast ~1s replies & zero token waste
+      const models = [
+        { name: 'gemini-2.5-flash', disableThinking: true },
+        { name: 'gemini-2.5-flash-lite', disableThinking: false },
+        { name: 'gemini-3.8-flash', disableThinking: false }
+      ];
+
+      for (const m of models) {
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 14000);
-          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          const timer = setTimeout(() => controller.abort(), 9000);
+          const genConfig = {
+            temperature: 0.45,
+            maxOutputTokens: 1024,
+            responseMimeType: 'application/json',
+            ...(m.disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {})
+          };
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m.name}:generateContent?key=${encodeURIComponent(apiKey)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: sysPrompt }] },
               contents,
-              generationConfig: {
-                temperature: 0.55,
-                maxOutputTokens: 450,
-                responseMimeType: 'application/json'
-              }
+              generationConfig: genConfig
             })
           });
           clearTimeout(timer);
           if (!resp.ok) continue;
           const json = await resp.json();
-          const rawText = json?.candidates?.[0]?.content?.parts?.map((pt) => pt.text || '').join('').trim() || '';
+          const rawText = json?.candidates?.[0]?.content?.parts
+            ?.filter((pt) => !pt.thought)
+            ?.map((pt) => pt.text || '')
+            .join('')
+            .trim() || '';
           if (!rawText) continue;
 
           try {
@@ -9082,7 +9116,22 @@ Instructions:
               }
             }
           } catch (_) {
-            aiReplyText = rawText;
+            // Safe extractor: NEVER leak raw JSON to customer!
+            const replyMatch = rawText.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+            if (replyMatch && replyMatch[1]) {
+              try {
+                aiReplyText = JSON.parse(`"${replyMatch[1]}"`);
+              } catch {
+                aiReplyText = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+              }
+              const idsMatch = rawText.match(/"productIds"\s*:\s*\[([^\]]*)/);
+              if (idsMatch && idsMatch[1]) {
+                const foundIds = [...idsMatch[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+                suggestedProductIds = foundIds.slice(0, 3);
+              }
+            } else if (!rawText.trim().startsWith('{')) {
+              aiReplyText = rawText.trim();
+            }
           }
           if (aiReplyText) break;
         } catch (_) {}

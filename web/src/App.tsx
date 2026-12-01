@@ -969,6 +969,7 @@ function SmartWhatsAppChat() {
   const callTimerRef = useRef<any>(null);
 
   // Unified Luxury Concierge Hub State (AI Chat + Voice Call + Order Tracker + Callback)
+  const [conciergeLang, setConciergeLang] = useState<'bn' | 'en'>('bn');
   const [hubTab, setHubTab] = useState<'chat' | 'call' | 'track' | 'whatsapp'>('chat');
   const [chatSessionId] = useState(() => {
     try {
@@ -1360,7 +1361,7 @@ function SmartWhatsAppChat() {
           pageUrl: ctx.pageUrl,
           productSlug: ctx.slug,
           productName: ctx.productName,
-          lang: language
+          lang: conciergeLang
         })
       });
       const data = await resp.json();
@@ -1427,7 +1428,7 @@ function SmartWhatsAppChat() {
     }
     try {
       const rec = new SR();
-      rec.lang = language === 'bn' ? 'bn-BD' : 'en-US';
+      rec.lang = conciergeLang === 'bn' ? 'bn-BD' : 'en-US';
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       rec.onresult = (ev: any) => {
@@ -1808,7 +1809,7 @@ function SmartWhatsAppChat() {
 
   if (!num) return null;
   const clean = num.replace(/[^0-9]/g, '');
-  const isBn = language === 'bn';
+  const isBn = conciergeLang === 'bn';
 
   const defaultMsg = isBn 
     ? `আসসালামু আলাইকুম ${brand}, আমার একটি জিজ্ঞাসা আছে।`
@@ -1960,29 +1961,49 @@ function SmartWhatsAppChat() {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Close Concierge"
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: '50%',
-                border: '1px solid rgba(255,255,255,0.12)',
-                background: 'rgba(255,255,255,0.06)',
-                color: '#cbd5e1',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                flexShrink: 0
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => setConciergeLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+                title="Switch Language (বাংলা / English)"
+                style={{
+                  padding: '4px 8px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(212, 175, 55, 0.42)',
+                  background: 'rgba(212, 175, 55, 0.14)',
+                  color: '#f5d77b',
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  letterSpacing: '0.02em'
+                }}
+              >
+                {isBn ? 'বাংলা' : 'EN'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="Close Concierge"
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: '50%',
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  background: 'rgba(255,255,255,0.06)',
+                  color: '#cbd5e1',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
           </div>
 
           {/* 4-Tab Luxury Navigation Bar (hidden only while actively connected on a voice call) */}
