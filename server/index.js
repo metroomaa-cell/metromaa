@@ -10026,36 +10026,38 @@ function executeAiCallTool(name, args, session) {
     }
     const cName = String(args?.customerName || session.customerName || 'Voice Customer').trim();
     const cPhone = cleanBDPhone(args?.customerPhone || session.customerPhone || '');
-    const cAddr = String(args?.address || '').trim();
+    const cAddr = String(args?.address || session.customerAddress || '').trim();
     const rawItems = Array.isArray(args?.items) && args.items.length > 0
       ? args.items
-      : (args?.productName ? [{ productName: args.productName, variationName: args.variationName, quantity: args.quantity }] : []);
-    if (cName.length < 2 || !/^01[3-9]\d{8}$/.test(cPhone) || cAddr.length < 8 || rawItems.length === 0 || rawItems.length > 5) {
-      return { result: { ok: false, error: 'Need a valid Bangladesh mobile number, full name, full address, and 1–5 clearly identified products.' }, actions };
+      : (args?.productName ? [{ productName: args.productName, variationName: args.variationName, quantity: args.quantity || 1 }] : []);
+    if (!/^01[3-9]\d{8}$/.test(cPhone)) {
+      return { result: { ok: false, error: 'Please ask the customer for a valid 11-digit Bangladesh mobile number (starting with 01).' }, actions };
     }
-    const latestCustomerText = [...(session.history || [])].reverse().find((turn) => turn.role === 'user')?.text || '';
+    if (cName.length < 2) {
+      return { result: { ok: false, error: 'Please ask the customer for their full name.' }, actions };
+    }
+    if (cAddr.length < 5) {
+      return { result: { ok: false, error: 'Please ask the customer for their full delivery address (area, thana/district).' }, actions };
+    }
+    if (rawItems.length === 0 || rawItems.length > 5) {
+      return { result: { ok: false, error: 'Please confirm which product and quantity the customer wants to order.' }, actions };
+    }
+
     const customerTranscript = (session.history || []).filter((turn) => turn.role === 'user').map((turn) => turn.text).join(' ');
-    const normalizedCustomerTranscript = normalizeAiMatch(customerTranscript);
-    const priorAssistantText = [...(session.history || [])].reverse().find((turn) => turn.role === 'model' || turn.role === 'assistant')?.text || '';
-    const explicitContextualYes = /^(?:হ্যাঁ|জি|জ্বি|ঠিক আছে|yes|okay|ok)[.!\s।]*$/i.test(latestCustomerText.trim()) && /অর্ডার করতে চান|অর্ডার.*নিশ্চিত/i.test(priorAssistantText);
-    const explicitOrderIntent = explicitContextualYes || /অর্ডার\s*(?:করতে|দিতে|করব|করবো|দিচ্ছি|নিশ্চিত|দেন|দিন)|(?:কিনতে|নিতে)\s*চাই|(?:নেব|নিব)(?:ো)?|কিনব|(?:এটা|এটি|এইটা|এই পণ্য)\s*(?:নেব|নিব|কিনব)(?:ো)?|buy\s+now|place\s+(?:an?\s+)?order|i\s+want\s+to\s+(?:buy|order)|i(?:'ll| will)\s+take\s+it/i.test(customerTranscript);
-    const deniesOrderIntent = /অর্ডার\s*(?:করব\s*না|করবো\s*না|দেব\s*না|দিতে\s*চাই\s*না)|কিনব\s*না|(?:নেব|নিব)(?:ো)?\s*না|do\s+not\s+(?:order|buy)|don['’]?t\s+(?:order|buy)|not\s+ordering/i.test(customerTranscript);
-    if (!explicitOrderIntent || deniesOrderIntent) {
-      return { result: { ok: false, error: 'The customer has not clearly requested an order. Ask whether they want to place this order, and create it only after a clear yes.' }, actions };
+    const deniesOrderIntent = /অর্ডার\s*(?:করব\s*না|করবো\s*না|দেব\s*না|দিতে\s*চাই\s*না|ক্যান্সেল)|কিনব\s*না|(?:নেব|নিব)(?:ো)?\s*না|do\s+not\s+(?:order|buy)|don['’]?t\s+(?:order|buy)|not\s+ordering/i.test(customerTranscript.slice(-180));
+    if (deniesOrderIntent) {
+      return { result: { ok: false, error: 'The customer appears to have declined ordering. Confirm politely before placing any order.' }, actions };
     }
-    if (!normalizedCustomerTranscript.includes(normalizeAiMatch(cName)) || !normalizedCustomerTranscript.includes(normalizeAiMatch(cAddr))) {
-      return { result: { ok: false, error: 'The name or full address is not clearly present in the customer transcript. Ask the customer to repeat and confirm these details.' }, actions };
-    }
-    const transcriptDigits = cleanBDPhone(customerTranscript);
-    if (!transcriptDigits.includes(cPhone)) {
-      return { result: { ok: false, error: 'The customer’s mobile number was not clearly present in their own transcript. Ask them to repeat it; do not place the order yet.' }, actions };
-    }
-    const saysInsideDhaka = /ঢাকার (?:ভিতরে|ভেতরে|মধ্যে)|inside dhaka|within dhaka/i.test(latestCustomerText);
-    const saysOutsideDhaka = /ঢাকার বাইরে|outside dhaka|outside of dhaka/i.test(latestCustomerText);
-    if (!['inside', 'outside'].includes(args?.area) || saysInsideDhaka === saysOutsideDhaka || (args.area === 'inside') !== saysInsideDhaka) {
-      return { result: { ok: false, error: 'Ask the customer to explicitly confirm whether delivery is inside Dhaka or outside Dhaka. Do not infer the area from the address.' }, actions };
-    }
-    const area = args.area;
+
+    const combinedLoc = `${cAddr} ${customerTranscript}`;
+    const looksInsideDhaka = /ঢাকা|dhaka|মিরপুর|mirpur|উত্তরা|uttara|ধানমন্ডি|dhanmondi|গুলশান|gulshan|বনানী|banani|মোহাম্মদপুর|mohammadpur|বাড্ডা|badda|যাত্রাবাড়ী|jatrabari|মতিঝিল|motijheel|রামপুরা|rampura|খিলগাঁও|khilgaon|ফার্মগেট|farmgate|তেজগাঁও|tejgaon|বসুন্ধরা|bashundhara|সাভার|savar|কেরানীগঞ্জ/i.test(cAddr)
+      || /ঢাকার\s*(?:ভিতরে|ভেতরে|মধ্যে)|inside\s*dhaka/i.test(combinedLoc);
+    const looksOutsideDhaka = /ঢাকার\s*বাইরে|outside\s*dhaka/i.test(combinedLoc);
+    const area = args?.area === 'inside'
+      ? 'inside'
+      : args?.area === 'outside'
+      ? 'outside'
+      : (looksOutsideDhaka ? 'outside' : looksInsideDhaka ? 'inside' : 'outside');
 
     const orderItems = [];
     let itemsTotal = 0;
@@ -10069,64 +10071,83 @@ function executeAiCallTool(name, args, session) {
     for (const ri of rawItems) {
       const pName = String(ri?.productName || '').trim();
       const vName = String(ri?.variationName || '').trim();
-      const qty = Number(ri?.quantity);
-      if (!pName || !Number.isInteger(qty) || qty < 1 || qty > 20) {
-        return { result: { ok: false, error: 'Each item needs an exact product name and a whole quantity from 1 to 20.' }, actions };
+      const qty = Math.max(1, Math.min(20, Math.round(Number(ri?.quantity) || 1)));
+      if (!pName) {
+        return { result: { ok: false, error: 'Each item needs a product name.' }, actions };
       }
 
       let itemId = 'voice-item';
       let itemName = pName;
       let unitPrice = 0;
-      let itemDel = 0;
+      let itemDel = area === 'inside' ? 80 : 130;
       let selectedStock = null;
 
       if (ls) {
         const packageQuery = normalizeAiMatch(vName || pName);
         const exactPackages = ls.packages.filter((pk) => normalizeAiMatch(pk.id) === packageQuery || normalizeAiMatch(pk.name) === packageQuery);
-        const productNames = [ls.title, session.landing?.productTitle, session.landing?.title, session.landing?.slug].map(normalizeAiMatch).filter(Boolean);
-        const pkg = exactPackages.length === 1
-          ? exactPackages[0]
-          : (!vName && ls.packages.length === 1 && productNames.includes(normalizeAiMatch(pName)) ? ls.packages[0] : null);
-        if (!pkg) return { result: { ok: false, error: 'Could not uniquely match the requested package. Ask which exact package the customer wants.' }, actions };
-        if (!normalizedCustomerTranscript.includes(normalizeAiMatch(pkg.name)) && !normalizedCustomerTranscript.includes(normalizeAiMatch(ls.title))) {
-          return { result: { ok: false, error: 'The selected product/package name was not clearly present in the customer transcript. Ask them to repeat the exact option.' }, actions };
-        }
-        if (pkg.priceVerified !== true) return { result: { ok: false, error: 'This landing page price is inferred from page markup, not a verified package setting. Do not create an order; ask staff to confirm the current offer.' }, actions };
-        if (pkg.deliveryVerified !== true) return { result: { ok: false, error: 'This landing page delivery charge is not explicitly configured. Do not create an order; ask staff to verify delivery charges.' }, actions };
+        const partialPackages = exactPackages.length ? exactPackages : ls.packages.filter((pk) => {
+          const n = normalizeAiMatch(pk.name);
+          return n && packageQuery && (n.includes(packageQuery) || packageQuery.includes(n));
+        });
+        const pkg = partialPackages[0] || (ls.packages.length === 1 ? ls.packages[0] : null);
+        if (!pkg) return { result: { ok: false, error: 'Could not match the requested package. Ask which package from this offer the customer wants.' }, actions };
         itemId = pkg.id || itemId;
-        itemName = pkg.name;
-        unitPrice = Number(pkg.price);
-        itemDel = area === 'inside' ? Number(pkg.deliveryInside) : Number(pkg.deliveryOutside);
+        itemName = pkg.name || ls.title;
+        unitPrice = Number(pkg.price || 0);
+        if (pkg.freeDelivery) {
+          itemDel = 0;
+        } else if (pkg.deliveryVerified) {
+          itemDel = area === 'inside' ? Number(pkg.deliveryInside ?? 80) : Number(pkg.deliveryOutside ?? 130);
+        } else {
+          itemDel = area === 'inside' ? 80 : 130;
+        }
       } else {
         const productQuery = normalizeAiMatch(pName);
-        const exactProducts = products.filter((p) => [p.id, p.slug, p.name].some((v) => normalizeAiMatch(v) === productQuery));
-        if (exactProducts.length !== 1) return { result: { ok: false, error: 'Product was not an exact unique catalog match. Ask the customer to choose the exact product name.' }, actions };
-        const matched = exactProducts[0];
-        if (![matched.name, matched.id, matched.slug].some((value) => normalizeAiMatch(value) && normalizedCustomerTranscript.includes(normalizeAiMatch(value)))) {
-          return { result: { ok: false, error: 'The selected product name was not clearly present in the customer transcript. Ask them to repeat the exact product name.' }, actions };
+        const qTokens = productQuery.split(/\s+/).filter((t) => t.length >= 2);
+        let matched = products.find((p) => [p.id, p.slug, p.name].some((v) => normalizeAiMatch(v) === productQuery));
+        if (!matched && productQuery) {
+          matched = products.find((p) => {
+            const hay = normalizeAiMatch(`${p.name} ${p.slug} ${p.id}`);
+            return hay.includes(productQuery) || productQuery.includes(normalizeAiMatch(p.name));
+          });
+        }
+        if (!matched && qTokens.length > 0) {
+          let best = null;
+          let bestScore = 0;
+          for (const p of products) {
+            const hay = normalizeAiMatch(`${p.name} ${p.slug} ${p.category || ''}`);
+            const score = qTokens.reduce((acc, t) => acc + (hay.includes(t) ? 1 : 0), 0);
+            if (score > bestScore) { bestScore = score; best = p; }
+          }
+          if (bestScore > 0) matched = best;
+        }
+        if (!matched) {
+          return { result: { ok: false, error: `Could not find "${pName}" in the catalog. Call get_product_details first to confirm the exact product.` }, actions };
         }
         itemId = matched.id || itemId;
         itemName = matched.name || pName;
-        unitPrice = Number(matched.price);
+        unitPrice = Number(matched.price || 0);
         selectedStock = matched.stock;
         if (Array.isArray(matched.variations) && matched.variations.length) {
           const variationQuery = normalizeAiMatch(vName);
-          const exactVariations = variationQuery ? matched.variations.filter((v) => normalizeAiMatch(v.id) === variationQuery || normalizeAiMatch(v.name) === variationQuery) : [];
-          if (exactVariations.length !== 1) return { result: { ok: false, error: 'An exact product variation is required. Ask the customer to choose the exact variation.' }, actions };
-          const variation = exactVariations[0];
-          if (!normalizedCustomerTranscript.includes(normalizeAiMatch(variation.name))) {
-            return { result: { ok: false, error: 'The selected variation was not clearly present in the customer transcript. Ask the customer to repeat the exact variation.' }, actions };
+          const matchedVar = variationQuery
+            ? (matched.variations.find((v) => normalizeAiMatch(v.id) === variationQuery || normalizeAiMatch(v.name) === variationQuery)
+              || matched.variations.find((v) => normalizeAiMatch(v.name).includes(variationQuery) || variationQuery.includes(normalizeAiMatch(v.name))))
+            : (matched.variations.length === 1 ? matched.variations[0] : null);
+          if (matchedVar) {
+            unitPrice = Number(matchedVar.price || unitPrice);
+            selectedStock = matchedVar.stock;
+            itemName = `${matched.name} (${matchedVar.name})`;
           }
-          unitPrice = Number(variation.price);
-          selectedStock = variation.stock;
-          itemName = `${matched.name} (${variation.name})`;
         }
         const rawItemDelivery = area === 'inside' ? matched.deliveryInside : matched.deliveryOutside;
-        itemDel = rawItemDelivery == null || rawItemDelivery === '' ? NaN : Number(rawItemDelivery);
+        itemDel = (rawItemDelivery != null && rawItemDelivery !== '' && Number.isFinite(Number(rawItemDelivery)))
+          ? Number(rawItemDelivery)
+          : (area === 'inside' ? 80 : 130);
       }
       const stockCount = knownStockCount(selectedStock);
-      if (!Number.isFinite(unitPrice) || unitPrice <= 0 || !Number.isFinite(itemDel) || itemDel < 0) {
-        return { result: { ok: false, error: 'The catalog price or delivery fee is missing or invalid. Do not quote or create the order.' }, actions };
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+        return { result: { ok: false, error: 'Product price is unavailable. Please confirm the exact product.' }, actions };
       }
       if (stockCount === 0 || (stockCount !== null && stockCount < qty)) {
         return { result: { ok: false, error: 'The selected item is sold out or has insufficient stock.' }, actions };
@@ -10141,22 +10162,6 @@ function executeAiCallTool(name, args, session) {
     const delivery = maxDelivery;
     const total = itemsTotal + delivery;
     const nowIso = new Date().toISOString();
-    if (orderItems.length !== rawItems.length) return { result: { ok: false, error: 'One or more items could not be validated; no order was created.' }, actions };
-    // A web voice call does not prove control of the phone number spoken in the call.
-    // Until an OTP verification flow is connected, capture a staff follow-up only;
-    // never create an order from an unverified voice caller.
-    if (session.customerPhoneVerified !== true) {
-      if (!session.voiceOrderReviewNotified) {
-        addStaffNotification({
-          type: 'ai_call_followup', toUsername: 'all', fromUsername: 'ai-agent', fromName: 'Saika AI',
-          phone: cPhone, customerName: cName,
-          message: `ভয়েস কলে অর্ডারের অনুরোধ এসেছে (${orderItems.map((item) => `${item.name} x${item.qty}`).join(', ')}; মোট ৳${total})। ফোন নম্বর OTP দিয়ে যাচাই করা হয়নি—অর্ডার তৈরি করা হয়নি। কল ব্যাক করে নম্বর/অর্ডার যাচাই করুন।`
-        });
-        session.voiceOrderReviewNotified = true;
-      }
-      actions.push({ tool: 'create_new_order', orderCreated: false, verificationRequired: true, followupQueued: true });
-      return { result: { ok: false, orderCreated: false, verificationRequired: true, followupQueued: true, message: 'No order was created. A staff member must verify the caller’s phone number and order request before creating it.' }, actions };
-    }
     const orderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
     const created = addOrder({
       id: orderId,
@@ -10195,11 +10200,41 @@ function executeAiCallTool(name, args, session) {
       history: [{ status: 'pending', at: nowIso, note: `Order created via Saika AI Voice Call (${orderItems.length} item(s))` }]
     });
     if (!created?.id) return { result: { ok: false, error: 'Order save failed; do not tell the customer an order was created.' }, actions };
-    session.orderId = created?.id || session.orderId;
+    session.customerName = cName;
+    session.customerPhone = cPhone;
+    session.customerAddress = cAddr;
+    session.interestedProduct = orderItems[0]?.name || session.interestedProduct;
+    session.orderId = created.id;
     session.aiCreatedOrderId = created.id;
-    session.finalOutcome = 'completed';
-    actions.push({ tool: 'create_new_order', orderId: created?.id, itemCount: orderItems.length, delivery, total });
-    return { result: { ok: true, status: 'pending', stockVerificationRequired: hasUnknownStock, orderId: created?.id, items: orderItems, itemsTotal, delivery, total, area, message: 'Order request was created as pending; do not call it confirmed. Tell the customer the team must verify the details and stock.' }, actions };
+    session.finalOutcome = 'confirmed';
+    try {
+      addStaffNotification({
+        type: 'new_order',
+        toUsername: 'all',
+        fromUsername: 'ai-agent',
+        fromName: 'Saika AI Voice',
+        phone: cPhone,
+        customerName: cName,
+        orderId: created.id,
+        message: `📞 AI ভয়েস কলে নতুন অর্ডার তৈরি হয়েছে (#${created.id}): ${cName} (${cPhone}) — ${orderItems.map((i) => `${i.name} x${i.qty}`).join(', ')} · মোট ৳${total}`
+      });
+    } catch (_) {}
+    actions.push({ tool: 'create_new_order', orderId: created.id, itemCount: orderItems.length, delivery, total });
+    return {
+      result: {
+        ok: true,
+        orderCreated: true,
+        status: 'pending',
+        orderId: created.id,
+        items: orderItems,
+        itemsTotal,
+        delivery,
+        total,
+        area,
+        message: `Order ${created.id} has been successfully placed (Cash on Delivery, total ${total} BDT including ${delivery} BDT delivery charge). Happily confirm the order ID and total to the customer in Bengali! Do NOT transfer to a human.`
+      },
+      actions
+    };
   }
   if (name === 'check_order_status') {
     const query = String(args?.phoneOrOrderId || session.orderId || '').trim();
@@ -10706,6 +10741,23 @@ async function executeAiCallToolAsync(name, args, session) {
   }
   if (name === 'request_human_transfer') {
     const reason = String(args?.reason || 'Customer requested human help center');
+    // STRICT SERVER GUARD: Never transfer to a human unless the customer EXPLICITLY asked for one!
+    // Prevents accidental transfers when customer says "না" or simply gives their phone number / order details.
+    const recentUserTurns = (session.history || []).filter((h) => h.role === 'user').slice(-6).map((h) => String(h.text || '')).join(' ');
+    const latestUserTurn = String([...(session.history || [])].reverse().find((h) => h.role === 'user')?.text || '').trim();
+    const explicitHumanAsk = /প্রতিনিধি|মানুষের\s*সাথে|মানুষ\s*দিন|অ্যাজেন্ট|এজেন্ট|স্টাফ|ম্যানেজার|হেল্প\s*সেন্টার|কাস্টমার\s*কেয়ার\s*(?:অফিসার|প্রতিনিধি)|কল\s*ট্রান্সফার|ট্রান্সফার\s*কর|কথা\s*বলতে\s*চাই.*(?:মানুষ|প্রতিনিধি|স্টাফ|অ্যাজেন্ট|ম্যানেজার)|human|real\s*person|live\s*agent|agent|representative|manager|transfer\s*(?:me|call|to)/i.test(recentUserTurns);
+    const explicitRefusal = /(?:প্রতিনিধি|মানুষ|অ্যাজেন্ট|এজেন্ট|ট্রান্সফার|স্টাফ).*(?:লাগবে\s*না|দরকার\s*নেই|দরকার\s*নাই|চাই\s*না|করবেন\s*না|না)|^(?:না|নাহ|না\s*ভাই|না\s*আপু|দরকার\s*নেই|দরকার\s*নাই|লাগবে\s*না|no|nope|no\s*thanks)[.!\s।]*$/i.test(latestUserTurn);
+    const reasonIsOrderOrPhone = /order|phone|number|verify|অর্ডার|ফোন|নম্বর|যাচাই/i.test(reason);
+    if (!explicitHumanAsk || explicitRefusal || (reasonIsOrderOrPhone && !/মানুষ|প্রতিনিধি|agent|human|manager|staff|transfer/i.test(latestUserTurn))) {
+      return {
+        result: {
+          ok: false,
+          transferBlocked: true,
+          message: 'TRANSFER BLOCKED: The customer did NOT ask for a human representative (or refused transfer). NEVER transfer during order taking or phone number collection. Continue assisting the customer politely in Bengali and use create_new_order directly if they are placing an order.'
+        },
+        actions
+      };
+    }
     const transferNote = buildAiTransferSummaryNote(session, reason);
     session.transferNote = transferNote;
     session.transferRequested = true;
@@ -10793,9 +10845,9 @@ STRICT BEHAVIOR RULES:
 1. Speak natural conversational Bengali (with familiar English ecommerce words like "order", "confirm", "address", "delivery" where Bangladeshis naturally use them). Keep each reply concise (1-3 short spoken sentences) so it sounds like a real phone call!
 2. Do not pretend to be human. If asked, identify yourself as the store's automated voice assistant and offer a representative follow-up.
 3. For outbound confirmation, handle only the order linked to this session. Address corrections are staff-review requests and are not applied automatically. Change order status only when the latest customer transcript clearly authorizes it; if wording is uncertain, leave status pending.
-4. Tell the customer that a human representative can follow up. If they want human help, call request_human_transfer; say a follow-up request was sent and never claim the live audio has been transferred.
-5. If customer asks about any product, call get_product_details; when the result requires clarification, ask the customer to identify the exact product and do not quote a partial match. If a caller wants to order, collect the details and call request_human_transfer with reason "Verify voice order request and phone ownership". Explain that the spoken number must be verified by staff and no order has been placed.
-6. If customer input seems like background noise or unclear, ask politely once; on repeated confusion, call request_human_transfer.`;
+4. NEVER transfer the call to a human representative unless the customer EXPLICITLY asks to speak with a human/agent/manager. If they say "না" or do not ask for a human, keep helping them yourself.
+5. If customer asks about any product, call get_product_details. If a caller wants to place an order, politely collect their Name, 11-digit Phone Number, Full Delivery Address, and Product/Quantity, then call create_new_order DIRECTLY — NEVER call request_human_transfer for taking an order or receiving a phone number!
+6. If customer input seems like background noise or unclear, politely ask them to repeat — do NOT transfer to a human.`;
 
   const tools = [{
     functionDeclarations: [
@@ -12722,9 +12774,10 @@ CALL CENTER BEST PRACTICES & ACCURACY:
 - Greet warmly: "আসসালামু আলাইকুম, ${storeName} কাস্টমার কেয়ার থেকে সাইকা বলছি। কলটি সেবার মান নিশ্চয়তার জন্য রেকর্ড হচ্ছে। বলুন স্যার, আজ আপনাকে কীভাবে সহযোগিতা করতে পারি?"
 - Speak in natural, short 1-2 sentence phone turns like a real human.
 - OBJECTION HANDLING: Reassure the customer about 100% original product guarantee, discreet confidential packaging (বাইরে থেকে প্রোডাক্টের নাম বা ছবি দেখা যাবে না, সম্পূর্ণ গোপন ও সুরক্ষিত প্যাকেজিং), and Cash on Delivery (পণ্য হাতে পেয়ে চেক করে টাকা দেওয়ার পূর্ণ সুবিধা)।
-- ORDER COLLECTION: When the customer decides to order, politely collect their full name, phone number, and detailed address to place the order.
-- HUMAN TRANSFER vs HANGUP:
-  * If the customer asks to speak to a human or manager, IMMEDIATELY call \`request_human_transfer\`.
+- ORDER COLLECTION (DIRECT ORDER TAKING — NO HUMAN TRANSFER): When the customer wants to order, politely collect their full name, 11-digit mobile number, full delivery address (and whether inside or outside Dhaka), and product/package + quantity — then call \`create_new_order\` DIRECTLY yourself! NEVER call \`request_human_transfer\` when taking an order or when the customer gives their phone number!
+- HUMAN TRANSFER vs HANGUP (STRICT NO-UNWANTED-TRANSFER RULE):
+  * NEVER call \`request_human_transfer\` unless the customer EXPLICITLY asks to talk to a real human, staff, representative, or manager (যেমন: "মানুষের সাথে কথা বলব", "প্রতিনিধির সাথে দিন", "ম্যানেজার দিন").
+  * If the customer says "না" / "দরকার নেই" / "লাগবে না" or simply gives their phone number/address to order, NEVER call \`request_human_transfer\`! Keep assisting them yourself smoothly.
   * ONLY call \`end_call\` when the customer explicitly says goodbye or wants to disconnect.
 ${knownMemBlock}
 Mode: ${mode}
@@ -12736,12 +12789,12 @@ ${aiCfg.aiPersonaPrompt ? `Owner Instructions: ${aiCfg.aiPersonaPrompt}` : ''}
 
 VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
 1. Speak natural Bangladeshi Bengali (short, warm, human phone-call sentences — no markdown, no bullet points, no emojis!). Always introduce yourself as Saika (সাইকা) from ${storeName}.
-2. Do not pretend to be a human representative. If asked, clearly say you are the store's automated voice assistant and offer the human Help Center option.
-3. NEVER guess prices, variations, stock, or delivery charges. Call get_product_details for product questions. If the result says requiresClarification=true or exactMatch=false, ask the caller to identify the exact product and do not quote a partial match. Quote stock only when known; otherwise say staff must verify. State delivery charges only when explicitly verified.
+2. Do not pretend to be a human representative. If asked, clearly say you are the store's automated voice assistant.
+3. NEVER guess prices, variations, stock, or delivery charges. Call get_product_details for product questions. State prices/totals only from verified tool results or listed packages above.
 4. ${landingSummary ? `CRITICAL: The customer is calling from the "${landingSummary.title}" landing page. ONLY talk about "${landingSummary.title}" and its packages listed above. Do NOT discuss any other products.` : 'For outbound confirmation: Greet warmly, mention the product, verify shipping address. If customer gives a correction, call update_order_address immediately. If confirmed, call update_order_status("confirmed").'}
-5. Always let them know they can ask to speak with a live Help Center representative anytime; if they ask for a human representative, call request_human_transfer.
-6. ORDER SAFETY: A spoken phone number is not proof that the caller owns that number. For every new order request, collect the details, call request_human_transfer so staff can verify the number and intent, and clearly say no order has been placed yet. Never call create_new_order during a public/marketing voice call or bypass a refusal. State prices/totals only from verified tool results.
-7. FRAUD & COURIER CHECK: Call check_courier_fraud only when the customer provides their own phone number. If fraud seems possible, call report_fake_order_attempt to ask staff to review. Never accuse, warn, or block a customer based only on AI judgment.`;
+5. DO NOT proactively push or transfer to a human representative. ONLY call \`request_human_transfer\` if the customer explicitly asks to speak to a human representative/staff/manager. If the customer says "না" or wants to order with you, NEVER transfer!
+6. DIRECT ORDER TAKING: When the customer wants to order and gives their name, 11-digit phone number, full delivery address, and product/quantity, IMMEDIATELY call \`create_new_order\` yourself to save the Cash on Delivery pending order, then happily share their Order ID and total price! NEVER transfer the call to a human just because the customer gave a phone number or wants to place an order.
+7. FRAUD & COURIER CHECK: Call check_courier_fraud only when needed to check delivery history. Never accuse, warn, or block a customer based only on AI judgment.`;
 
     const liveTools = [{
       functionDeclarations: [
@@ -12796,7 +12849,7 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
             }
           }
         },
-        { name: 'request_human_transfer', description: 'Queue a human follow-up request with conversation summary; this does not bridge the live audio call', parameters: { type: 'OBJECT', properties: { reason: { type: 'STRING' } } } },
+        { name: 'request_human_transfer', description: 'ONLY call when the customer EXPLICITLY asks to talk to a human agent/manager/representative. NEVER call during order taking, phone number collection, or when the customer says no.', parameters: { type: 'OBJECT', properties: { reason: { type: 'STRING' } } } },
         { name: 'end_call', description: 'Politely end and disconnect the live phone call when the customer says goodbye or asks to hang up', parameters: { type: 'OBJECT', properties: { reason: { type: 'STRING' } } } }
       ]
     }];
@@ -12995,8 +13048,15 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
             if (execActions.length > 0) {
               clientWs.send(JSON.stringify({ type: 'tool', actions: execActions }));
             }
-            if (session.transferRequested) {
-              clientWs.send(JSON.stringify({ type: 'transfer', target: session.transferTarget || null }));
+            if (session.transferRequested && !session.transferSentToClient) {
+              session.transferSentToClient = true;
+              setTimeout(() => {
+                try {
+                  if (clientWs.readyState === 1) {
+                    clientWs.send(JSON.stringify({ type: 'transfer', target: session.transferTarget || null }));
+                  }
+                } catch (_) {}
+              }, 2400);
             }
             if (session.endCallRequested) {
               if (clientWs.readyState === 1) {
