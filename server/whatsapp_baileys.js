@@ -79,6 +79,7 @@ let downloadMediaMessage = null;
 let DisconnectReason = null;
 let useMultiFileAuthState = null;
 let fetchLatestBaileysVersion = null;
+let fetchLatestWaWebVersion = null;
 let Browsers = null;
 let pino = null;
 let QRCode = null;
@@ -93,6 +94,7 @@ async function loadBaileysModules() {
     DisconnectReason = baileys.DisconnectReason;
     useMultiFileAuthState = baileys.useMultiFileAuthState;
     fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
+    fetchLatestWaWebVersion = baileys.fetchLatestWaWebVersion;
     Browsers = baileys.Browsers;
 
     const pinoPkg = await import('pino');
@@ -250,11 +252,20 @@ export async function startWhatsAppSocket(forceNew = false) {
 
   try {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    let version = [2, 3000, 1015901307];
+    let version = [2, 3000, 1056670190];
     try {
-      const v = await fetchLatestBaileysVersion();
-      if (v?.version) version = v.version;
+      let resolved = null;
+      if (typeof fetchLatestWaWebVersion === 'function') {
+        const waV = await fetchLatestWaWebVersion({}).catch(() => null);
+        if (waV?.version && Array.isArray(waV.version)) resolved = waV.version;
+      }
+      if (!resolved && typeof fetchLatestBaileysVersion === 'function') {
+        const bv = await fetchLatestBaileysVersion().catch(() => null);
+        if (bv?.version && Array.isArray(bv.version)) resolved = bv.version;
+      }
+      if (resolved) version = resolved;
     } catch (_) {}
+    console.log(`[Baileys] Connecting with live WA Web version: ${version.join('.')}`);
 
     sock = makeWASocket({
       version,
