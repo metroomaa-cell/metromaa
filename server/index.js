@@ -8564,8 +8564,85 @@ async function resolveGeoIp(ip, reqHeaders = {}) {
 }
 
 // ---- Visitor Ring, Queue & Telephony Intelligence Endpoints ----
+let lastVisitorCallMeta = null;
+
+async function captureVisitorCallMeta(req, bodyOverride = {}) {
+  const clientIp = (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const body = { ...(req.body || {}), ...bodyOverride };
+  const rawName = String(body.name || '').trim();
+  const rawPhone = String(body.phone || '').trim();
+  const rawAddress = String(body.address || '').trim();
+  const networkType = String(body.networkType || '').trim();
+  const cleanPhone = rawPhone.replace(/\D/g, '').replace(/^88/, '');
+
+  const allOrders = getOrders();
+  let matchedOrder = null;
+  if (cleanPhone.length >= 6) {
+    matchedOrder = allOrders.find((o) => {
+      const oPhone = String(o.customer?.phone || '').replace(/\D/g, '').replace(/^88/, '');
+      return oPhone.endsWith(cleanPhone) || cleanPhone.endsWith(oPhone);
+    });
+  }
+
+  // Save immediate snapshot first so zero race condition occurs while Geo-IP resolves
+  const quickGeo = geoIpCache.get(String(clientIp || '').replace(/^.*:/, '').trim())?.data || {
+    ip: clientIp,
+    city: req.headers['cf-ipcity'] || 'Dhaka',
+    district: '',
+    region: '',
+    country: (req.headers['cf-ipcountry'] || 'BD') === 'BD' ? 'Bangladesh' : String(req.headers['cf-ipcountry']),
+    isp: networkType ? networkType.toUpperCase() : 'Detecting ISP…',
+    locationStr: req.headers['cf-ipcity'] ? `${req.headers['cf-ipcity']}, Bangladesh` : 'Bangladesh'
+  };
+
+  const effectiveName = (rawName && rawName !== 'Visitor' && rawName !== 'Website Visitor') ? rawName : (matchedOrder?.customer?.name || 'Website Visitor');
+  const effectivePhone = rawPhone || matchedOrder?.customer?.phone || 'Guest';
+
+  const baseRing = {
+    id: `vring_${Date.now()}`,
+    name: effectiveName,
+    phone: effectivePhone,
+    ip: clientIp,
+    geo: { ...quickGeo, ...(networkType ? { networkType } : {}) },
+    address: rawAddress || matchedOrder?.customer?.address || quickGeo.locationStr,
+    orderId: matchedOrder?.id || body.orderId || null,
+    order: matchedOrder || null,
+    serialNumber: body.serialNumber || null,
+    note: `🌐 IP: ${clientIp} | 📍 ${quickGeo.locationStr} | 📶 ${quickGeo.isp}${networkType ? ` (${networkType.toUpperCase()})` : ''}`,
+    at: Date.now()
+  };
+
+  recentIncomingVisitorRing = baseRing;
+  lastVisitorCallMeta = baseRing;
+
+  // Enrich full Geo-IP (ISP / Network Provider / District / City)
+  const fullGeo = await resolveGeoIp(clientIp, req.headers);
+  const enrichedGeo = {
+    ...fullGeo,
+    ...(networkType ? { networkType } : {}),
+    isp: fullGeo.isp && fullGeo.isp !== 'Internet'
+      ? (networkType ? `${fullGeo.isp} (${networkType.toUpperCase()})` : fullGeo.isp)
+      : (networkType ? networkType.toUpperCase() : fullGeo.isp)
+  };
+  const enrichedRing = {
+    ...baseRing,
+    geo: enrichedGeo,
+    address: rawAddress || matchedOrder?.customer?.address || fullGeo.locationStr,
+    note: `🌐 IP: ${clientIp} | 📍 ${fullGeo.locationStr} | 📶 ${enrichedGeo.isp}`,
+    at: Date.now()
+  };
+
+  if (recentIncomingVisitorRing && recentIncomingVisitorRing.id === baseRing.id) {
+    recentIncomingVisitorRing = enrichedRing;
+  }
+  if (lastVisitorCallMeta && lastVisitorCallMeta.id === baseRing.id) {
+    lastVisitorCallMeta = enrichedRing;
+  }
+  return enrichedRing;
+}
+
 app.get('/api/calls/incoming-ping', adminAuth, (req, res) => {
-  if (recentIncomingVisitorRing && (Date.now() - recentIncomingVisitorRing.at) < 45000) {
+  if (recentIncomingVisitorRing && (Date.now() - recentIncomingVisitorRing.at) < 90000) {
     return res.json({ ok: true, ring: recentIncomingVisitorRing });
   }
   res.json({ ok: true, ring: null });
@@ -8573,43 +8650,8 @@ app.get('/api/calls/incoming-ping', adminAuth, (req, res) => {
 
 app.post('/api/calls/visitor-ring', async (req, res) => {
   try {
-    const clientIp = (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-    const geo = await resolveGeoIp(clientIp, req.headers);
-
-    const rawName = String(req.body?.name || '').trim();
-    const rawPhone = String(req.body?.phone || '').trim();
-    const rawAddress = String(req.body?.address || '').trim();
-    const cleanPhone = rawPhone.replace(/\D/g, '').replace(/^88/, '');
-
-    // Match with existing orders to get customer history & courier trust score
-    const allOrders = getOrders();
-    let matchedOrder = null;
-    if (cleanPhone.length >= 6) {
-      matchedOrder = allOrders.find((o) => {
-        const oPhone = String(o.customer?.phone || '').replace(/\D/g, '').replace(/^88/, '');
-        return oPhone.endsWith(cleanPhone) || cleanPhone.endsWith(oPhone);
-      });
-    }
-
-    const effectiveName = (rawName && rawName !== 'Visitor' && rawName !== 'Website Visitor') ? rawName : (matchedOrder?.customer?.name || 'Website Visitor');
-    const effectivePhone = rawPhone || matchedOrder?.customer?.phone || 'Guest';
-    const effectiveAddress = rawAddress || matchedOrder?.customer?.address || geo.locationStr;
-
-    recentIncomingVisitorRing = {
-      id: `vring_${Date.now()}`,
-      name: effectiveName,
-      phone: effectivePhone,
-      ip: clientIp,
-      geo,
-      address: effectiveAddress,
-      orderId: matchedOrder?.id || req.body?.orderId || null,
-      order: matchedOrder || null,
-      serialNumber: req.body?.serialNumber || null,
-      note: `🌐 IP: ${clientIp} | 📍 ${geo.locationStr} | 📶 ${geo.isp}`,
-      at: Date.now()
-    };
-
-    res.json({ ok: true, ring: recentIncomingVisitorRing });
+    const ring = await captureVisitorCallMeta(req);
+    res.json({ ok: true, ring });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -8630,9 +8672,11 @@ app.post('/api/calls/visitor-missed', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/calls/queue/join', (_req, res) => {
+app.post('/api/calls/queue/join', async (req, res) => {
   const ticketId = 'tkt_' + Date.now().toString(36);
   const serialNumber = String(Math.floor(100 + Math.random() * 900));
+  // Pre-capture visitor IP, ISP & Location BEFORE JsSIP even starts dialing!
+  captureVisitorCallMeta(req, { serialNumber }).catch(() => {});
   res.json({ ok: true, ticketId, serialNumber, aheadCount: 0 });
 });
 
@@ -8644,11 +8688,14 @@ app.get('/api/calls/lookup', adminAuth, async (req, res) => {
   try {
     const rawPhone = String(req.query.phone || '').trim();
     const cleanPhone = rawPhone.replace(/\D/g, '').replace(/^88/, '');
-    const clientIp = (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-    const geo = await resolveGeoIp(clientIp, req.headers);
 
-    let matchedOrder = null;
-    if (cleanPhone.length >= 6) {
+    // Use the ACTUAL visitor's captured IP & Geo-IP (never the admin's own IP!)
+    const activeVisitor = (recentIncomingVisitorRing && (Date.now() - recentIncomingVisitorRing.at) < 180000)
+      ? recentIncomingVisitorRing
+      : ((lastVisitorCallMeta && (Date.now() - lastVisitorCallMeta.at) < 300000) ? lastVisitorCallMeta : null);
+
+    let matchedOrder = activeVisitor?.order || null;
+    if (!matchedOrder && cleanPhone.length >= 6) {
       const allOrders = getOrders();
       matchedOrder = allOrders.find((o) => {
         const oPhone = String(o.customer?.phone || '').replace(/\D/g, '').replace(/^88/, '');
@@ -8656,21 +8703,28 @@ app.get('/api/calls/lookup', adminAuth, async (req, res) => {
       });
     }
 
+    const visitorIp = activeVisitor?.ip || '';
+    const visitorGeo = activeVisitor?.geo || null;
+    const visitorAddress = matchedOrder?.customer?.address || activeVisitor?.address || visitorGeo?.locationStr || '';
+
     if (matchedOrder) {
       return res.json({
         found: true,
         order: matchedOrder,
-        ip: clientIp,
-        geo,
-        address: matchedOrder.customer?.address || geo.locationStr
+        ip: visitorIp,
+        geo: visitorGeo,
+        address: visitorAddress,
+        note: activeVisitor?.note || ''
       });
     }
 
     res.json({
-      found: false,
-      ip: clientIp,
-      geo,
-      address: geo.locationStr
+      found: !!activeVisitor,
+      ip: visitorIp,
+      geo: visitorGeo,
+      address: visitorAddress,
+      note: activeVisitor?.note || '',
+      visitorName: activeVisitor?.name || ''
     });
   } catch (e) {
     res.status(500).json({ error: e.message });

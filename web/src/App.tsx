@@ -1628,10 +1628,17 @@ function SmartWhatsAppChat() {
     setCallSecs(0);
     setHumanAudioMode('speaker');
     try {
+      const conn: any = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
+      const netType = conn ? (conn.type && conn.type !== 'unknown' ? conn.type : conn.effectiveType || '') : '';
+      let earlyAddr = '';
+      try {
+        const addrEl = document.querySelector('textarea[name="address"], input[name="address"], textarea[placeholder*="ঠিকানা"], input[placeholder*="ঠিকানা"]') as HTMLInputElement;
+        if (addrEl?.value) earlyAddr = addrEl.value.trim();
+      } catch (_) {}
       const qRes = await fetch('/api/calls/queue/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim(), dept: callDept })
+        body: JSON.stringify({ name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim(), address: earlyAddr, dept: callDept, networkType: netType })
       }).then((r) => r.json()).catch(() => null);
       if (qRes?.ticketId) {
         callQueueRef.current = qRes;
@@ -1689,6 +1696,8 @@ function SmartWhatsAppChat() {
           if (addrEl?.value) draftAddr = addrEl.value.trim();
         } catch (_) {}
 
+        const conn2: any = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
+        const netType2 = conn2 ? (conn2.type && conn2.type !== 'unknown' ? conn2.type : conn2.effectiveType || '') : '';
         fetch('/api/calls/visitor-ring', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1697,6 +1706,7 @@ function SmartWhatsAppChat() {
             phone: draftPh,
             address: draftAddr,
             dept: callDept,
+            networkType: netType2,
             serialNumber: callQueueRef.current?.serialNumber || null
           })
         }).catch(() => {});

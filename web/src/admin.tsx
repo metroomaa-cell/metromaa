@@ -30290,13 +30290,11 @@ function WebCallDialer() {
     ringIntervalRef.current = setInterval(playBurst, 2200);
   };
 
-  // Lookup customer & latest order by incoming phone number (fast server lookup)
+  // Lookup customer, latest order & live visitor IP/ISP/Location (works for both phone numbers and Guest/Visitor calls!)
   const lookupCallerOrder = async (rawPhone: string): Promise<AdminIPCallTarget> => {
-    const clean = String(rawPhone || '').replace(/\D/g, '').replace(/^88/, '');
     const fallback: AdminIPCallTarget = { phone: rawPhone || 'Unknown', name: 'Incoming Caller' };
-    if (!clean || clean.length < 6) return fallback;
     try {
-      const data = await aFetch('/calls/lookup?phone=' + encodeURIComponent(rawPhone)).then((r) => r.json());
+      const data = await aFetch('/calls/lookup?phone=' + encodeURIComponent(rawPhone || '')).then((r) => r.json());
       if (data && data.found && data.order) {
         const matched = data.order;
         return {
@@ -30307,16 +30305,18 @@ function WebCallDialer() {
           product: matched.items?.[0]?.name || matched.items?.[0]?.title || '',
           address: data.address || matched.customer?.address || '',
           ip: data.ip || '',
-          geo: data.geo || null
+          geo: data.geo || null,
+          ...(data.note ? { note: data.note } : {})
         };
       }
       if (data && (data.ip || data.geo || data.address)) {
         return {
           phone: rawPhone || 'Unknown',
-          name: 'Incoming Caller',
+          name: data.visitorName && data.visitorName !== 'Website Visitor' ? data.visitorName : 'Incoming Caller',
           ip: data.ip || '',
           geo: data.geo || null,
-          address: data.address || ''
+          address: data.address || '',
+          ...(data.note ? { note: data.note } : {})
         };
       }
     } catch (_) {}
@@ -30525,6 +30525,24 @@ function WebCallDialer() {
               callerInfo.name = dispName.replace(/\s*\([^)]+\)\s*/, '').trim() || dispName;
             }
             setTarget(callerInfo);
+
+            // Follow-up enrichment after 1s in case Geo-IP ISP finished resolving right after INVITE arrived
+            if (!callerInfo.ip || !callerInfo.geo?.isp || /Detecting/i.test(callerInfo.geo.isp)) {
+              setTimeout(async () => {
+                try {
+                  const late = await lookupCallerOrder(callerRaw);
+                  if (late.ip || late.geo) {
+                    setTarget((prev) => prev ? ({
+                      ...prev,
+                      ip: late.ip || prev.ip,
+                      geo: late.geo || prev.geo,
+                      address: prev.address || late.address,
+                      note: late.note || prev.note
+                    }) : prev);
+                  }
+                } catch (_) {}
+              }, 1000);
+            }
           } catch (_) {}
 
           const logMissedIfUnanswered = () => {
