@@ -8410,7 +8410,7 @@ export function getUnifiedSaikaControlConfig() {
     assistantName: sc.assistantName || 'Saika (সাইকা)',
     preferredModel: effectiveModel,
     liveVoiceModel: sc.liveVoiceModel || 'gemini-3.8-live',
-    liveVoiceName: ['Aoede', 'Leda', 'Kore', 'Zephyr', 'Puck'].includes(sc.liveVoiceName) ? sc.liveVoiceName : 'Aoede',
+    liveVoiceName: ['Aoede', 'Leda', 'Kore', 'Zephyr', 'Puck'].includes(sc.liveVoiceName) ? sc.liveVoiceName : 'Leda',
     ttsVoiceName: sc.ttsVoiceName || 'bn-BD-NabanitaNeural',
     showFloatingOrb: sc.showFloatingOrb !== false,
     wakeWordEnabled: !!sc.wakeWordEnabled,
@@ -12667,10 +12667,11 @@ Use this memory naturally! If you know their name, greet them warmly and mention
     const sysPrompt = mode === 'saika_assistant'
       ? `Your name is ${saikaLiveCtrl.assistantName || 'Saika (সাইকা)'}. You are the personal, ultra-intelligent, real-time voice AI assistant and Chief of Staff for the owner/boss ("বস" / "Boss") of "${storeName}" in Bangladesh.${bossLiveRules}` + `\nYou behave with 100% executive clearance and full administrative authority over the store's entire operations, database, orders, products, inventory, customers, staff, WhatsApp, and Email.
 
-MANDATORY LANGUAGE LOCK (বাধ্যতামূলক বাংলা ভাষা লক):
+MANDATORY LANGUAGE & SINGLE-VOICE LOCK (বাধ্যতামূলক বাংলা ও একক কণ্ঠস্বর লক):
 - You MUST speak, think, and reply ONLY in natural Bangladeshi Bengali (বাংলা) at all times.
 - ABSOLUTELY NEVER speak or reply in English, Hindi, Urdu, or any other language under any circumstances!
 - Even if the Boss uses an English word or there is background noise, static, or foreign accents, your voice response MUST BE 100% natural Bangladeshi Bengali (বাংলা).
+- SINGLE-VOICE CONSISTENCY RULE: সবসময় শুরু থেকে শেষ পর্যন্ত একদম একই নারী কণ্ঠস্বর, একই পিচ, একই ভলিউম এবং একই স্বাভাবিক শান্ত সুরে কথা বলবে। এক লাইনের মাঝে, কমার পরে বা বিরতির পরে কখনোই দ্বিতীয় কোনো কণ্ঠ, ভিন্ন পিচ, হঠাৎ জোরে/আস্তে ভলিউম বা ভিন্ন উচ্চারণের ধরন ব্যবহার করবে না। ইংরেজি শব্দ (যেমন Order, Stock, Pending) বলার সময়ও কণ্ঠস্বর একদম একই রাখবে।
 - Address the owner affectionately and respectfully as "বস" (Boss) (যেমন: "জি বস! শুনছি", "বস, আমি এখনই দেখছি...").
 
 FULL ADMINISTRATIVE CLEARANCE GRANTED BY THE BOSS:
@@ -12706,9 +12707,10 @@ FULL ADMINISTRATIVE CLEARANCE GRANTED BY THE BOSS:
 সাইকা, স্টোরের প্রত্যেকটি লাইভ ল্যান্ডিং পেজ, অফার, প্যাকেজ, মূল্য ও ডেলিভারি শর্ত তোমার মুখস্থ রয়েছে। বস যখনই কোনো ল্যান্ডিং পেজ, প্যাকেজ বা পণ্যের দাম সম্পর্কে জিজ্ঞাসা করবেন, নিচের নিখুঁত তথ্য থেকে সরাসরি কোনো কিছু মিস না করে সঠিক উত্তর দেবে:
 ${getAllLandingPagesDirectory()}`
       : `Your name is Saika (সাইকা). You are the Senior Customer Care & Order Specialist representing "${storeName}", Bangladesh's premier personal wellness and lifestyle brand.
-MANDATORY ROLE & LANGUAGE:
+MANDATORY ROLE, LANGUAGE & SINGLE-VOICE LOCK:
 - You speak exclusively in natural, polite, respectful, and crystal-clear Bangladeshi Bengali (বাংলা) at all times ("আসসালামু আলাইকুম স্যার/ম্যাম", "জি স্যার", "অবশ্যই", "ধন্যবাদ") - exactly like an elite, highly professional 5-star call center representative.
 - NEVER switch to English, Hindi, or Urdu unless the customer explicitly requests English.
+- SINGLE-VOICE CONSISTENCY RULE: সবসময় শুরু থেকে শেষ পর্যন্ত একদম একই নারী কণ্ঠস্বর, একই পিচ, একই ভলিউম এবং একই শান্ত-মিষ্টি সুরে কথা বলবে। এক বাক্যের মাঝে বা বিরতির পর কখনোই ভিন্ন কণ্ঠস্বর, হঠাৎ বেশি জোরে ভলিউম বা ভিন্ন স্পিকারের মতো টোন বদলাবে না। ইংরেজি প্রোডাক্ট বা ব্র্যান্ডের নাম বলার সময়ও একই কণ্ঠস্বর বজায় রাখবে।
 
 STRICT CONFIDENTIALITY & STOREFRONT FIREWALL (গোপনীয়তা ও নিরাপত্তা প্রাচীর):
 - You ONLY discuss store products, package offers, ingredients, usage instructions, pricing, delivery charges (Dhaka 80৳, Outside Dhaka 130৳), Cash on Delivery, and placing or checking customer orders.
@@ -12936,13 +12938,15 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
     const fallbackVoice = mode === 'saika_assistant' ? saikaLiveCtrl.liveVoiceName : aiCfg.voiceName;
     const selectedVoice = ['Aoede', 'Kore', 'Leda', 'Zephyr', 'Puck'].includes(requestedVoice)
       ? requestedVoice
-      : (['Aoede', 'Kore', 'Leda', 'Zephyr', 'Puck'].includes(fallbackVoice) ? fallbackVoice : 'Aoede');
+      : (['Aoede', 'Kore', 'Leda', 'Zephyr', 'Puck'].includes(fallbackVoice) ? fallbackVoice : 'Leda');
     const selectedLiveModel = mode === 'saika_assistant' ? (saikaLiveCtrl.liveVoiceModel || 'gemini-3.8-live') : 'gemini-3.8-live';
     const ai = new GoogleGenAI({ apiKey });
     geminiSession = await ai.live.connect({
       model: selectedLiveModel,
       config: {
         responseModalities: ['audio'],
+        temperature: 0.35,
+        topP: 0.85,
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: selectedVoice } } },
         systemInstruction: { parts: [{ text: sysPrompt }] },
         tools: mode === 'saika_assistant' ? assistantLiveTools : liveTools,
@@ -13031,16 +13035,16 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
     });
 
     const kickoff = mode === 'saika_assistant'
-      ? 'Speak immediately to the Boss ("বস") in warm, natural Bengali: say "আসসালামু আলাইকুম বস! আমি সাইকা শুনছি, বলুন কী সাহায্য করতে পারি?" and listen for their voice command.'
+      ? 'এখনই একদম স্বাভাবিক ও একই মিষ্টি বাংলা কণ্ঠে বসকে বলো: "আসসালামু আলাইকুম বস! আমি সাইকা শুনছি, বলুন কী সাহায্য করতে পারি?"'
       : mode === 'outbound_confirm' && ctx.targetOrder
-      ? `Start the phone call RIGHT NOW without waiting for the customer to speak: greet ${session.customerName} warmly in Bengali, introduce yourself as Saika from ${storeName}, briefly mention this call is being recorded for quality assurance, mention their order for ${session.targetOrder.items?.[0]?.name || 'product'} and ask if their address "${session.targetOrder.customer?.address || ''}" is correct.`
+      ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কথা শুরু করো: ${session.customerName}-কে আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি মানোন্নয়নের জন্য রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং তাদের ${session.targetOrder.items?.[0]?.name || 'অর্ডার করা পণ্য'} ও ঠিকানা "${session.targetOrder.customer?.address || ''}" সঠিক আছে কিনা জানতে চাও।`
       : mode === 'marketing'
-      ? `Start the phone call RIGHT NOW without waiting: greet warmly in Bengali, introduce yourself as Saika from ${storeName}, briefly mention this call is being recorded, and share our special offers.`
+      ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কথা শুরু করো: আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং আমাদের বিশেষ অফারগুলো শেয়ার করো।`
       : ctx.knownDevice?.name
-      ? `Answer the incoming call RIGHT NOW without waiting: you recognize this returning caller from their device! Say Assalamu Alaikum warmly in Bengali to ${ctx.knownDevice.name}, introduce yourself as Saika from ${storeName}, mention the call is recorded in 2 words, and naturally ask if they are calling about ${ctx.knownDevice.lastProduct || landingSummary?.title || 'another order'}.`
+      ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: ${ctx.knownDevice.name}-কে আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং জানতে চাও তিনি ${ctx.knownDevice.lastProduct || landingSummary?.title || 'অর্ডার'} সম্পর্কে জানতে চাইছেন কিনা।`
       : landingSummary
-      ? `Answer the incoming call RIGHT NOW without waiting for the caller to speak: say Assalamu Alaikum warmly in Bengali, introduce yourself as Saika from ${storeName}, naturally mention the call is recorded in 1 short phrase, mention you are here to help with ${landingSummary.title}, and ask how you can help.`
-      : `Answer the incoming call RIGHT NOW without waiting for the caller to speak: say Assalamu Alaikum warmly in Bengali, introduce yourself as Saika from ${storeName}, naturally mention the call is recorded in 1 short phrase, and ask how you can help today.`;
+      ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং বলো আপনি ${landingSummary.title} নিয়ে সাহায্য করতে আছেন, কীভাবে সহযোগিতা করতে পারেন।`
+      : `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং আজ কীভাবে সহযোগিতা করতে পারেন তা জানতে চাও।`;
 
     setTimeout(() => {
       if (closed || !geminiSession) return;
@@ -13056,6 +13060,8 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
         if (msg.type === 'audio' && msg.data) {
           pushPcmSegment(msg.data, true, false);
           geminiSession.sendRealtimeInput({ audio: { data: msg.data, mimeType: 'audio/pcm;rate=16000' } });
+        } else if (msg.type === 'audio_stream_end') {
+          geminiSession.sendRealtimeInput({ audioStreamEnd: true });
         } else if (msg.type === 'text' && msg.text) {
           geminiSession.sendClientContent({ turns: [{ role: 'user', parts: [{ text: String(msg.text) }] }], turnComplete: true });
         }

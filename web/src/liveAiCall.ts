@@ -57,14 +57,13 @@ export class LiveAiCallClient {
       }
     } catch (_) {}
     try {
-      const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-      if (Ctx && !this.keepAliveAudio) {
-        const ctx = this.playCtx || new Ctx();
-        if (!this.playCtx) this.playCtx = ctx;
+      this.ensureOutputPipeline();
+      const ctx = this.playCtx;
+      if (ctx && !this.keepAliveAudio) {
         const dest = ctx.createMediaStreamDestination();
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        gain.gain.value = 0.0001;
+        gain.gain.value = 0.00001;
         osc.connect(gain);
         gain.connect(dest);
         osc.start();
@@ -186,6 +185,7 @@ export class LiveAiCallClient {
       this.outputAudioEl = null;
     }
     this.outputStreamDest = null;
+    this.usingStreamSink = false;
     this.voiceFilter = null;
     if (this.playCtx) { try { this.playCtx.close(); } catch (_) {} this.playCtx = null; this.outputGain = null; }
     try {
@@ -201,7 +201,27 @@ export class LiveAiCallClient {
   private voiceFilter: BiquadFilterNode | null = null;
   private outputStreamDest: MediaStreamAudioDestinationNode | null = null;
   private outputAudioEl: HTMLAudioElement | null = null;
+  private usingStreamSink = false;
   private audioMode: 'speaker' | 'earpiece' = 'speaker';
+
+  private switchToDirectDestination() {
+    if (!this.playCtx || !this.voiceFilter) return;
+    try {
+      if (this.outputStreamDest) {
+        try { this.voiceFilter.disconnect(this.outputStreamDest); } catch (_) {}
+      }
+    } catch (_) {}
+    if (this.outputAudioEl) {
+      try { this.outputAudioEl.pause(); this.outputAudioEl.srcObject = null; this.outputAudioEl.remove(); } catch (_) {}
+      this.outputAudioEl = null;
+    }
+    this.outputStreamDest = null;
+    this.usingStreamSink = false;
+    try {
+      this.voiceFilter.disconnect();
+      this.voiceFilter.connect(this.playCtx.destination);
+    } catch (_) {}
+  }
 
   private ensureOutputPipeline() {
     try {
@@ -229,7 +249,7 @@ export class LiveAiCallClient {
 
       this.outputGain.connect(this.voiceFilter);
 
-      // Route through MediaStreamAudioDestinationNode -> <audio> element for proper call-stream & setSinkId support
+      // Route through a SINGLE exclusive sink (never both MediaStream <audio> and ctx.destination simultaneously)
       if (typeof this.playCtx.createMediaStreamDestination === 'function') {
         try {
           this.outputStreamDest = this.playCtx.createMediaStreamDestination();
@@ -243,15 +263,17 @@ export class LiveAiCallClient {
           audioEl.srcObject = this.outputStreamDest.stream;
           audioEl.style.display = 'none';
           document.body.appendChild(audioEl);
-          audioEl.play().catch(() => {
-            // Fallback to direct destination if autoplay on dynamic audio element is blocked
-            try { this.voiceFilter?.connect(this.playCtx!.destination); } catch (_) {}
-          });
           this.outputAudioEl = audioEl;
+          this.usingStreamSink = true;
+          audioEl.play().catch(() => {
+            // Strictly tear down stream sink before switching to direct destination so dual playback can never occur
+            this.switchToDirectDestination();
+          });
         } catch (_) {
-          this.voiceFilter.connect(this.playCtx.destination);
+          this.switchToDirectDestination();
         }
       } else {
+        this.usingStreamSink = false;
         this.voiceFilter.connect(this.playCtx.destination);
       }
     }
@@ -310,7 +332,7 @@ export class LiveAiCallClient {
       }
     } catch (_) {}
 
-    if (this.outputAudioEl && this.outputAudioEl.paused) {
+    if (this.usingStreamSink && this.outputAudioEl && this.outputAudioEl.paused) {
       this.outputAudioEl.play().catch(() => {});
     }
 
@@ -340,7 +362,7 @@ export class LiveAiCallClient {
       src.buffer = buf;
       src.connect(this.outputGain || this.playCtx.destination);
       const now = this.playCtx.currentTime;
-      const startAt = Math.max(now + 0.02, this.nextPlayTime);
+      const startAt = this.nextPlayTime > now + 0.005 ? this.nextPlayTime : now + 0.035;
       src.start(startAt);
       this.nextPlayTime = startAt + buf.duration;
       this.activeSources.push(src);
@@ -569,9 +591,12 @@ export class LiveAiCallClient {
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       this.processor = proc;
 
-      // Smart Voice Activity Noise Gate: Prevents room ambient hiss / breathing from triggering Gemini
+      // Smart Voice Activity Noise Gate + Echo Bleed Guard:
+      // Prevents room ambient hiss and loudspeaker bleed from feeding AI's own voice back into Gemini (which causes voice-timbre drift)
       let speechHangover = 0;
-      const NOISE_GATE_THRESHOLD = 0.014;
+      let wasStreamingSpeech = false;
+      const NOISE_GATE_IDLE = 0.015;
+      const NOISE_GATE_WHILE_AI_SPEAKS = 0.055;
 
       proc.onaudioprocess = (e) => {
         if (this.closed || this.muted || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
@@ -586,24 +611,36 @@ export class LiveAiCallClient {
 
         this.cb.onVolume?.(peak);
 
-        if (peak >= NOISE_GATE_THRESHOLD) {
+        const aiCurrentlySpeaking = this.activeSources.length > 0;
+        const threshold = aiCurrentlySpeaking ? NOISE_GATE_WHILE_AI_SPEAKS : NOISE_GATE_IDLE;
+
+        if (peak >= threshold) {
           // Voice active: hold gate open for ~600ms (~7 frames) so words aren't truncated
           speechHangover = 7;
         } else if (speechHangover > 0) {
           speechHangover--;
         }
 
-        // Only stream audio when voice is active or within hangover
+        // Only stream audio when voice is active or within hangover; signal audioStreamEnd cleanly on silence
         if (speechHangover > 0) {
+          wasStreamingSpeech = true;
           const b64 = this.downsampleTo16kBase64(ch, ctx.sampleRate);
           this.ws.send(JSON.stringify({ type: 'audio', data: b64 }));
+        } else if (wasStreamingSpeech) {
+          wasStreamingSpeech = false;
+          try { this.ws.send(JSON.stringify({ type: 'audio_stream_end' })); } catch (_) {}
         }
       };
+
+      // Route ScriptProcessor through a silent GainNode(0) so mic audio can NEVER leak to speakers
+      const silentSink = ctx.createGain();
+      silentSink.gain.value = 0;
 
       src.connect(hpFilter);
       hpFilter.connect(compressor);
       compressor.connect(proc);
-      proc.connect(ctx.destination);
+      proc.connect(silentSink);
+      silentSink.connect(ctx.destination);
     } catch (_) {}
   }
 

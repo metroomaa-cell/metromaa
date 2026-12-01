@@ -340,7 +340,7 @@ export function SecrateAiAssistant() {
 
   // Bengali Best Human Voice (Gemini Live Call Center Tech)
   const [selectedLiveVoice, setSelectedLiveVoice] = useState<'Aoede' | 'Leda' | 'Kore' | 'Zephyr' | 'Puck'>(() => {
-    try { return (localStorage.getItem('saika_live_voice') as any) || 'Aoede'; } catch { return 'Aoede'; }
+    try { return (localStorage.getItem('saika_live_voice') as any) || 'Leda'; } catch { return 'Leda'; }
   });
   const [micPermissionGranted, setMicPermissionGranted] = useState(false);
   const [latestLiveRole, setLatestLiveRole] = useState<'user' | 'ai' | null>(null);
@@ -460,6 +460,7 @@ export function SecrateAiAssistant() {
       const client = new LiveAiCallClient({
         onStatus: (st) => {
           if (st === 'connected') {
+            stopSpeaking();
             isLiveConnectedRef.current = true;
             liveConnectingRef.current = false;
             setIsLiveConnected(true);
@@ -474,6 +475,7 @@ export function SecrateAiAssistant() {
         },
         onTranscript: (role, text) => {
           if (!text) return;
+          if (role === 'ai') stopSpeaking();
           setLatestLiveRole(role === 'ai' ? 'ai' : 'user');
           setLatestLiveText(text);
           setMessages((prev) => {
@@ -494,7 +496,7 @@ export function SecrateAiAssistant() {
         },
         onVolume: (lvl) => {
           setMicVolume(lvl);
-          if (lvl > 0.022 && isSpeaking) {
+          if (lvl > 0.022 && audioPlayerRef.current && !audioPlayerRef.current.paused) {
             stopSpeaking();
           }
         }
@@ -507,7 +509,7 @@ export function SecrateAiAssistant() {
       setIsLiveConnected(false);
       setLiveConnecting(false);
     }
-  }, [stopLiveAssistant, selectedLiveVoice, isSpeaking, stopSpeaking]);
+  }, [stopLiveAssistant, selectedLiveVoice, stopSpeaking]);
 
   // Auto-connect to Live Voice Assistant when drawer opens; immediately release mic when closed
   useEffect(() => {
@@ -524,7 +526,7 @@ export function SecrateAiAssistant() {
 
   // Ultra-Realistic Human Neural Female Voice Synthesizer (Fallback only when Live is not active)
   const speakText = useCallback(async (text: string) => {
-    if (voiceMuted || isLiveConnected || liveConnecting || typeof window === 'undefined') return;
+    if (voiceMuted || isLiveConnectedRef.current || liveConnectingRef.current || typeof window === 'undefined') return;
     const clean = String(text || '')
       .replace(/[*#_`~>•]/g, ' ')
       .replace(/৳\s*(\d+)/g, '$1 টাকা ')
@@ -688,7 +690,8 @@ export function SecrateAiAssistant() {
     if (!text || asking) return;
 
     // When Live Voice is connected, ALWAYS route through Gemini Live for 100% identical sweet call-center voice!
-    if (isLiveConnected && liveClientRef.current) {
+    if (isLiveConnectedRef.current && liveClientRef.current) {
+      setInputText('');
       liveClientRef.current.sendText(text);
       return;
     }
