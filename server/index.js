@@ -9016,31 +9016,30 @@ STRICT RULES:
       }
       contents.push({ role: 'user', parts: userParts });
 
-      // Use thinkingBudget: 0 on 2.5-flash for ultra-fast ~1s replies & zero token waste
+      // Benchmark-verified fastest active models: gemini-3.5-flash-lite (~1.4s) first!
       const models = [
-        { name: 'gemini-2.5-flash', disableThinking: true },
-        { name: 'gemini-2.5-flash-lite', disableThinking: false },
-        { name: 'gemini-3.8-flash', disableThinking: false }
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-3.6-flash',
+        'gemini-3.8-flash'
       ];
 
-      for (const m of models) {
+      for (const modelName of models) {
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 9000);
-          const genConfig = {
-            temperature: 0.45,
-            maxOutputTokens: 1024,
-            responseMimeType: 'application/json',
-            ...(m.disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {})
-          };
-          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m.name}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          const timer = setTimeout(() => controller.abort(), 8500);
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: sysPrompt }] },
               contents,
-              generationConfig: genConfig
+              generationConfig: {
+                temperature: 0.45,
+                maxOutputTokens: 1024,
+                responseMimeType: 'application/json'
+              }
             })
           });
           clearTimeout(timer);
