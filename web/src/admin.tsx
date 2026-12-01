@@ -2443,12 +2443,35 @@ export function Admin() {
     window.addEventListener('admin-landings-updated', loadLandingMenu);
     return () => { active = false; window.removeEventListener('admin-landings-updated', loadLandingMenu); };
   }, [authed]);
+  const [orderCounts, setOrderCounts] = useState({
+    pending: 0,
+    incomplete: 0,
+    readyToShip: 0,
+    shipped: 0,
+    issues: 0,
+    delivered: 0,
+    returnExchange: 0,
+    cancelled: 0,
+  });
   useEffect(() => {
     if (!authed) return;
     const beep = () => { try { const a = new (window.AudioContext || (window as any).webkitAudioContext)(); const o = a.createOscillator(); const g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = 0.08; o.start(); o.frequency.setValueAtTime(660, a.currentTime + 0.12); o.stop(a.currentTime + 0.24); } catch {} };
     const check = () => aFetch('/orders').then((r) => (r.ok ? r.json() : null)).then((o) => {
-      if (!o) return; const n = o.length;
+      if (!Array.isArray(o)) return; const n = o.length;
       setOrderTotal(n);
+      let pending = 0, incomplete = 0, readyToShip = 0, shipped = 0, issues = 0, delivered = 0, returnExchange = 0, cancelled = 0;
+      for (const ord of o) {
+        const st = String(ord?.status || '').toLowerCase();
+        if (st === 'pending') pending++;
+        else if (st === 'incomplete') incomplete++;
+        else if (['approved', 'confirmed'].includes(st) && !ord?.courier?.consignment) readyToShip++;
+        else if (st === 'shipped') shipped++;
+        else if (st === 'delivered') delivered++;
+        else if (st === 'cancelled') cancelled++;
+        if (st === 'hold' || isCourierHoldOrderGlobal(ord)) issues++;
+        if (st === 'return' || ord?.isExchange || ord?.exchangeStatus === 'exchange_in_progress') returnExchange++;
+      }
+      setOrderCounts({ pending, incomplete, readyToShip, shipped, issues, delivered, returnExchange, cancelled });
       if (prevTotal.current === null) setLastSeen((ls) => (ls === null ? n : ls));
       else if (n > prevTotal.current) { beep(); if (document.title.indexOf('🔴') < 0) document.title = `🔴 new order — ${store} Admin`; }
       prevTotal.current = n;
@@ -3245,12 +3268,19 @@ export function Admin() {
               <path d="m9 14 2 2 4-4" />
             </svg>,
             [
-              { id: 'orders', label: 'Order List', badge: newOrders, action: () => navigateOrders('Order List') },
-              { id: 'orders', label: 'Orders Dashboard', action: () => navigateOrders('Orders Dashboard', 'confirmed') },
-              { id: 'orders', label: 'Preorders', action: () => navigateOrders('Preorders', 'pending') },
+              { id: 'orders', label: 'Create New Order', action: () => { setShowGlobalCreateOrder(true); setMobileMenuOpen(false); } },
+              { id: 'orders', label: 'Order List', badge: newOrders, action: () => navigateOrders('Order List', 'all') },
+              { id: 'orders', label: 'Pending Orders', badge: orderCounts.pending, action: () => navigateOrders('Pending Orders', 'pending') },
+              { id: 'orders', label: 'Incomplete Orders', badge: orderCounts.incomplete, action: () => navigateOrders('Incomplete Orders', 'incomplete') },
+              { id: 'orders', label: 'Ready To Ship', badge: orderCounts.readyToShip, action: () => navigateOrders('Ready To Ship', 'ready_to_ship') },
+              { id: 'orders', label: 'Shipped / In Courier', badge: orderCounts.shipped, action: () => navigateOrders('Shipped / In Courier', 'shipped') },
+              { id: 'orders', label: 'Hold & Courier Issues', badge: orderCounts.issues, action: () => navigateOrders('Hold & Courier Issues', 'hold_issues') },
+              { id: 'orders', label: 'Delivered', action: () => navigateOrders('Delivered', 'delivered') },
+              { id: 'orders', label: 'Return & Exchange', badge: orderCounts.returnExchange, action: () => navigateOrders('Return & Exchange', 'return_exchange') },
+              { id: 'orders', label: 'Cancelled', action: () => navigateOrders('Cancelled', 'cancelled') },
               { id: 'orders', label: 'Bulk Order Actions', action: () => navigateOrders('Bulk Order Actions', 'all', '', true) },
             ],
-            newOrders
+            newOrders || orderCounts.pending
           )}
 
           {/* 3. Courier (Completely Dedicated Section) */}
@@ -6891,7 +6921,7 @@ function OrdersAdmin({
     if (initialOrdersView) {
       try { sessionStorage.removeItem('orders_status_filter'); } catch {}
       const requested = String(initialOrdersView.filter || 'all');
-      if (['all', ...STATUSES, 'courier_hold', 'exchange', 'ready_to_ship'].includes(requested)) return requested;
+      if (['all', ...STATUSES, 'courier_hold', 'hold_issues', 'exchange', 'return_exchange', 'ready_to_ship'].includes(requested)) return requested;
       return 'all';
     }
     try {
@@ -7372,6 +7402,10 @@ function OrdersAdmin({
         if (!['approved', 'confirmed'].includes(String(o.status || '').toLowerCase()) || o.courier?.consignment) return false;
       } else if (filter === 'courier_hold') {
         if (!isCourierHoldOrder(o)) return false;
+      } else if (filter === 'hold_issues') {
+        if (o.status !== 'hold' && !isCourierHoldOrder(o)) return false;
+      } else if (filter === 'return_exchange') {
+        if (o.status !== 'return' && !o.isExchange && o.exchangeStatus !== 'exchange_in_progress') return false;
       } else if (filter === 'lost') {
         if (lostViewMode === 'unreturned') {
           if (!isUnreturnedCourierOrder(o)) return false;
