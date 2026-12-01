@@ -972,6 +972,85 @@ function SmartWhatsAppChat() {
   const [conciergeLang, setConciergeLang] = useState<'bn' | 'en'>('bn');
   const [hubTab, setHubTab] = useState<'chat' | 'call' | 'track' | 'whatsapp'>('chat');
   const [showMiniHint, setShowMiniHint] = useState(false);
+  const [visitorId] = useState(() => {
+    try {
+      const ex = localStorage.getItem('secrate_visitor_uid');
+      if (ex) return ex;
+      const fresh = 'vis_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+      localStorage.setItem('secrate_visitor_uid', fresh);
+      return fresh;
+    } catch {
+      return 'vis_' + Date.now().toString(36);
+    }
+  });
+  const [incomingRingBack, setIncomingRingBack] = useState<{ ringId: string; agentName: string; message?: string } | null>(null);
+  const lastRingBackIdRef = useRef<string>('');
+  const ringBackToneIvRef = useRef<any>(null);
+
+  const stopRingBackTone = () => {
+    if (ringBackToneIvRef.current) {
+      clearInterval(ringBackToneIvRef.current);
+      ringBackToneIvRef.current = null;
+    }
+  };
+
+  const playRingBackChime = () => {
+    try {
+      const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const now = ctx.currentTime;
+      [587.33, 880].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        g.gain.setValueAtTime(0.001, now + i * 0.16);
+        g.gain.exponentialRampToValueAtTime(0.08, now + i * 0.16 + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.16 + 0.42);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + i * 0.16);
+        osc.stop(now + i * 0.16 + 0.45);
+      });
+      setTimeout(() => { try { ctx.close(); } catch (_) {} }, 900);
+    } catch (_) {}
+  };
+
+  // Live Visitor Heartbeat so Admin can Ring-Back online visitors right on their browser
+  useEffect(() => {
+    let alive = true;
+    const beat = async () => {
+      if (!alive || document.visibilityState !== 'visible') return;
+      try {
+        const r = await fetch('/api/calls/visitor-heartbeat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitorId,
+            name: callerName.trim() || undefined,
+            phone: callerPhone.trim() || undefined,
+            pageUrl: window.location.href
+          })
+        });
+        if (!r.ok || !alive) return;
+        const d = await r.json();
+        if (d?.ringBack?.ringId && d.ringBack.ringId !== lastRingBackIdRef.current) {
+          lastRingBackIdRef.current = d.ringBack.ringId;
+          setIncomingRingBack(d.ringBack);
+          playRingBackChime();
+          stopRingBackTone();
+          ringBackToneIvRef.current = setInterval(playRingBackChime, 2600);
+        } else if (!d?.ringBack && incomingRingBack) {
+          stopRingBackTone();
+          setIncomingRingBack(null);
+        }
+      } catch (_) {}
+    };
+    beat();
+    const iv = setInterval(beat, 4200);
+    return () => { alive = false; clearInterval(iv); stopRingBackTone(); };
+  }, [visitorId, callerName, callerPhone]);
 
   useEffect(() => {
     try {
@@ -1367,6 +1446,7 @@ function SmartWhatsAppChat() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId: chatSessionId,
+          visitorId,
           message: txt,
           imageDataUrl: imgToSend || undefined,
           visitorName: callerName.trim() || undefined,
@@ -1638,7 +1718,7 @@ function SmartWhatsAppChat() {
       const qRes = await fetch('/api/calls/queue/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim(), address: earlyAddr, dept: callDept, networkType: netType })
+        body: JSON.stringify({ visitorId, name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim(), address: earlyAddr, dept: callDept, networkType: netType })
       }).then((r) => r.json()).catch(() => null);
       if (qRes?.ticketId) {
         callQueueRef.current = qRes;
@@ -1702,6 +1782,7 @@ function SmartWhatsAppChat() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            visitorId,
             name: draftNm || 'Website Visitor',
             phone: draftPh,
             address: draftAddr,
@@ -1922,6 +2003,88 @@ function SmartWhatsAppChat() {
     <div className="secrate-smart-wa-wrap">
       <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
       <input ref={chatFileRef} type="file" accept="image/*" onChange={handleChatImageSelect} style={{ display: 'none' }} />
+
+      {/* Live Admin-to-Visitor Incoming Browser Call-Back Banner */}
+      {incomingRingBack && !isCallInProgress && (
+        <div
+          role="alertdialog"
+          style={{
+            position: 'fixed',
+            top: 18,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 10050,
+            width: 344,
+            maxWidth: 'calc(100vw - 24px)',
+            padding: '13px 15px',
+            borderRadius: 18,
+            background: 'linear-gradient(135deg, rgba(11, 13, 22, 0.98) 0%, rgba(20, 26, 40, 0.98) 100%)',
+            backdropFilter: 'blur(22px)',
+            WebkitBackdropFilter: 'blur(22px)',
+            border: '1.5px solid rgba(212, 175, 55, 0.58)',
+            boxShadow: '0 22px 54px rgba(0, 0, 0, 0.65), 0 0 24px rgba(16, 185, 129, 0.25)',
+            color: '#fff',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 11
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+            <div style={{ width: 42, height: 42, borderRadius: '50%', background: 'linear-gradient(135deg, #10b981, #059669)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: '0 0 18px rgba(16,185,129,0.55)' }}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+              </svg>
+            </div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 800, color: '#f5d77b' }}>
+                {isBn ? `${brand} প্রতিনিধি কল করছেন…` : `${brand} Agent Calling…`}
+              </div>
+              <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 2 }}>
+                {incomingRingBack.message || (isBn ? `${incomingRingBack.agentName} আপনার সাথে ফ্রি ভয়েস কলে যুক্ত হতে চান` : `${incomingRingBack.agentName} is calling you back (Free)`)}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => {
+                stopRingBackTone();
+                const rb = incomingRingBack;
+                setIncomingRingBack(null);
+                fetch('/api/calls/visitor-ringback-response', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ visitorId, ringId: rb.ringId, action: 'decline' })
+                }).catch(() => {});
+              }}
+              style={{ padding: '9px 12px', borderRadius: 11, border: '1px solid rgba(239,68,68,0.45)', background: 'rgba(239,68,68,0.16)', color: '#fca5a5', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+            >
+              {isBn ? 'কাটুন' : 'Decline'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopRingBackTone();
+                const rb = incomingRingBack;
+                setIncomingRingBack(null);
+                fetch('/api/calls/visitor-ringback-response', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ visitorId, ringId: rb.ringId, action: 'accept' })
+                }).catch(() => {});
+                setChatyOpen(false);
+                setHubTab('call');
+                setCallMode(true);
+                setOpen(true);
+                startLiveCall(true);
+              }}
+              style={{ padding: '9px 12px', borderRadius: 11, border: 'none', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff', fontWeight: 800, fontSize: 12.5, cursor: 'pointer', boxShadow: '0 6px 18px rgba(16,185,129,0.4)' }}
+            >
+              {isBn ? 'কল ধরুন (ফ্রি)' : 'Answer Call (Free)'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Unified Luxury Obsidian Glass + Champagne Gold Concierge Hub */}
       {open && (

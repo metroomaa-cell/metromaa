@@ -8563,8 +8563,16 @@ async function resolveGeoIp(ip, reqHeaders = {}) {
   return geo;
 }
 
-// ---- Visitor Ring, Queue & Telephony Intelligence Endpoints ----
+// ---- Visitor Ring, Queue, Live Presence & Browser Ring-Back Endpoints ----
 let lastVisitorCallMeta = null;
+const onlineVisitors = new Map();
+const pendingVisitorRingBacks = new Map();
+
+function isVisitorCurrentlyOnline(visitorId) {
+  if (!visitorId) return false;
+  const v = onlineVisitors.get(String(visitorId));
+  return !!(v && (Date.now() - v.lastSeen) < 28000);
+}
 
 async function captureVisitorCallMeta(req, bodyOverride = {}) {
   const clientIp = (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
@@ -8572,6 +8580,7 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
   const rawName = String(body.name || '').trim();
   const rawPhone = String(body.phone || '').trim();
   const rawAddress = String(body.address || '').trim();
+  const visitorId = String(body.visitorId || '').trim().slice(0, 80);
   const networkType = String(body.networkType || '').trim();
   const cleanPhone = rawPhone.replace(/\D/g, '').replace(/^88/, '');
 
@@ -8600,6 +8609,7 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
 
   const baseRing = {
     id: `vring_${Date.now()}`,
+    visitorId,
     name: effectiveName,
     phone: effectivePhone,
     ip: clientIp,
@@ -8611,6 +8621,17 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
     note: `🌐 IP: ${clientIp} | 📍 ${quickGeo.locationStr} | 📶 ${quickGeo.isp}${networkType ? ` (${networkType.toUpperCase()})` : ''}`,
     at: Date.now()
   };
+
+  if (visitorId) {
+    onlineVisitors.set(visitorId, {
+      visitorId,
+      name: effectiveName,
+      phone: effectivePhone,
+      ip: clientIp,
+      geo: baseRing.geo,
+      lastSeen: Date.now()
+    });
+  }
 
   recentIncomingVisitorRing = baseRing;
   lastVisitorCallMeta = baseRing;
@@ -8705,6 +8726,7 @@ app.get('/api/calls/lookup', adminAuth, async (req, res) => {
 
     const visitorIp = activeVisitor?.ip || '';
     const visitorGeo = activeVisitor?.geo || null;
+    const visitorId = activeVisitor?.visitorId || '';
     const visitorAddress = matchedOrder?.customer?.address || activeVisitor?.address || visitorGeo?.locationStr || '';
 
     if (matchedOrder) {
@@ -8714,6 +8736,8 @@ app.get('/api/calls/lookup', adminAuth, async (req, res) => {
         ip: visitorIp,
         geo: visitorGeo,
         address: visitorAddress,
+        visitorId,
+        visitorOnline: isVisitorCurrentlyOnline(visitorId),
         note: activeVisitor?.note || ''
       });
     }
@@ -8723,12 +8747,119 @@ app.get('/api/calls/lookup', adminAuth, async (req, res) => {
       ip: visitorIp,
       geo: visitorGeo,
       address: visitorAddress,
+      visitorId,
+      visitorOnline: isVisitorCurrentlyOnline(visitorId),
       note: activeVisitor?.note || '',
       visitorName: activeVisitor?.name || ''
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// ---- Live Browser Visitor Heartbeat & Admin-to-Visitor Ring-Back System ----
+app.post('/api/calls/visitor-heartbeat', (req, res) => {
+  try {
+    const visitorId = String(req.body?.visitorId || '').trim().slice(0, 80);
+    if (!visitorId) return res.json({ ok: true, ringBack: null });
+    const clientIp = (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    const cachedGeo = geoIpCache.get(String(clientIp || '').replace(/^.*:/, '').trim())?.data || {
+      ip: clientIp,
+      city: req.headers['cf-ipcity'] || 'Dhaka',
+      country: (req.headers['cf-ipcountry'] || 'BD') === 'BD' ? 'Bangladesh' : String(req.headers['cf-ipcountry']),
+      locationStr: req.headers['cf-ipcity'] ? `${req.headers['cf-ipcity']}, Bangladesh` : 'Bangladesh'
+    };
+    const prev = onlineVisitors.get(visitorId) || {};
+    onlineVisitors.set(visitorId, {
+      visitorId,
+      name: String(req.body?.name || prev.name || 'Website Visitor').trim().slice(0, 80),
+      phone: String(req.body?.phone || prev.phone || '').trim().slice(0, 32),
+      pageUrl: String(req.body?.pageUrl || prev.pageUrl || '').trim().slice(0, 220),
+      ip: clientIp || prev.ip || '',
+      geo: prev.geo || cachedGeo,
+      lastSeen: Date.now()
+    });
+    if (onlineVisitors.size > 4000) {
+      const now = Date.now();
+      for (const [k, v] of onlineVisitors) {
+        if (now - v.lastSeen > 60000) onlineVisitors.delete(k);
+      }
+    }
+    const rb = pendingVisitorRingBacks.get(visitorId);
+    if (rb && rb.status === 'ringing' && (Date.now() - rb.at) < 45000) {
+      return res.json({ ok: true, ringBack: rb });
+    }
+    res.json({ ok: true, ringBack: null });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/calls/visitor-ringback-response', (req, res) => {
+  try {
+    const visitorId = String(req.body?.visitorId || '').trim().slice(0, 80);
+    const action = req.body?.action === 'accept' ? 'accepted' : 'declined';
+    const rb = pendingVisitorRingBacks.get(visitorId);
+    if (rb) {
+      rb.status = action;
+      rb.respondedAt = Date.now();
+      pendingVisitorRingBacks.set(visitorId, rb);
+    }
+    res.json({ ok: true, status: action });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/admin/calls/ringback-visitor', adminAuth, (req, res) => {
+  try {
+    const visitorId = String(req.body?.visitorId || '').trim().slice(0, 80);
+    if (!visitorId) {
+      return res.status(400).json({ ok: false, error: 'ভিজিটর আইডি পাওয়া যায়নি।' });
+    }
+    if (!isVisitorCurrentlyOnline(visitorId)) {
+      return res.json({
+        ok: false,
+        offline: true,
+        error: 'ভিজিটর বর্তমানে ওয়েবসাইটে অনলাইনে নেই (ট্যাব বন্ধ করে দিয়েছেন)।'
+      });
+    }
+    const agentName = req.admin?.name || req.admin?.username || 'Support Representative';
+    const rb = {
+      ringId: `rb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      visitorId,
+      agentName,
+      message: String(req.body?.message || '').trim().slice(0, 160),
+      status: 'ringing',
+      at: Date.now()
+    };
+    pendingVisitorRingBacks.set(visitorId, rb);
+    res.json({ ok: true, ringBack: rb });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+app.get('/api/admin/calls/ringback-status/:visitorId', adminAuth, (req, res) => {
+  const visitorId = String(req.params.visitorId || '').trim();
+  const rb = pendingVisitorRingBacks.get(visitorId) || null;
+  const expired = rb && rb.status === 'ringing' && (Date.now() - rb.at) >= 45000;
+  res.json({
+    ok: true,
+    online: isVisitorCurrentlyOnline(visitorId),
+    status: !rb ? 'none' : (expired ? 'expired' : rb.status),
+    ringBack: rb
+  });
+});
+
+app.get('/api/admin/calls/online-visitors', adminAuth, (_req, res) => {
+  const now = Date.now();
+  const list = [];
+  for (const [k, v] of onlineVisitors) {
+    if (now - v.lastSeen < 28000) list.push(v);
+    else if (now - v.lastSeen > 120000) onlineVisitors.delete(k);
+  }
+  res.json({ ok: true, visitors: list.sort((a, b) => b.lastSeen - a.lastSeen) });
 });
 
 // ---- Storefront Luxury Concierge: AI Chat (Text + Vision + Product Cards), Order Tracker, Callback & Admin Live Inbox ----
@@ -8883,6 +9014,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     webChatRateLimits.set(clientIp, recentRl);
 
     const sessionId = String(req.body?.sessionId || '').trim().slice(0, 80) || `wchat_${Date.now()}_${randomBytes(4).toString('hex')}`;
+    const visitorId = String(req.body?.visitorId || '').trim().slice(0, 80);
     const userText = String(req.body?.message || '').trim().slice(0, 1200);
     const rawImage = String(req.body?.imageDataUrl || '').trim();
     const visitorName = String(req.body?.visitorName || '').trim().slice(0, 80);
@@ -8933,6 +9065,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     if (!session) {
       session = {
         sessionId,
+        visitorId: visitorId || '',
         visitorName: visitorName || 'Website Visitor',
         visitorPhone: visitorPhone || '',
         ip: clientIp,
@@ -8949,6 +9082,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       sessions.unshift(session);
     } else {
       if (visitorName) session.visitorName = visitorName;
+      if (visitorId) session.visitorId = visitorId;
       if (visitorPhone) session.visitorPhone = visitorPhone;
       if (pageUrl) session.pageUrl = pageUrl;
       if (productName || productSlug) session.productContext = productName || productSlug;
@@ -9334,7 +9468,10 @@ app.post('/api/store-chat/callback', async (req, res) => {
 // ---- Admin Live Website Chat Inbox & Callback Management ----
 app.get('/api/admin/web-chats', adminAuth, (_req, res) => {
   try {
-    const sessions = loadWebChats();
+    const sessions = loadWebChats().map((s) => ({
+      ...s,
+      isOnline: isVisitorCurrentlyOnline(s.visitorId)
+    }));
     const callbacks = loadWebCallbacks();
     const totalUnread = sessions.reduce((acc, s) => acc + (Number(s.unreadAdmin) || 0), 0)
       + callbacks.filter((c) => c.status === 'pending').length;

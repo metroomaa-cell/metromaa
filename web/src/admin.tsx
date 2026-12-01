@@ -1897,6 +1897,8 @@ export interface AdminIPCallTarget {
   isAiTransfer?: boolean;
   transferId?: string;
   ip?: string;
+  visitorId?: string;
+  visitorOnline?: boolean;
   geo?: {
     city?: string;
     district?: string;
@@ -30305,15 +30307,19 @@ function WebCallDialer() {
           product: matched.items?.[0]?.name || matched.items?.[0]?.title || '',
           address: data.address || matched.customer?.address || '',
           ip: data.ip || '',
+          visitorId: data.visitorId || '',
+          visitorOnline: !!data.visitorOnline,
           geo: data.geo || null,
           ...(data.note ? { note: data.note } : {})
         };
       }
-      if (data && (data.ip || data.geo || data.address)) {
+      if (data && (data.ip || data.geo || data.address || data.visitorId)) {
         return {
           phone: rawPhone || 'Unknown',
           name: data.visitorName && data.visitorName !== 'Website Visitor' ? data.visitorName : 'Incoming Caller',
           ip: data.ip || '',
+          visitorId: data.visitorId || '',
+          visitorOnline: !!data.visitorOnline,
           geo: data.geo || null,
           address: data.address || '',
           ...(data.note ? { note: data.note } : {})
@@ -30489,6 +30495,7 @@ function WebCallDialer() {
             ...(meta?.serialNumber ? { serialNumber: meta.serialNumber } : {}),
             ...(meta?.note ? { note: meta.note } : {}),
             ...(meta?.ip ? { ip: meta.ip } : {}),
+            ...(meta?.visitorId ? { visitorId: meta.visitorId } : {}),
             ...(meta?.geo ? { geo: meta.geo } : {})
           };
           setTarget(immediateInfo);
@@ -30519,6 +30526,8 @@ function WebCallDialer() {
               tier: immediateInfo.tier || lookedUp.tier,
               isAiTransfer: immediateInfo.isAiTransfer || lookedUp.isAiTransfer,
               ip: immediateInfo.ip || lookedUp.ip,
+              visitorId: immediateInfo.visitorId || lookedUp.visitorId,
+              visitorOnline: lookedUp.visitorOnline ?? immediateInfo.visitorOnline,
               geo: immediateInfo.geo || lookedUp.geo
             };
             if (dispName && (callerInfo.name === 'Incoming Caller' || !callerInfo.name)) {
@@ -30531,10 +30540,12 @@ function WebCallDialer() {
               setTimeout(async () => {
                 try {
                   const late = await lookupCallerOrder(callerRaw);
-                  if (late.ip || late.geo) {
+                  if (late.ip || late.geo || late.visitorId) {
                     setTarget((prev) => prev ? ({
                       ...prev,
                       ip: late.ip || prev.ip,
+                      visitorId: late.visitorId || prev.visitorId,
+                      visitorOnline: late.visitorOnline ?? prev.visitorOnline,
                       geo: late.geo || prev.geo,
                       address: prev.address || late.address,
                       note: late.note || prev.note
@@ -31081,6 +31092,7 @@ function WebCallDialer() {
           }
           if (r.ring.note) callerInfo.note = r.ring.note;
           if (r.ring.ip) callerInfo.ip = r.ring.ip;
+          if (r.ring.visitorId) callerInfo.visitorId = r.ring.visitorId;
           if (r.ring.geo) callerInfo.geo = r.ring.geo;
           if (r.ring.address) callerInfo.address = r.ring.address;
           if (statusRef.current === 'idle') {
@@ -31846,6 +31858,13 @@ function WebCallDialer() {
                   <span style={{ fontWeight: 800, color: '#a78bfa' }}>AI INTEL: </span>
                   <span>{target.note || 'Verify delivery address & offer bundle accessory if interested.'}</span>
                 </div>
+
+                {/* Live Browser Call-Back Button for Website Visitors (when call ended or missed) */}
+                {target.visitorId && status !== 'connected' && status !== 'ringing' && (
+                  <div style={{ marginTop: 8 }}>
+                    <VisitorRingBackButton visitorId={target.visitorId} compact />
+                  </div>
+                )}
               </div>
 
               {/* In-Call Live Waveform Visualizer */}
@@ -39434,6 +39453,88 @@ function CampaignAnalyticsAdmin({
 }
 
 /* ============================================================================
+   1-CLICK LIVE BROWSER RING-BACK BUTTON FOR ONLINE WEBSITE VISITORS
+============================================================================ */
+function VisitorRingBackButton({ visitorId, isOnline, compact }: { visitorId: string; isOnline?: boolean; compact?: boolean }) {
+  const [rbState, setRbState] = useState<'idle' | 'sending' | 'ringing' | 'accepted' | 'declined' | 'offline'>('idle');
+  const [rbMsg, setRbMsg] = useState('');
+
+  const sendRingBack = async () => {
+    if (!visitorId || rbState === 'sending' || rbState === 'ringing') return;
+    setRbState('sending');
+    setRbMsg('');
+    try {
+      const r = await aFetch('/admin/calls/ringback-visitor', {
+        method: 'POST',
+        body: JSON.stringify({ visitorId })
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        setRbState('offline');
+        setRbMsg(d.error || 'ভিজিটর বর্তমানে ওয়েবসাইটে অনলাইনে নেই।');
+        return;
+      }
+      setRbState('ringing');
+      setRbMsg('🔔 ভিজিটরের ব্রাউজারে রিং হচ্ছে…');
+      let ticks = 0;
+      const poll = setInterval(async () => {
+        ticks += 1;
+        try {
+          const sr = await aFetch(`/admin/calls/ringback-status/${encodeURIComponent(visitorId)}`).then((x) => x.json());
+          if (sr?.status === 'accepted') {
+            clearInterval(poll);
+            setRbState('accepted');
+            setRbMsg('✅ ভিজিটর কল ধরেছেন — কানেক্ট হচ্ছে!');
+          } else if (sr?.status === 'declined') {
+            clearInterval(poll);
+            setRbState('declined');
+            setRbMsg('❌ ভিজিটর কল কেটে দিয়েছেন।');
+          } else if (sr?.status === 'expired' || ticks >= 22) {
+            clearInterval(poll);
+            setRbState('idle');
+            setRbMsg('⏱️ ভিজিটর উত্তর দেননি। আবার চেষ্টা করতে পারেন।');
+          }
+        } catch (_) {}
+      }, 2000);
+    } catch (_) {
+      setRbState('idle');
+      setRbMsg('কলব্যাক পাঠানো যায়নি।');
+    }
+  };
+
+  return (
+    <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 4, width: compact ? '100%' : 'auto' }}>
+      <button
+        type="button"
+        onClick={sendRingBack}
+        disabled={rbState === 'sending' || rbState === 'ringing'}
+        className="sa-btn"
+        style={{
+          padding: compact ? '7px 10px' : '6px 12px',
+          fontSize: compact ? 11.5 : 12,
+          fontWeight: 700,
+          background: rbState === 'ringing' ? 'rgba(245,158,11,0.22)' : 'rgba(16,185,129,0.18)',
+          borderColor: rbState === 'ringing' ? 'rgba(245,158,11,0.5)' : 'rgba(16,185,129,0.45)',
+          color: rbState === 'ringing' ? '#fde68a' : '#6ee7b7',
+          width: compact ? '100%' : 'auto'
+        }}
+      >
+        {rbState === 'ringing'
+          ? '🔔 ভিজিটরের ব্রাউজারে রিং হচ্ছে…'
+          : rbState === 'sending'
+          ? 'পাঠানো হচ্ছে…'
+          : (isOnline === false ? '📞 ব্রাউজার কলব্যাক (অফলাইন)' : '📞 ভিজিটরকে ব্রাউজারে কলব্যাক করুন')}
+      </button>
+      {rbMsg && (
+        <span style={{ fontSize: 10.5, color: rbState === 'accepted' ? '#6ee7b7' : rbState === 'offline' || rbState === 'declined' ? '#fca5a5' : '#fde68a' }}>
+          {rbMsg}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
    WEBSITE LIVE CHAT INBOX (SAIKA AI + HUMAN TAKEOVER + INSTANT CALLBACKS)
 ============================================================================ */
 function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) => void }) {
@@ -39584,7 +39685,8 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        {s.isOnline && <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981', flexShrink: 0 }} title="Online on website now" />}
                         {s.visitorName || 'Website Visitor'}
                       </span>
                       <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 999, background: s.humanTakeover ? 'rgba(16,185,129,0.2)' : 'rgba(212,175,55,0.18)', color: s.humanTakeover ? '#6ee7b7' : '#f5d77b', fontWeight: 700, flexShrink: 0 }}>
@@ -39628,15 +39730,18 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
                       {selected.productContext && <span>Viewing: <strong style={{ color: '#f5d77b' }}>{selected.productContext}</strong></span>}
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    {selected.visitorId && (
+                      <VisitorRingBackButton visitorId={selected.visitorId} isOnline={!!selected.isOnline} />
+                    )}
                     {selected.visitorPhone && (
                       <button
                         type="button"
                         className="sa-btn"
-                        onClick={() => triggerAdminIPCall({ phone: selected.visitorPhone, name: selected.visitorName, ip: selected.ip, geo: selected.geo, address: selected.geo?.locationStr })}
-                        style={{ background: 'rgba(16,185,129,0.16)', borderColor: 'rgba(16,185,129,0.4)', color: '#6ee7b7', fontSize: 12 }}
+                        onClick={() => triggerAdminIPCall({ phone: selected.visitorPhone, name: selected.visitorName, ip: selected.ip, visitorId: selected.visitorId, geo: selected.geo, address: selected.geo?.locationStr })}
+                        style={{ background: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.4)', color: '#7dd3fc', fontSize: 12 }}
                       >
-                        Call Now
+                        Phone Call
                       </button>
                     )}
                     <button
