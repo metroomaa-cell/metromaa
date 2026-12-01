@@ -9,6 +9,7 @@ import {
   getIntegrations,
   getOrders,
   getSettings,
+  getTelephonySettings,
   saveIntegrations,
 } from './store.js';
 import { getWhatsAppSettings } from './whatsapp_engine.js';
@@ -369,8 +370,21 @@ export async function handleSmartWhatsAppAI({
   const aiConfig = getWaAiConfig();
   if (!waSettings.enabled || !aiConfig.enabled) return false;
 
-  const apiKey = waSettings.geminiApiKey;
-  if (!apiKey) return false;
+  const igForKey = getIntegrations() || {};
+  const telForKey = (() => { try { return getTelephonySettings() || {}; } catch { return {}; } })();
+  const apiKey = String(
+    waSettings.geminiApiKey
+    || telForKey?.aiCalling?.geminiApiKey
+    || telForKey?.geminiApiKey
+    || igForKey?.saikaConfig?.geminiApiKey
+    || (Array.isArray(igForKey?.saikaConfig?.geminiApiKeys) ? igForKey.saikaConfig.geminiApiKeys[0] : '')
+    || process.env.GEMINI_API_KEY
+    || ''
+  ).trim();
+  if (!apiKey) {
+    console.warn('[Smart WA AI] No Gemini API key configured anywhere (WhatsApp/Telephony/Saika). Skipping.');
+    return false;
+  }
 
   if (isAudio && !aiConfig.voiceNoteEnabled) return false;
 

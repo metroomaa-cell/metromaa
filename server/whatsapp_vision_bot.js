@@ -1,5 +1,5 @@
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
-import { getCatalog, getSettings, getOrders, getLandings } from './store.js';
+import { getCatalog, getSettings, getOrders, getLandings, getIntegrations, getTelephonySettings } from './store.js';
 import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { inFlightOrderDrafts, matchProductFromText } from './whatsapp_order_bot.js';
 
@@ -152,7 +152,7 @@ STRICT MATCHING RULES:
 
 4. If uncertain, blurry, partly hidden, or several catalog variants look similar, return reason="unclear_image". Never guess stock, price, or variant.`;
 
-  const models = ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.5-flash'];
   let lastError = null;
 
   for (const model of models) {
@@ -586,7 +586,17 @@ export async function handleWhatsAppVisionOrInquiryFlow({
       caption: rawText || '',
     });
 
-    const apiKey = waSettings.geminiApiKey || process.env.GEMINI_API_KEY || '';
+    const igForVision = (() => { try { return getIntegrations() || {}; } catch { return {}; } })();
+    const telForVision = (() => { try { return getTelephonySettings() || {}; } catch { return {}; } })();
+    const apiKey = String(
+      waSettings.geminiApiKey
+      || telForVision?.aiCalling?.geminiApiKey
+      || telForVision?.geminiApiKey
+      || igForVision?.saikaConfig?.geminiApiKey
+      || (Array.isArray(igForVision?.saikaConfig?.geminiApiKeys) ? igForVision.saikaConfig.geminiApiKeys[0] : '')
+      || process.env.GEMINI_API_KEY
+      || ''
+    ).trim();
 
     // If Gemini API Key is available and image was downloaded
     if (apiKey && imageBuffer) {
