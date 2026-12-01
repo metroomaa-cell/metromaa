@@ -9165,12 +9165,15 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const isBanglish = /\b(koto|dam|kemon|lagbe|order\s*korbo|kivabe|dhaka|baire|tk|taka|valo|bhalo|ache|ase|din|chai|bhai|apu|vai|korbo|hobe|parbo|ki|keno|kothay)\b/i.test(userText);
     const preferEnglish = !hasBanglaScript && !isBanglish && lang === 'en' && /^[A-Za-z0-9\s.,?!'"-]+$/.test(userText) && userText.split(/\s+/).length >= 3;
 
+    const activeKb = activeProduct ? getCachedProductKnowledge(activeProduct) : null;
+    const sfTrainBlock = buildStorefrontTrainingPromptBlock();
+
     const sysPrompt = `You are "Saika" (সাইকা), the warm, fast, smart Bangladeshi shopping concierge for "${storeName}".
 Delivery: Inside Dhaka ৳${insideDhakaFee} (24-48h), Outside Dhaka ৳${outsideDhakaFee} (2-3 days). Cash on Delivery (COD) all over Bangladesh.
-${activeProduct ? `Visitor is currently viewing: id="${activeProduct.id}", name="${activeProduct.name}", price=৳${activeProduct.salePrice || activeProduct.price}.` : ''}
+${activeProduct ? `Visitor is currently viewing: id="${activeProduct.id}", name="${activeProduct.name}", price=৳${activeProduct.salePrice || activeProduct.price}${activeKb ? `, summary="${activeKb.summaryBn}", benefits="${activeKb.benefits}", usage="${activeKb.howToUse}"` : ''}.` : ''}
 ${trackedOrderCard ? `Matched Order: #${trackedOrderCard.id}, status="${trackedOrderCard.statusLabelBn}", total=৳${trackedOrderCard.total}, courier="${trackedOrderCard.courierName || 'Processing'}".` : ''}
 Products: ${JSON.stringify(catalogSummary)}
-
+${sfTrainBlock}
 STRICT RULES:
 1. LANGUAGE PRIORITY: ${preferEnglish ? 'The customer wrote clearly in English, so reply concisely in polite English.' : 'FIRST PRIORITY IS BANGLA (বাংলা)! Always reply in natural, warm, polite Bangladeshi Bengali (বাংলা), even if the user wrote Banglish or short English words.'}
 2. Be VERY concise (1-3 short natural sentences max). Never repeat product IDs or raw JSON in the reply text.
@@ -9711,6 +9714,282 @@ function stripHtmlText(raw, maxLen = 400) {
   return String(raw || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
+// ============================================================================
+// ---- SAIKA STOREFRONT TRAINING, PRODUCT AI KNOWLEDGE CACHE & CO-BROWSING ----
+// ============================================================================
+function getSaikaStorefrontTraining() {
+  try {
+    const ig = getIntegrations() || {};
+    const t = ig.saikaStorefrontTraining || {};
+    return {
+      salesRules: String(t.salesRules || ''),
+      faqEntries: Array.isArray(t.faqEntries) ? t.faqEntries.slice(0, 80) : [],
+      autoWhatsappAfterVoiceOrder: t.autoWhatsappAfterVoiceOrder !== false,
+      enableWebEnrichment: t.enableWebEnrichment !== false,
+      missedQuestions: Array.isArray(t.missedQuestions) ? t.missedQuestions.slice(0, 100) : []
+    };
+  } catch (_) {
+    return { salesRules: '', faqEntries: [], autoWhatsappAfterVoiceOrder: true, enableWebEnrichment: true, missedQuestions: [] };
+  }
+}
+
+function saveSaikaStorefrontTraining(patch = {}) {
+  const ig = getIntegrations() || {};
+  const cur = getSaikaStorefrontTraining();
+  const next = {
+    salesRules: typeof patch.salesRules === 'string' ? patch.salesRules.slice(0, 5000) : cur.salesRules,
+    faqEntries: Array.isArray(patch.faqEntries) ? patch.faqEntries.slice(0, 80) : cur.faqEntries,
+    autoWhatsappAfterVoiceOrder: typeof patch.autoWhatsappAfterVoiceOrder === 'boolean' ? patch.autoWhatsappAfterVoiceOrder : cur.autoWhatsappAfterVoiceOrder,
+    enableWebEnrichment: typeof patch.enableWebEnrichment === 'boolean' ? patch.enableWebEnrichment : cur.enableWebEnrichment,
+    missedQuestions: Array.isArray(patch.missedQuestions) ? patch.missedQuestions.slice(0, 100) : cur.missedQuestions,
+    updatedAt: new Date().toISOString()
+  };
+  ig.saikaStorefrontTraining = next;
+  saveIntegrations(ig);
+  return next;
+}
+
+function recordSaikaMissedQuestion({ question = '', productContext = '', sessionId = '' }) {
+  try {
+    const q = String(question || '').trim().slice(0, 280);
+    if (!q || q.length < 4) return;
+    const tr = getSaikaStorefrontTraining();
+    const exists = tr.missedQuestions.some((m) => !m.resolved && String(m.question || '').toLowerCase() === q.toLowerCase());
+    if (exists) return;
+    tr.missedQuestions.unshift({
+      id: 'mq_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+      at: new Date().toISOString(),
+      question: q,
+      productContext: String(productContext || '').slice(0, 140),
+      sessionId: String(sessionId || ''),
+      resolved: false
+    });
+    saveSaikaStorefrontTraining({ missedQuestions: tr.missedQuestions.slice(0, 100) });
+  } catch (_) {}
+}
+
+function getProductAiKnowledgeMap() {
+  try {
+    const ig = getIntegrations() || {};
+    return ig.productAiKnowledge && typeof ig.productAiKnowledge === 'object' ? ig.productAiKnowledge : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function getCachedProductKnowledge(product) {
+  if (!product) return null;
+  const map = getProductAiKnowledgeMap();
+  return map[String(product.id || '')] || map[String(product.slug || '')] || null;
+}
+
+function saveProductAiKnowledge(product, knowledge) {
+  if (!product || !knowledge) return null;
+  const ig = getIntegrations() || {};
+  if (!ig.productAiKnowledge || typeof ig.productAiKnowledge !== 'object') ig.productAiKnowledge = {};
+  const key = String(product.id || product.slug || '').trim();
+  if (!key) return null;
+  const entry = {
+    productId: String(product.id || ''),
+    slug: String(product.slug || ''),
+    name: String(product.name || ''),
+    summaryBn: String(knowledge.summaryBn || '').slice(0, 600),
+    benefits: String(knowledge.benefits || '').slice(0, 600),
+    ingredients: String(knowledge.ingredients || '').slice(0, 500),
+    howToUse: String(knowledge.howToUse || '').slice(0, 500),
+    suitableFor: String(knowledge.suitableFor || '').slice(0, 300),
+    safetyNotes: String(knowledge.safetyNotes || '').slice(0, 300),
+    grounded: !!knowledge.grounded,
+    updatedAt: new Date().toISOString()
+  };
+  ig.productAiKnowledge[key] = entry;
+  if (product.slug && product.slug !== key) {
+    ig.productAiKnowledge[String(product.slug)] = entry;
+  }
+  saveIntegrations(ig);
+  return entry;
+}
+
+async function enrichProductKnowledgeFromWeb(product, customerQuestion = '') {
+  if (!product || !product.name) return { ok: false, error: 'Product required' };
+  const apiKey = getCallCenterGeminiApiKey() || getAdminSaikaApiKey() || getStoreGeminiApiKey();
+  if (!apiKey) return { ok: false, error: 'No Gemini API key available' };
+
+  const existingDesc = stripHtmlText([product.shortDesc, product.desc, product.longDesc].filter(Boolean).join(' '), 500);
+  const prompt = `You are a verified product researcher for an e-commerce store in Bangladesh.
+Research accurate, factual details about this product:
+Product Name: "${product.name}"
+Category: "${product.category || ''}" ${product.subCategory ? '/ ' + product.subCategory : ''}
+Store Notes: "${existingDesc || 'Not provided'}"
+${customerQuestion ? `Specific Customer Question: "${customerQuestion}"` : ''}
+
+CRITICAL RULES:
+- Return ONLY a valid JSON object (no markdown fences, no commentary).
+- Write all field values in natural, concise Bangladeshi Bengali (বাংলা).
+- NEVER mention, guess, or invent ANY price, discount, or delivery fee.
+- Be 100% factual based on official brand/product knowledge; if a detail is unknown for a generic item, keep it honest and concise.
+
+JSON format:
+{
+  "summaryBn": "১-২ লাইনে প্রোডাক্টটির মূল পরিচয় ও কাজ",
+  "benefits": "মূল ৩-৪টি উপকারিতা",
+  "ingredients": "প্রধান উপাদানসমূহ (জানা থাকলে)",
+  "howToUse": "সঠিক ব্যবহারের নিয়ম",
+  "suitableFor": "কোন ধরন বা কাদের জন্য সবচেয়ে উপযোগী",
+  "safetyNotes": "সতর্কতা বা পার্শ্বপ্রতিক্রিয়া (থাকলে)"
+}`;
+
+  const callGemini = async (useSearch) => {
+    const body = {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 700 }
+    };
+    if (useSearch) {
+      body.tools = [{ googleSearch: {} }];
+    } else {
+      body.generationConfig.responseMimeType = 'application/json';
+    }
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const rawText = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('Invalid JSON from model');
+    const parsed = JSON.parse(jsonMatch[0]);
+    return { parsed, grounded: useSearch };
+  };
+
+  try {
+    let out;
+    try {
+      out = await callGemini(true);
+    } catch (_) {
+      out = await callGemini(false);
+    }
+    const saved = saveProductAiKnowledge(product, { ...out.parsed, grounded: out.grounded });
+    return { ok: true, knowledge: saved };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+function buildStorefrontTrainingPromptBlock() {
+  const tr = getSaikaStorefrontTraining();
+  const parts = [];
+  if (tr.salesRules && tr.salesRules.trim()) {
+    parts.push(`STOREFRONT SALES, UPSELL & POLICY TRAINING:\n${tr.salesRules.trim()}`);
+  }
+  if (Array.isArray(tr.faqEntries) && tr.faqEntries.length > 0) {
+    const faqLines = tr.faqEntries.slice(0, 30).map((f, i) => `Q${i + 1}: ${f.question}\nA${i + 1}: ${f.answer}`).join('\n');
+    parts.push(`VERIFIED STOREFRONT FAQ & OBJECTION ANSWERS:\n${faqLines}`);
+  }
+  return parts.length > 0 ? '\n' + parts.join('\n\n') + '\n' : '';
+}
+
+function formatVisualProductCard(p) {
+  if (!p) return null;
+  const img = Array.isArray(p.images) && p.images[0]
+    ? p.images[0]
+    : (p.image || p.thumbnail || '');
+  return {
+    id: String(p.id || ''),
+    slug: String(p.slug || ''),
+    name: String(p.name || ''),
+    price: Number(p.price || 0),
+    compareAt: Number(p.compareAt || 0) || null,
+    image: String(img || ''),
+    category: String(p.category || ''),
+    inStock: !(p.soldOut === true || String(p.stock).toLowerCase() === 'out of stock' || Number(p.stock) === 0)
+  };
+}
+
+function buildVisitorPageContextBlock({ pageType = '', productSlug = '', categorySlug = '', landingSlug = '', cartSummary = '', pageUrl = '' }) {
+  try {
+    const catalog = getCatalog() || {};
+    const rawProducts = (Array.isArray(catalog.products) ? catalog.products : []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+    const categories = Array.isArray(catalog.categories) ? catalog.categories : [];
+    const st = getSettings() || {};
+    const defInside = Number(st.deliveryInside ?? 80);
+    const defOutside = Number(st.deliveryOutside ?? 130);
+
+    const blocks = [];
+    let visualProducts = [];
+    let activeProduct = null;
+    let activeCategory = null;
+
+    if (productSlug) {
+      const target = rawProducts.find((p) => String(p.slug || '').toLowerCase() === String(productSlug).toLowerCase() || String(p.id || '').toLowerCase() === String(productSlug).toLowerCase());
+      if (target) {
+        activeProduct = target;
+        visualProducts = [formatVisualProductCard(target)].filter(Boolean);
+        const kb = getCachedProductKnowledge(target);
+        const desc = stripHtmlText([target.shortDesc, target.desc, target.longDesc].filter(Boolean).join(' '), 550);
+        const delIn = target.customDeliveryInside ?? defInside;
+        const delOut = target.customDeliveryOutside ?? defOutside;
+        const vars = Array.isArray(target.variations) && target.variations.length
+          ? target.variations.map((v) => `${v.name || v.size || v.label}: ${v.price ?? target.price}৳ (${v.soldOut ? 'Out of Stock' : (v.stock ?? 'In Stock')})`).join(', ')
+          : 'Standard';
+        blocks.push(`LIVE CUSTOMER SCREEN — CURRENTLY VIEWING THIS EXACT PRODUCT:
+- Product Name: ${target.name}
+- Price: ${target.price}৳${target.compareAt ? ` (Regular MRP: ${target.compareAt}৳)` : ''}
+- Stock: ${target.soldOut ? 'Out of Stock' : (target.stock ?? 'In Stock')}
+- Category: ${target.category || 'General'}${target.subCategory ? ' / ' + target.subCategory : ''}
+- Variations/Sizes: ${vars}
+- Delivery Charge: Inside Dhaka ${delIn}৳, Outside Dhaka ${delOut}৳
+- Store Description: ${desc || 'Not detailed in store yet (if customer asks about ingredients/usage/benefits, call fetch_product_web_details!)'}
+${kb ? `- Verified AI Knowledge:
+  * Summary: ${kb.summaryBn || ''}
+  * Benefits: ${kb.benefits || ''}
+  * Ingredients: ${kb.ingredients || ''}
+  * How to Use: ${kb.howToUse || ''}
+  * Suitable For: ${kb.suitableFor || ''}
+  * Safety: ${kb.safetyNotes || ''}` : ''}
+CRITICAL: The customer is looking RIGHT AT "${target.name}" on their screen right now! If they say "এই প্রোডাক্টটা কী কাজে লাগে / দাম কত / কীভাবে ব্যবহার করব / এটা অর্ডার করব", answer IMMEDIATELY about "${target.name}" WITHOUT asking them for the product name!`);
+      }
+    } else if (categorySlug) {
+      const catObj = categories.find((c) => String(c.slug || '').toLowerCase() === String(categorySlug).toLowerCase());
+      const catProds = rawProducts.filter((p) =>
+        String(p.category || '').toLowerCase() === String(categorySlug).toLowerCase() ||
+        String(p.subCategory || '').toLowerCase() === String(categorySlug).toLowerCase()
+      );
+      activeCategory = catObj || { slug: categorySlug, name: categorySlug };
+      visualProducts = catProds.filter((p) => !p.soldOut).slice(0, 3).map(formatVisualProductCard).filter(Boolean);
+      const listLines = catProds.slice(0, 18).map((p) => {
+        const kb = getCachedProductKnowledge(p);
+        const hint = kb?.summaryBn || stripHtmlText(p.shortDesc || p.desc || '', 90);
+        return `  * ${p.name} — ${p.price}৳${p.compareAt ? ` (MRP ${p.compareAt}৳)` : ''} [${p.soldOut ? 'Out of Stock' : 'In Stock'}]${hint ? ` · ${hint}` : ''}`;
+      }).join('\n');
+      blocks.push(`LIVE CUSTOMER SCREEN — CURRENTLY BROWSING CATEGORY PAGE: "${activeCategory.name}" (${categorySlug}, ${catProds.length} products)
+Top Products Visible on Customer's Screen:
+${listLines || '  (No active products in this category)'}
+CRITICAL: The customer is browsing the "${activeCategory.name}" category page right now! If they ask "এখানে সেরা কোনটা / কম দামে কোনটা আছে / এই ক্যাটাগরির প্রোডাক্টগুলো বলো", recommend directly from the products listed above and call show_products_on_screen so they see visual cards!`);
+    } else if (pageType === 'shop' || pageType === 'home') {
+      blocks.push(`LIVE CUSTOMER SCREEN: Customer is currently browsing the store ${pageType === 'home' ? 'Homepage' : 'All Products Shop Page'}.`);
+    } else if (pageType === 'checkout' || pageType === 'cart') {
+      blocks.push(`LIVE CUSTOMER SCREEN: Customer is currently on the Checkout/Cart page ready to order!`);
+    }
+
+    if (cartSummary && String(cartSummary).trim()) {
+      blocks.push(`CUSTOMER'S LIVE SHOPPING CART RIGHT NOW: ${String(cartSummary).trim()}
+(You know what's in their cart! If relevant, you can help them confirm or complete this cart order directly.)`);
+    }
+
+    return {
+      blockText: blocks.length ? '\n' + blocks.join('\n\n') + '\n' : '',
+      visualProducts,
+      activeProduct,
+      activeCategory
+    };
+  } catch (_) {
+    return { blockText: '', visualProducts: [], activeProduct: null, activeCategory: null };
+  }
+}
+
 function getAiProductCatalogSummary() {
   try {
     const cat = getCatalog();
@@ -9720,6 +9999,7 @@ function getAiProductCatalogSummary() {
     const st = getSettings() || {};
     const defInside = st.deliveryInside;
     const defOutside = st.deliveryOutside;
+    const kbMap = getProductAiKnowledgeMap();
     return products.map((p) => {
       const vars = Array.isArray(p.variations)
         ? p.variations.map((v) => ({
@@ -9731,10 +10011,13 @@ function getAiProductCatalogSummary() {
           })).filter((v) => v.name)
         : [];
       const fullDesc = stripHtmlText([p.shortDesc, p.desc, p.longDesc].filter(Boolean).join(' '), 450);
+      const kb = kbMap[String(p.id || '')] || kbMap[String(p.slug || '')] || null;
+      const image = Array.isArray(p.images) && p.images[0] ? p.images[0] : (p.image || p.thumbnail || '');
       return {
         id: p.id,
         slug: p.slug || '',
         name: p.name || '',
+        image: String(image || ''),
         price: p.price,
         compareAt: p.compareAt || null,
         stock: p.soldOut ? 'Out of Stock' : (p.stock ?? 'In Stock'),
@@ -9747,7 +10030,15 @@ function getAiProductCatalogSummary() {
         deliveryInside: p.customDeliveryInside ?? defInside,
         deliveryOutside: p.customDeliveryOutside ?? defOutside,
         keywords: String(p.seoKeywords || ''),
-        shortDesc: fullDesc
+        shortDesc: fullDesc,
+        aiKnowledge: kb ? {
+          summaryBn: kb.summaryBn,
+          benefits: kb.benefits,
+          ingredients: kb.ingredients,
+          howToUse: kb.howToUse,
+          suitableFor: kb.suitableFor,
+          safetyNotes: kb.safetyNotes
+        } : null
       };
     });
   } catch (_) {
@@ -9940,15 +10231,25 @@ function executeAiCallTool(name, args, session) {
     const exactMatches = products.filter((p) => [p.id, p.slug, p.name].some((value) => normalizeAiMatch(value) === normalizeAiMatch(q)));
     if (exactMatches.length === 1) {
       actions.push({ tool: 'get_product_details', query: q, count: 1, exact: true });
+      session.pendingVisual = { kind: 'products', products: exactMatches.map(formatVisualProductCard).filter(Boolean) };
       return { result: { products: exactMatches, exactMatch: true, requiresClarification: false }, actions };
     }
     const queryTerms = normalizeAiMatch(q).split(' ').filter((term) => term.length > 1);
-    const candidates = products.filter((p) => {
+    let candidates = products.filter((p) => {
       const hay = normalizeAiMatch(`${p.name} ${p.slug} ${p.category} ${p.subCategory} ${p.shortDesc} ${p.keywords} ${p.size} ${(p.variations || []).map((v) => v.name).join(' ')}`);
       return hay.includes(normalizeAiMatch(q)) || (queryTerms.length > 0 && queryTerms.every((term) => hay.includes(term)));
     }).slice(0, 8);
-    actions.push({ tool: 'get_product_details', query: q, count: candidates.length, exact: false });
-    return { result: { products: candidates, exactMatch: false, requiresClarification: true, message: 'Do not quote or select a product from a partial match. Ask the customer to identify the exact product.' }, actions };
+    if (candidates.length === 0 && queryTerms.length > 0) {
+      candidates = products.filter((p) => {
+        const hay = normalizeAiMatch(`${p.name} ${p.slug} ${p.category} ${p.subCategory} ${p.shortDesc} ${p.keywords}`);
+        return queryTerms.some((term) => hay.includes(term));
+      }).slice(0, 6);
+    }
+    if (candidates.length > 0) {
+      session.pendingVisual = { kind: 'products', products: candidates.slice(0, 3).map(formatVisualProductCard).filter(Boolean) };
+    }
+    actions.push({ tool: 'get_product_details', query: q, count: candidates.length, exact: candidates.length === 1 });
+    return { result: { products: candidates, exactMatch: candidates.length === 1, requiresClarification: candidates.length === 0 }, actions };
   }
   if (name === 'update_order_address') {
     const oid = String(args?.orderId || session.orderId || '').trim();
@@ -10219,6 +10520,35 @@ function executeAiCallTool(name, args, session) {
         message: `📞 AI ভয়েস কলে নতুন অর্ডার তৈরি হয়েছে (#${created.id}): ${cName} (${cPhone}) — ${orderItems.map((i) => `${i.name} x${i.qty}`).join(', ')} · মোট ৳${total}`
       });
     } catch (_) {}
+    // Queue visual order confirmation & 1-tap quick-edit card on the caller's live call screen
+    session.pendingVisual = {
+      kind: 'order_confirm',
+      order: {
+        id: created.id,
+        sessionId: session.sessionId,
+        customerName: cName,
+        customerPhone: cPhone,
+        address: cAddr,
+        area,
+        items: orderItems.map((i) => ({ name: i.name, qty: i.qty, price: i.price })),
+        delivery,
+        total
+      }
+    };
+    // Auto-send WhatsApp Order Receipt + Usage Guide via connected Business WhatsApp (non-blocking)
+    try {
+      const sfTrain = getSaikaStorefrontTraining();
+      if (sfTrain.autoWhatsappAfterVoiceOrder !== false) {
+        const brandObj = resolveStoreBrand();
+        const sName = getSettings()?.storeName || brandObj.name;
+        const firstProd = (getCatalog()?.products || []).find((p) => String(p.id) === String(orderItems[0]?.id));
+        const kb = getCachedProductKnowledge(firstProd);
+        const itemsText = orderItems.map((i) => `• ${i.name} × ${i.qty} — ৳${i.subtotal}`).join('\n');
+        const usageLine = kb?.howToUse ? `\n\n📖 *ব্যবহারের নিয়ম:*\n${kb.howToUse}` : '';
+        const waMsg = `আসসালামু আলাইকুম ${cName}! 🌸\n*${sName}*-এ আপনার ভয়েস কল অর্ডারটি সফলভাবে গৃহীত হয়েছে।\n\n🧾 *অর্ডার আইডি:* #${created.id}\n📦 *পণ্যসমূহ:*\n${itemsText}\n🚚 *ডেলিভারি চার্জ:* ৳${delivery}\n💰 *সর্বমোট (ক্যাশ অন ডেলিভারি):* ৳${total}\n📍 *ঠিকানা:* ${cAddr}${usageLine}\n\nআমাদের টিম দ্রুত আপনার পার্সেলটি পাঠিয়ে দেবে। যেকোনো প্রয়োজনে এই নম্বরে রিপ্লাই দিন!`;
+        sendBaileysMessage(cPhone, waMsg, created.id, 'ai_voice_order_confirm').catch(() => {});
+      }
+    } catch (_) {}
     actions.push({ tool: 'create_new_order', orderId: created.id, itemCount: orderItems.length, delivery, total });
     return {
       result: {
@@ -10231,7 +10561,7 @@ function executeAiCallTool(name, args, session) {
         delivery,
         total,
         area,
-        message: `Order ${created.id} has been successfully placed (Cash on Delivery, total ${total} BDT including ${delivery} BDT delivery charge). Happily confirm the order ID and total to the customer in Bengali! Do NOT transfer to a human.`
+        message: `Order ${created.id} has been successfully placed (Cash on Delivery, total ${total} BDT including ${delivery} BDT delivery charge). The order confirmation card is now visible on their screen and a WhatsApp receipt is being sent. Happily confirm the order ID and total to the customer in Bengali! Do NOT transfer to a human.`
       },
       actions
     };
@@ -10244,12 +10574,16 @@ function executeAiCallTool(name, args, session) {
       ? orders.find((o) => String(o.id).toLowerCase() === query.toLowerCase())
       : null;
     actions.push({ tool: 'check_order_status', found: !!found });
-    if (!found) return { result: { found: false }, actions };
+    if (!found) return { result: { found: false, message: 'No order found with that ID. Ask the customer for their exact DOT-XXXXXXXX order ID.' }, actions };
     return {
       result: {
         found: true,
         orderId: found.id,
         status: found.status,
+        total: found.total,
+        courierName: found.courier?.name || '',
+        courierStatus: found.courier?.liveStatus || '',
+        consignment: found.courier?.consignment || '',
         items: (found.items || []).map((i) => `${i.name} x${i.qty || 1}`)
       },
       actions
@@ -10738,6 +11072,121 @@ async function executeAiCallToolAsync(name, args, session) {
       result: { reviewRequired: true, blocked: false, instruction: 'Do not accuse or block the caller. Say you will ask a staff member to review the issue.' },
       actions: [{ tool: 'report_fake_order_attempt', reviewRequired: true, blocked: false }]
     };
+  }
+  if (name === 'fetch_product_web_details') {
+    const pQuery = String(args?.productName || session.activeProductName || '').trim();
+    const qText = String(args?.question || '').trim();
+    const catalogProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+    const qNorm = normalizeAiMatch(pQuery);
+    let matched = session.activeProductSlug
+      ? catalogProducts.find((p) => String(p.slug || '').toLowerCase() === String(session.activeProductSlug).toLowerCase())
+      : null;
+    if (qNorm && (!matched || !normalizeAiMatch(matched.name).includes(qNorm))) {
+      matched = catalogProducts.find((p) => normalizeAiMatch(p.name) === qNorm || normalizeAiMatch(p.slug) === qNorm)
+        || catalogProducts.find((p) => normalizeAiMatch(`${p.name} ${p.slug}`).includes(qNorm) || qNorm.includes(normalizeAiMatch(p.name)))
+        || matched;
+    }
+    if (!matched) {
+      recordSaikaMissedQuestion({ question: qText || pQuery, productContext: pQuery, sessionId: session.sessionId });
+      return { result: { ok: false, error: 'Could not identify the exact store product. Ask the customer which product name they mean.' }, actions };
+    }
+    session.pendingVisual = { kind: 'products', products: [formatVisualProductCard(matched)].filter(Boolean) };
+    const cached = getCachedProductKnowledge(matched);
+    if (cached && cached.summaryBn && cached.howToUse) {
+      actions.push({ tool: 'fetch_product_web_details', product: matched.name, cached: true });
+      return {
+        result: {
+          ok: true,
+          cached: true,
+          productName: matched.name,
+          storePrice: matched.price,
+          stock: matched.soldOut ? 'Out of Stock' : (matched.stock ?? 'In Stock'),
+          knowledge: cached,
+          instruction: 'Answer concisely in natural Bengali using this verified knowledge. Quote ONLY storePrice for price.'
+        },
+        actions
+      };
+    }
+    const tr = getSaikaStorefrontTraining();
+    recordSaikaMissedQuestion({ question: qText || `${matched.name} details`, productContext: matched.name, sessionId: session.sessionId });
+    if (tr.enableWebEnrichment === false) {
+      return { result: { ok: false, productName: matched.name, storePrice: matched.price, message: 'Web enrichment is disabled; share only the store description.' }, actions };
+    }
+    const enriched = await enrichProductKnowledgeFromWeb(matched, qText);
+    if (enriched.ok && enriched.knowledge) {
+      actions.push({ tool: 'fetch_product_web_details', product: matched.name, grounded: enriched.knowledge.grounded });
+      return {
+        result: {
+          ok: true,
+          cached: false,
+          productName: matched.name,
+          storePrice: matched.price,
+          stock: matched.soldOut ? 'Out of Stock' : (matched.stock ?? 'In Stock'),
+          knowledge: enriched.knowledge,
+          instruction: 'Answer warmly and concisely in natural Bengali using this newly researched knowledge. Quote ONLY storePrice for price.'
+        },
+        actions
+      };
+    }
+    return { result: { ok: false, productName: matched.name, storePrice: matched.price, error: enriched.error || 'Could not fetch web details right now.' }, actions };
+  }
+  if (name === 'show_products_on_screen') {
+    const q = String(args?.query || '').trim();
+    const products = getAiProductCatalogSummary();
+    const qNorm = normalizeAiMatch(q);
+    const terms = qNorm.split(' ').filter((t) => t.length > 1);
+    let list = [];
+    if (!qNorm && session.activeCategorySlug) {
+      list = products.filter((p) => String(p.category || '').toLowerCase() === String(session.activeCategorySlug).toLowerCase() || String(p.subCategory || '').toLowerCase() === String(session.activeCategorySlug).toLowerCase());
+    } else if (qNorm) {
+      list = products.filter((p) => {
+        const hay = normalizeAiMatch(`${p.name} ${p.slug} ${p.category} ${p.subCategory} ${p.shortDesc} ${p.keywords}`);
+        return hay.includes(qNorm) || (terms.length > 0 && terms.every((t) => hay.includes(t)));
+      });
+      if (list.length === 0 && terms.length > 0) {
+        list = products.filter((p) => {
+          const hay = normalizeAiMatch(`${p.name} ${p.slug} ${p.category} ${p.subCategory} ${p.shortDesc} ${p.keywords}`);
+          return terms.some((t) => hay.includes(t));
+        });
+      }
+    }
+    const cards = list.slice(0, 3).map(formatVisualProductCard).filter(Boolean);
+    if (cards.length > 0) {
+      session.pendingVisual = { kind: 'products', products: cards };
+      actions.push({ tool: 'show_products_on_screen', query: q, count: cards.length });
+      return { result: { ok: true, shownCount: cards.length, products: cards.map((c) => ({ name: c.name, price: c.price, inStock: c.inStock })), message: 'Visual product cards are now displayed on the customer screen! Tell them they can see the photo and tap to view or add to cart.' }, actions };
+    }
+    return { result: { ok: false, shownCount: 0, message: 'No matching products found for that query.' }, actions };
+  }
+  if (name === 'send_whatsapp_product_info') {
+    const phone = cleanBDPhone(args?.phone || session.customerPhone || '');
+    const pQuery = String(args?.productName || session.activeProductName || '').trim();
+    if (!/^01[3-9]\d{8}$/.test(phone)) {
+      return { result: { ok: false, error: 'Ask the customer for their 11-digit WhatsApp mobile number first.' }, actions };
+    }
+    const catalogProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+    const qNorm = normalizeAiMatch(pQuery);
+    const matched = catalogProducts.find((p) => normalizeAiMatch(p.name) === qNorm || normalizeAiMatch(p.slug) === qNorm)
+      || catalogProducts.find((p) => normalizeAiMatch(p.name).includes(qNorm) || qNorm.includes(normalizeAiMatch(p.name)))
+      || (session.activeProductSlug ? catalogProducts.find((p) => String(p.slug || '').toLowerCase() === String(session.activeProductSlug).toLowerCase()) : null);
+    if (!matched) {
+      return { result: { ok: false, error: 'Could not find that product in the store catalog.' }, actions };
+    }
+    const brandObj = resolveStoreBrand();
+    const sName = getSettings()?.storeName || brandObj.name;
+    const domain = brandObj.domain || 'secrate.shop';
+    const kb = getCachedProductKnowledge(matched);
+    const desc = kb?.summaryBn || stripHtmlText(matched.shortDesc || matched.desc || '', 260);
+    const usage = kb?.howToUse ? `\n\n📖 *ব্যবহারের নিয়ম:* ${kb.howToUse}` : '';
+    const benefits = kb?.benefits ? `\n✨ *উপকারিতা:* ${kb.benefits}` : '';
+    const prodUrl = `https://${domain}/product/${matched.slug}`;
+    const msg = `আসসালামু আলাইকুম! 🌸 *${sName}* থেকে সাইকা বলছি।\n\n🛍️ *${matched.name}*\n💰 *দাম:* ৳${matched.price}${matched.compareAt ? ` (রেগুলার ৳${matched.compareAt})` : ''}\n${desc ? `\n${desc}` : ''}${benefits}${usage}\n\n🔗 *প্রোডাক্ট লিংক:* ${prodUrl}\n\nঅর্ডার করতে চাইলে এখানে রিপ্লাই দিন বা লিংক থেকে অর্ডার করুন!`;
+    const sent = await sendBaileysMessage(phone, msg, null, 'ai_voice_product_info').catch((e) => ({ sent: false, reason: e?.message }));
+    actions.push({ tool: 'send_whatsapp_product_info', phone, product: matched.name, sent: !!sent?.sent });
+    if (sent?.sent) {
+      return { result: { ok: true, message: `Product details and link for ${matched.name} were sent to ${phone} on WhatsApp. Inform the customer warmly in Bengali.` }, actions };
+    }
+    return { result: { ok: false, error: 'WhatsApp is temporarily unavailable; share the details verbally instead.' }, actions };
   }
   if (name === 'request_human_transfer') {
     const reason = String(args?.reason || 'Customer requested human help center');
@@ -12225,6 +12674,171 @@ app.post('/api/admin/saika/memories', adminAuth, requireRole('owner', 'manager')
   }
 });
 
+// ---- STOREFRONT AI TRAINING, 1-CLICK PRODUCT ENRICHMENT & MISSED QUESTIONS ANALYTICS ----
+app.get('/api/admin/saika/storefront-training', adminAuth, requireSaikaPermission, (_req, res) => {
+  try {
+    const training = getSaikaStorefrontTraining();
+    const kbMap = getProductAiKnowledgeMap();
+    const activeProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+    let enrichedCount = 0;
+    const enrichedList = [];
+    for (const p of activeProducts) {
+      const kb = kbMap[String(p.id || '')] || kbMap[String(p.slug || '')];
+      if (kb && kb.summaryBn) {
+        enrichedCount++;
+        if (enrichedList.length < 25) {
+          enrichedList.push({
+            id: p.id,
+            slug: p.slug,
+            name: p.name,
+            summaryBn: kb.summaryBn,
+            howToUse: kb.howToUse,
+            benefits: kb.benefits,
+            grounded: !!kb.grounded,
+            updatedAt: kb.updatedAt
+          });
+        }
+      }
+    }
+    res.json({
+      ok: true,
+      training,
+      stats: {
+        totalProducts: activeProducts.length,
+        enrichedCount,
+        remainingCount: Math.max(0, activeProducts.length - enrichedCount)
+      },
+      enrichedSample: enrichedList
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
+app.put('/api/admin/saika/storefront-training', adminAuth, requireRole('owner', 'manager'), (req, res) => {
+  try {
+    const b = req.body || {};
+    const saved = saveSaikaStorefrontTraining({
+      salesRules: typeof b.salesRules === 'string' ? b.salesRules : undefined,
+      faqEntries: Array.isArray(b.faqEntries) ? b.faqEntries : undefined,
+      autoWhatsappAfterVoiceOrder: typeof b.autoWhatsappAfterVoiceOrder === 'boolean' ? b.autoWhatsappAfterVoiceOrder : undefined,
+      enableWebEnrichment: typeof b.enableWebEnrichment === 'boolean' ? b.enableWebEnrichment : undefined
+    });
+    res.json({ ok: true, training: saved });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
+app.post('/api/admin/saika/enrich-catalog', adminAuth, requireRole('owner', 'manager'), async (req, res) => {
+  try {
+    const batchSize = Math.max(1, Math.min(8, Number(req.body?.batchSize) || 5));
+    const specificId = String(req.body?.productId || '').trim();
+    const force = req.body?.force === true;
+    const kbMap = getProductAiKnowledgeMap();
+    const activeProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+
+    let targets = [];
+    if (specificId) {
+      const found = activeProducts.find((p) => String(p.id) === specificId || String(p.slug) === specificId);
+      if (found) targets = [found];
+    } else {
+      targets = activeProducts.filter((p) => {
+        if (force) return true;
+        const kb = kbMap[String(p.id || '')] || kbMap[String(p.slug || '')];
+        return !(kb && kb.summaryBn);
+      }).slice(0, batchSize);
+    }
+
+    const results = [];
+    for (const prod of targets) {
+      const r = await enrichProductKnowledgeFromWeb(prod);
+      results.push({ id: prod.id, name: prod.name, ok: r.ok, grounded: !!r.knowledge?.grounded, error: r.error || null });
+    }
+
+    const updatedMap = getProductAiKnowledgeMap();
+    let enrichedCount = 0;
+    for (const p of activeProducts) {
+      const kb = updatedMap[String(p.id || '')] || updatedMap[String(p.slug || '')];
+      if (kb && kb.summaryBn) enrichedCount++;
+    }
+
+    res.json({
+      ok: true,
+      processed: results.length,
+      results,
+      stats: {
+        totalProducts: activeProducts.length,
+        enrichedCount,
+        remainingCount: Math.max(0, activeProducts.length - enrichedCount)
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
+app.post('/api/admin/saika/missed-questions/action', adminAuth, requireRole('owner', 'manager'), (req, res) => {
+  try {
+    const { action, id, answer } = req.body || {};
+    const tr = getSaikaStorefrontTraining();
+    const idx = tr.missedQuestions.findIndex((m) => m.id === id);
+    if (idx < 0) return res.status(404).json({ ok: false, error: 'Question not found' });
+    const item = tr.missedQuestions[idx];
+    if (action === 'delete') {
+      tr.missedQuestions.splice(idx, 1);
+    } else if (action === 'promote_faq') {
+      const cleanAns = String(answer || '').trim();
+      if (!cleanAns) return res.status(400).json({ ok: false, error: 'উত্তর লিখুন।' });
+      tr.faqEntries.unshift({
+        id: 'faq_' + Date.now().toString(36),
+        question: item.question,
+        answer: cleanAns.slice(0, 800)
+      });
+      item.resolved = true;
+    } else {
+      item.resolved = true;
+    }
+    const saved = saveSaikaStorefrontTraining({ missedQuestions: tr.missedQuestions, faqEntries: tr.faqEntries });
+    res.json({ ok: true, training: saved });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
+// Safe 1-Tap Quick-Edit for a fresh Pending Voice Order right from the Caller's Confirmation Card
+app.post('/api/ai-call/order-quick-fix', (req, res) => {
+  try {
+    const { orderId, customerName, customerPhone, address } = req.body || {};
+    const oid = String(orderId || '').trim();
+    if (!/^DOT-[A-Z0-9]{6,12}$/i.test(oid)) return res.status(400).json({ ok: false, error: 'Invalid order ID' });
+    const existing = getOrders().find((o) => String(o.id).toLowerCase() === oid.toLowerCase());
+    if (!existing) return res.status(404).json({ ok: false, error: 'Order not found' });
+    const ageMs = Date.now() - new Date(existing.createdAt || 0).getTime();
+    if (existing.status !== 'pending' || ageMs > 20 * 60 * 1000) {
+      return res.status(403).json({ ok: false, error: 'এই অর্ডারটি আর এডিট করা যাবে না—প্রয়োজনে হেল্পসেন্টারে জানান।' });
+    }
+    const nextCustomer = { ...(existing.customer || {}) };
+    if (typeof customerName === 'string' && customerName.trim().length >= 2) nextCustomer.name = customerName.trim().slice(0, 80);
+    if (typeof customerPhone === 'string' && customerPhone.trim()) {
+      const cleaned = cleanBDPhone(customerPhone.trim());
+      if (!/^01[3-9]\d{8}$/.test(cleaned)) return res.status(400).json({ ok: false, error: 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন।' });
+      nextCustomer.phone = cleaned;
+    }
+    if (typeof address === 'string' && address.trim().length >= 5) nextCustomer.address = address.trim().slice(0, 300);
+    const updated = updateOrder(existing.id, {
+      customer: nextCustomer,
+      history: [
+        ...(Array.isArray(existing.history) ? existing.history : []),
+        { status: existing.status, at: new Date().toISOString(), note: 'Customer verified/edited details via Live Voice Order Card' }
+      ]
+    });
+    res.json({ ok: true, order: { id: updated.id, customerName: nextCustomer.name, customerPhone: nextCustomer.phone, address: nextCustomer.address, total: updated.total } });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
 app.post('/api/admin/saika/keys', adminAuth, requireRole('owner', 'manager'), async (req, res) => {
   try {
     const action = String(req.body?.action || 'add');
@@ -12501,7 +13115,7 @@ if (WebSocketServer) {
             fileSize,
             staff: { username: 'ai-agent', name: '📞 Call Center AI', role: 'ai' }
           });
-          if (savedCall?.id && savedCall?.recordingUrl) {
+          if (savedCall?.id && savedCall?.recordingUrl && typeof runGeminiCallAudit === 'function') {
             runGeminiCallAudit(savedCall.id).catch(() => {});
           }
         } catch (err) {
@@ -12552,6 +13166,11 @@ if (WebSocketServer) {
     const rawName = String(urlObj.searchParams.get('name') || '').trim();
     const rawOrderId = mode !== 'website_inbound' && urlObj.searchParams.get('orderId') ? String(urlObj.searchParams.get('orderId')).trim() : null;
     const rawLandingSlug = String(urlObj.searchParams.get('landingSlug') || '').trim().toLowerCase();
+    const rawPageType = String(urlObj.searchParams.get('pageType') || '').trim().toLowerCase();
+    const rawProductSlug = String(urlObj.searchParams.get('productSlug') || '').trim().toLowerCase();
+    const rawCategorySlug = String(urlObj.searchParams.get('categorySlug') || '').trim().toLowerCase();
+    const rawCartSummary = String(urlObj.searchParams.get('cartSummary') || '').trim().slice(0, 600);
+    const rawPageUrl = String(urlObj.searchParams.get('pageUrl') || '').trim().slice(0, 300);
     const rawDeviceId = String(urlObj.searchParams.get('deviceId') || '').trim();
     const rawFingerprint = String(urlObj.searchParams.get('fp') || '').trim();
     const blockCheck = isAiCallerBlocked(clientIp, rawDeviceId, rawPhone, rawFingerprint);
@@ -12644,6 +13263,17 @@ if (WebSocketServer) {
       mode === 'website_inbound' ? '' : rawFingerprint
     );
     sessionId = 'ailive_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const initialPageCtx = mode !== 'saika_assistant'
+      ? buildVisitorPageContextBlock({
+          pageType: rawPageType,
+          productSlug: rawProductSlug,
+          categorySlug: rawCategorySlug,
+          landingSlug: rawLandingSlug,
+          cartSummary: rawCartSummary,
+          pageUrl: rawPageUrl
+        })
+      : { blockText: '', visualProducts: [], activeProduct: null, activeCategory: null };
+
     const session = {
       sessionId,
       mode,
@@ -12658,6 +13288,12 @@ if (WebSocketServer) {
       knownDevice: ctx.knownDevice,
       landing: matchedLanding,
       landingSlug: matchedLanding?.slug || null,
+      activeProductSlug: initialPageCtx.activeProduct?.slug || rawProductSlug || '',
+      activeProductName: initialPageCtx.activeProduct?.name || '',
+      activeCategorySlug: initialPageCtx.activeCategory?.slug || rawCategorySlug || '',
+      activeCategoryName: initialPageCtx.activeCategory?.name || '',
+      cartSummary: rawCartSummary,
+      pendingVisual: null,
       totalOrders: ctx.totalOrders,
       cancelledCount: ctx.cancelledCount,
       customerTier: ctx.customerTier,
@@ -12784,21 +13420,29 @@ Mode: ${mode}
 Help Center Live Status: ${helpCenterStatusText}
 Customer Tier: ${session.customerTier} (Total Orders: ${session.totalOrders}, Cancelled/Returned: ${session.cancelledCount}).
 Active Order Context: ${orderCtx}
+${initialPageCtx.blockText}
 ${productContextBlock}
+${buildStorefrontTrainingPromptBlock()}
 ${aiCfg.aiPersonaPrompt ? `Owner Instructions: ${aiCfg.aiPersonaPrompt}` : ''}
 
 VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
 1. Speak natural Bangladeshi Bengali (short, warm, human phone-call sentences — no markdown, no bullet points, no emojis!). Always introduce yourself as Saika (সাইকা) from ${storeName}.
 2. Do not pretend to be a human representative. If asked, clearly say you are the store's automated voice assistant.
-3. NEVER guess prices, variations, stock, or delivery charges. Call get_product_details for product questions. State prices/totals only from verified tool results or listed packages above.
-4. ${landingSummary ? `CRITICAL: The customer is calling from the "${landingSummary.title}" landing page. ONLY talk about "${landingSummary.title}" and its packages listed above. Do NOT discuss any other products.` : 'For outbound confirmation: Greet warmly, mention the product, verify shipping address. If customer gives a correction, call update_order_address immediately. If confirmed, call update_order_status("confirmed").'}
+3. NEVER guess prices, variations, stock, or delivery charges — ALWAYS quote prices/stock ONLY from the Store Catalog or Live Customer Screen above.
+   - If the customer asks about benefits, key ingredients, how to use, skin type suitability, or side effects AND those details are missing from the store description, IMMEDIATELY say "এক সেকেন্ড স্যার, আমি সঠিক তথ্যটি চেক করে বলছি..." and call \`fetch_product_web_details({ productName, question })\`!
+   - When recommending or comparing products, call \`show_products_on_screen({ query })\` so the customer sees the product photo, price & order button right on their call screen!
+   - If the customer asks to receive product details/link on WhatsApp, call \`send_whatsapp_product_info({ phone, productName })\`!
+4. ${landingSummary ? `CRITICAL: The customer is calling from the "${landingSummary.title}" landing page. ONLY talk about "${landingSummary.title}" and its packages listed above. Do NOT discuss any other products.` : 'LIVE PAGE CO-BROWSING: You CAN see the exact product or category page the customer currently has open (and any [LIVE SCREEN UPDATE] messages during the call). When they say "এই প্রোডাক্টটা" or "এই ক্যাটাগরি", answer directly about what is on their screen without asking them to repeat the name!'}
 5. DO NOT proactively push or transfer to a human representative. ONLY call \`request_human_transfer\` if the customer explicitly asks to speak to a human representative/staff/manager. If the customer says "না" or wants to order with you, NEVER transfer!
 6. DIRECT ORDER TAKING: When the customer wants to order and gives their name, 11-digit phone number, full delivery address, and product/quantity, IMMEDIATELY call \`create_new_order\` yourself to save the Cash on Delivery pending order, then happily share their Order ID and total price! NEVER transfer the call to a human just because the customer gave a phone number or wants to place an order.
 7. FRAUD & COURIER CHECK: Call check_courier_fraud only when needed to check delivery history. Never accuse, warn, or block a customer based only on AI judgment.`;
 
     const liveTools = [{
       functionDeclarations: [
-        { name: 'get_product_details', description: 'Search product catalog for exact prices, variations, delivery charges, stock, and details', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } } } },
+        { name: 'get_product_details', description: 'Search product catalog for exact prices, variations, delivery charges, stock, and cached AI details', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } } } },
+        { name: 'fetch_product_web_details', description: 'Research and cache accurate benefits, ingredients, usage instructions, and safety notes for a store product when details are missing from the store description. Never use for prices.', parameters: { type: 'OBJECT', properties: { productName: { type: 'STRING' }, question: { type: 'STRING' } }, required: ['productName'] } },
+        { name: 'show_products_on_screen', description: 'Display 1 to 3 matching store product cards (with photo, price, View and Add to Cart buttons) directly inside the customer live call screen', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } }, required: ['query'] } },
+        { name: 'send_whatsapp_product_info', description: 'Send a store product link, price, and usage guide directly to the customer on WhatsApp when they ask for it', parameters: { type: 'OBJECT', properties: { phone: { type: 'STRING' }, productName: { type: 'STRING' } }, required: ['phone', 'productName'] } },
         { name: 'update_order_address', description: 'Update customer shipping address when customer gives a correction', parameters: { type: 'OBJECT', properties: { orderId: { type: 'STRING' }, newAddress: { type: 'STRING' }, note: { type: 'STRING' } }, required: ['newAddress'] } },
         { name: 'update_order_status', description: 'Confirm, hold, or cancel an order', parameters: { type: 'OBJECT', properties: { orderId: { type: 'STRING' }, status: { type: 'STRING', enum: ['confirmed', 'hold', 'cancelled'] }, note: { type: 'STRING' } }, required: ['status'] } },
         {
@@ -13009,7 +13653,17 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
       callbacks: {
         onopen: () => {
           if (clientWs.readyState === 1) {
-            clientWs.send(JSON.stringify({ type: 'ready', sessionId, customerTier: session.customerTier, orderId: session.orderId }));
+            clientWs.send(JSON.stringify({
+              type: 'ready',
+              sessionId,
+              customerTier: session.customerTier,
+              orderId: session.orderId,
+              activeProductName: session.activeProductName || '',
+              activeCategoryName: session.activeCategoryName || ''
+            }));
+            if (initialPageCtx.visualProducts && initialPageCtx.visualProducts.length > 0) {
+              clientWs.send(JSON.stringify({ type: 'visual', kind: 'products', products: initialPageCtx.visualProducts }));
+            }
           }
         },
         onmessage: async (msg) => {
@@ -13047,6 +13701,14 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
             }
             if (execActions.length > 0) {
               clientWs.send(JSON.stringify({ type: 'tool', actions: execActions }));
+            }
+            if (session.pendingVisual) {
+              try {
+                if (clientWs.readyState === 1) {
+                  clientWs.send(JSON.stringify({ type: 'visual', ...session.pendingVisual }));
+                }
+              } catch (_) {}
+              session.pendingVisual = null;
             }
             if (session.transferRequested && !session.transferSentToClient) {
               session.transferSentToClient = true;
@@ -13104,6 +13766,12 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
       ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: ${ctx.knownDevice.name}-কে আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং জানতে চাও তিনি ${ctx.knownDevice.lastProduct || landingSummary?.title || 'অর্ডার'} সম্পর্কে জানতে চাইছেন কিনা।`
       : landingSummary
       ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং বলো আপনি ${landingSummary.title} নিয়ে সাহায্য করতে আছেন, কীভাবে সহযোগিতা করতে পারেন।`
+      : initialPageCtx.activeProduct
+      ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি মানোন্নয়নের জন্য রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং বলো দেখছি আপনি "${initialPageCtx.activeProduct.name}" প্রোডাক্টটি দেখছেন—এই প্রোডাক্ট সম্পর্কে কোনো প্রশ্ন আছে নাকি অর্ডার করতে চান?`
+      : initialPageCtx.activeCategory
+      ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি মানোন্নয়নের জন্য রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং বলো দেখছি আপনি আমাদের "${initialPageCtx.activeCategory.name}" কালেকশন দেখছেন—কোন প্রোডাক্টটি নিয়ে জানতে চান বলুন।`
+      : rawCartSummary
+      ? `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি মানোন্নয়নের জন্য রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং বলো আপনার কার্টে থাকা প্রোডাক্ট বা অন্য যেকোনো বিষয়ে কীভাবে সাহায্য করতে পারি?`
       : `এখনই অপেক্ষা না করে একদম স্বাভাবিক ও একই বাংলা কণ্ঠে কল রিসিভ করো: আসসালামু আলাইকুম বলে ${storeName} থেকে সাইকা পরিচয় দাও, কলটি রেকর্ড হচ্ছে সংক্ষেপে জানাও, এবং আজ কীভাবে সহযোগিতা করতে পারেন তা জানতে চাও।`;
 
     setTimeout(() => {
@@ -13120,8 +13788,31 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
         if (msg.type === 'audio' && msg.data) {
           pushPcmSegment(msg.data, true, false);
           geminiSession.sendRealtimeInput({ audio: { data: msg.data, mimeType: 'audio/pcm;rate=16000' } });
-        } else if (msg.type === 'audio_stream_end') {
-          geminiSession.sendRealtimeInput({ audioStreamEnd: true });
+        } else if (msg.type === 'page_context' && mode !== 'saika_assistant') {
+          const nextCtx = buildVisitorPageContextBlock({
+            pageType: String(msg.pageType || ''),
+            productSlug: String(msg.productSlug || ''),
+            categorySlug: String(msg.categorySlug || ''),
+            landingSlug: String(msg.landingSlug || ''),
+            cartSummary: String(msg.cartSummary || ''),
+            pageUrl: String(msg.pageUrl || '')
+          });
+          session.activeProductSlug = nextCtx.activeProduct?.slug || String(msg.productSlug || '');
+          session.activeProductName = nextCtx.activeProduct?.name || '';
+          session.activeCategorySlug = nextCtx.activeCategory?.slug || String(msg.categorySlug || '');
+          session.activeCategoryName = nextCtx.activeCategory?.name || '';
+          session.cartSummary = String(msg.cartSummary || '');
+          if (nextCtx.blockText) {
+            try {
+              geminiSession.sendClientContent({
+                turns: [{ role: 'user', parts: [{ text: `[LIVE SCREEN UPDATE — Customer just navigated to a new page. Silently remember this new context and do NOT speak until the customer speaks]: ${nextCtx.blockText}` }] }],
+                turnComplete: false
+              });
+            } catch (_) {}
+          }
+          if (nextCtx.visualProducts && nextCtx.visualProducts.length > 0 && clientWs.readyState === 1) {
+            clientWs.send(JSON.stringify({ type: 'visual', kind: 'products', products: nextCtx.visualProducts }));
+          }
         } else if (msg.type === 'text' && msg.text) {
           geminiSession.sendClientContent({ turns: [{ role: 'user', parts: [{ text: String(msg.text) }] }], turnComplete: true });
         }

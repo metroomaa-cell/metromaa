@@ -2,6 +2,7 @@ export interface LiveAiCallCallbacks {
   onStatus: (status: 'connecting' | 'ringing' | 'connected' | 'ended' | 'error', info?: any) => void;
   onTranscript?: (role: 'user' | 'ai' | 'sys', text: string) => void;
   onTool?: (actions: any[]) => void;
+  onVisual?: (payload: { kind: 'products' | 'order_confirm'; products?: any[]; order?: any }) => void;
   onTransfer?: (target: any) => void;
   onVolume?: (level: number) => void;
 }
@@ -362,7 +363,8 @@ export class LiveAiCallClient {
       src.buffer = buf;
       src.connect(this.outputGain || this.playCtx.destination);
       const now = this.playCtx.currentTime;
-      const startAt = this.nextPlayTime > now + 0.005 ? this.nextPlayTime : now + 0.035;
+      // 85ms jitter buffer lead on fresh speech start prevents micro-stutters on mobile/WiFi networks
+      const startAt = this.nextPlayTime > now + 0.008 ? this.nextPlayTime : now + 0.085;
       src.start(startAt);
       this.nextPlayTime = startAt + buf.duration;
       this.activeSources.push(src);
@@ -397,7 +399,21 @@ export class LiveAiCallClient {
     } catch (_) {}
   }
 
-  async start(params: { mode: string; voiceName?: string; phone?: string; name?: string; orderId?: string; landingSlug?: string; ticket?: string; token?: string }) {
+  async start(params: {
+    mode: string;
+    voiceName?: string;
+    phone?: string;
+    name?: string;
+    orderId?: string;
+    landingSlug?: string;
+    pageType?: string;
+    productSlug?: string;
+    categorySlug?: string;
+    cartSummary?: string;
+    pageUrl?: string;
+    ticket?: string;
+    token?: string;
+  }) {
     if (activeSingletonClient && activeSingletonClient !== this) {
       try { activeSingletonClient.hangup(); } catch (_) {}
       activeSingletonClient = null;
@@ -437,6 +453,11 @@ export class LiveAiCallClient {
     if (params.name) q.set('name', params.name);
     if (params.orderId) q.set('orderId', params.orderId);
     if (params.landingSlug) q.set('landingSlug', params.landingSlug);
+    if (params.pageType) q.set('pageType', params.pageType);
+    if (params.productSlug) q.set('productSlug', params.productSlug);
+    if (params.categorySlug) q.set('categorySlug', params.categorySlug);
+    if (params.cartSummary) q.set('cartSummary', params.cartSummary.slice(0, 600));
+    if (params.pageUrl) q.set('pageUrl', params.pageUrl.slice(0, 300));
     try {
       let devId = localStorage.getItem('dot_ai_device_id');
       if (!devId) {
@@ -524,6 +545,8 @@ export class LiveAiCallClient {
           this.cb.onTranscript?.(msg.role === 'user' ? 'user' : 'ai', msg.text);
         } else if (msg.type === 'tool' && msg.actions) {
           this.cb.onTool?.(msg.actions);
+        } else if (msg.type === 'visual' && msg.kind) {
+          this.cb.onVisual?.({ kind: msg.kind, products: msg.products, order: msg.order });
         } else if (msg.type === 'transfer') {
           this.intentionalEnd = true;
           this.cb.onTransfer?.(msg.target);
@@ -591,18 +614,30 @@ export class LiveAiCallClient {
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       this.processor = proc;
 
-      // Smart Voice Activity Noise Gate + Echo Bleed Guard:
-      // Prevents room ambient hiss and loudspeaker bleed from feeding AI's own voice back into Gemini (which causes voice-timbre drift)
+      // Smooth Continuous VAD Pipeline:
+      // Streams real audio when user speaks and clean digital silence during pauses so Gemini 3.8 Live's native VAD
+      // never stalls, never gets cut off mid-sentence, and never hears ambient speaker bleed.
       let speechHangover = 0;
-      let wasStreamingSpeech = false;
-      const NOISE_GATE_IDLE = 0.015;
-      const NOISE_GATE_WHILE_AI_SPEAKS = 0.055;
+      let silenceTail = 0;
+      const NOISE_GATE_IDLE = 0.008;
+      const NOISE_GATE_WHILE_AI_SPEAKS = 0.032;
+      const silentFrameCache = new Map<number, string>();
+      const getSilentBase64 = (inLen: number, inRate: number): string => {
+        const outLen = Math.max(1, Math.floor(inLen / (inRate / 16000)));
+        const cached = silentFrameCache.get(outLen);
+        if (cached) return cached;
+        const zeros = new Uint8Array(outLen * 2);
+        let bin = '';
+        for (let i = 0; i < zeros.length; i++) bin += String.fromCharCode(0);
+        const b64 = btoa(bin);
+        silentFrameCache.set(outLen, b64);
+        return b64;
+      };
 
       proc.onaudioprocess = (e) => {
         if (this.closed || this.muted || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
         const ch = e.inputBuffer.getChannelData(0);
 
-        // Detect user's live voice activity
         let peak = 0;
         for (let i = 0; i < ch.length; i++) {
           const v = Math.abs(ch[i]);
@@ -615,20 +650,18 @@ export class LiveAiCallClient {
         const threshold = aiCurrentlySpeaking ? NOISE_GATE_WHILE_AI_SPEAKS : NOISE_GATE_IDLE;
 
         if (peak >= threshold) {
-          // Voice active: hold gate open for ~600ms (~7 frames) so words aren't truncated
-          speechHangover = 7;
+          speechHangover = 10; // ~850ms natural hangover so words & Bengali pauses are never clipped
+          silenceTail = 14;    // follow with ~1.2s of clean digital silence so Server VAD finalizes turn smoothly
         } else if (speechHangover > 0) {
           speechHangover--;
         }
 
-        // Only stream audio when voice is active or within hangover; signal audioStreamEnd cleanly on silence
         if (speechHangover > 0) {
-          wasStreamingSpeech = true;
           const b64 = this.downsampleTo16kBase64(ch, ctx.sampleRate);
           this.ws.send(JSON.stringify({ type: 'audio', data: b64 }));
-        } else if (wasStreamingSpeech) {
-          wasStreamingSpeech = false;
-          try { this.ws.send(JSON.stringify({ type: 'audio_stream_end' })); } catch (_) {}
+        } else if (silenceTail > 0) {
+          silenceTail--;
+          this.ws.send(JSON.stringify({ type: 'audio', data: getSilentBase64(ch.length, ctx.sampleRate) }));
         }
       };
 
@@ -642,6 +675,14 @@ export class LiveAiCallClient {
       proc.connect(silentSink);
       silentSink.connect(ctx.destination);
     } catch (_) {}
+  }
+
+  sendPageContext(ctx: { pageType?: string; productSlug?: string; categorySlug?: string; landingSlug?: string; cartSummary?: string; pageUrl?: string }) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'page_context', ...ctx }));
+      } catch (_) {}
+    }
   }
 
   setMuted(m: boolean) {

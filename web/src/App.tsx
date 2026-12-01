@@ -937,6 +937,7 @@ function MobileTabs() {
 
 function SmartWhatsAppChat() {
   const route = useRoute();
+  const cartCtx = useCart();
   const language = useStoreLanguage();
   const [num, setNum] = useState('');
   const [brand, setBrand] = useState(() => resolveBrandName(getCachedSettings()?.storeName));
@@ -1125,8 +1126,76 @@ function SmartWhatsAppChat() {
   const [aiTextInput, setAiTextInput] = useState('');
   const [aiShowKeypad, setAiShowKeypad] = useState(false);
   const [aiAudioMode, setAiAudioMode] = useState<'speaker' | 'earpiece'>('speaker');
+  const [aiVisualProducts, setAiVisualProducts] = useState<any[]>([]);
+  const [aiOrderCard, setAiOrderCard] = useState<any | null>(null);
+  const [aiOrderEditing, setAiOrderEditing] = useState(false);
+  const [aiOrderDraft, setAiOrderDraft] = useState<{ name: string; phone: string; address: string }>({ name: '', phone: '', address: '' });
+  const [aiOrderSaving, setAiOrderSaving] = useState(false);
+  const [aiOrderSavedMsg, setAiOrderSavedMsg] = useState('');
+  const [aiLiveScreenLabel, setAiLiveScreenLabel] = useState('');
   const [chatyOpen, setChatyOpen] = useState(false);
   const aiLiveRef = useRef<LiveAiCallClient | null>(null);
+
+  const buildCurrentPageContext = () => {
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    const pMatch = pathname.match(/^\/(?:page|landing|p)\/([^/?#]+)/i);
+    const landingSlug = pMatch ? decodeURIComponent(pMatch[1]) : (route.name === 'page' && route.param ? String(route.param) : '');
+    const productSlug = route.name === 'product' && route.param ? String(route.param) : '';
+    const categorySlug = route.name === 'shop' && route.param ? String(route.param) : '';
+    const pageType = landingSlug ? 'landing' : productSlug ? 'product' : categorySlug ? 'category' : (route.name || 'home');
+    const lines = Array.isArray(cartCtx?.lines) ? cartCtx.lines : [];
+    const cartSummary = lines.length > 0
+      ? lines.slice(0, 6).map((l) => `${l.name} x${l.qty} (${l.price * l.qty}৳)`).join(', ') + ` | Total: ${cartCtx.total}৳`
+      : '';
+    return {
+      pageType,
+      productSlug,
+      categorySlug,
+      landingSlug,
+      cartSummary,
+      pageUrl: typeof window !== 'undefined' ? window.location.href : ''
+    };
+  };
+
+  // Live Co-Browsing: Whenever visitor switches Product / Category / Cart DURING an active AI call, notify Saika silently!
+  useEffect(() => {
+    if (aiCallStatusRef.current !== 'connected' || !aiLiveRef.current) return;
+    const ctx = buildCurrentPageContext();
+    aiLiveRef.current.sendPageContext(ctx);
+    if (ctx.productSlug) setAiLiveScreenLabel(ctx.productSlug.replace(/-/g, ' '));
+    else if (ctx.categorySlug) setAiLiveScreenLabel(ctx.categorySlug.replace(/-/g, ' '));
+    else setAiLiveScreenLabel('');
+  }, [route.name, route.param, cartCtx?.lines?.length]);
+
+  const handleQuickFixVoiceOrder = async () => {
+    if (!aiOrderCard?.id || aiOrderSaving) return;
+    setAiOrderSaving(true);
+    setAiOrderSavedMsg('');
+    try {
+      const r = await fetch('/api/ai-call/order-quick-fix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: aiOrderCard.id,
+          customerName: aiOrderDraft.name.trim(),
+          customerPhone: aiOrderDraft.phone.trim(),
+          address: aiOrderDraft.address.trim()
+        })
+      }).then((x) => x.json());
+      if (r?.ok) {
+        setAiOrderCard((prev: any) => prev ? { ...prev, customerName: r.order.customerName, customerPhone: r.order.customerPhone, address: r.order.address } : prev);
+        setAiOrderEditing(false);
+        setAiOrderSavedMsg(language === 'bn' ? '✅ তথ্য আপডেট হয়েছে!' : '✅ Order details updated!');
+        setTimeout(() => setAiOrderSavedMsg(''), 3500);
+      } else {
+        setAiOrderSavedMsg('⚠️ ' + (r?.error || 'Update failed'));
+      }
+    } catch {
+      setAiOrderSavedMsg('⚠️ নেটওয়ার্ক সমস্যা');
+    } finally {
+      setAiOrderSaving(false);
+    }
+  };
 
   useEffect(() => {
     fetch('/api/ai-call/config').then((r) => r.json()).then((d) => {
@@ -1197,6 +1266,10 @@ function SmartWhatsAppChat() {
       aiLiveRef.current = null;
     }
     setAiTurns([]);
+    setAiVisualProducts([]);
+    setAiOrderCard(null);
+    setAiOrderEditing(false);
+    setAiLiveScreenLabel('');
     setAiSeconds(0);
     setAiMuted(false);
     setAiVol(0);
@@ -1208,6 +1281,8 @@ function SmartWhatsAppChat() {
         if (st === 'ringing') {
           setAiTurns([{ role: 'sys', text: isBn ? '📞 রিং হচ্ছে... (কলটি রেকর্ড করা হচ্ছে)' : '📞 Ringing... (Call is recorded)' }]);
         } else if (st === 'connected') {
+          if (info?.activeProductName) setAiLiveScreenLabel(info.activeProductName);
+          else if (info?.activeCategoryName) setAiLiveScreenLabel(info.activeCategoryName);
           setAiTurns((prev) => [...prev, { role: 'sys', text: isBn ? '🟢 কল সংযুক্ত হয়েছে — কলটি মানোন্নয়নের জন্য রেকর্ড করা হচ্ছে' : '🟢 Connected — This call is being recorded' }]);
         } else if (st === 'error') {
           const errStr = typeof info === 'string' ? info : (info?.error || '');
@@ -1236,6 +1311,20 @@ function SmartWhatsAppChat() {
           }
           return [...prev, { role, text }];
         });
+      },
+      onVisual: (payload) => {
+        if (payload.kind === 'products' && Array.isArray(payload.products)) {
+          setAiVisualProducts(payload.products);
+        } else if (payload.kind === 'order_confirm' && payload.order) {
+          setAiOrderCard(payload.order);
+          setAiOrderDraft({
+            name: String(payload.order.customerName || ''),
+            phone: String(payload.order.customerPhone || ''),
+            address: String(payload.order.address || '')
+          });
+          setAiOrderEditing(false);
+          setAiOrderSavedMsg('');
+        }
       },
       onTransfer: () => {
         setAiTurns((prev) => [...prev, { role: 'sys', text: isBn ? '🔄 প্রতিনিধির সাথে সংযুক্ত করা হচ্ছে...' : '🔄 Transferring to live agent...' }]);
@@ -1300,9 +1389,13 @@ function SmartWhatsAppChat() {
       } catch (_) {}
     }
 
-    const pMatch = typeof window !== 'undefined' ? window.location.pathname.match(/^\/(?:page|landing|p)\/([^/?#]+)/i) : null;
-    const landingSlug = pMatch ? decodeURIComponent(pMatch[1]) : '';
-    await client.start({ mode: 'website_inbound', name: effectiveName, phone: effectivePhone, landingSlug });
+    const pageCtx = buildCurrentPageContext();
+    await client.start({
+      mode: 'website_inbound',
+      name: effectiveName,
+      phone: effectivePhone,
+      ...pageCtx
+    });
   };
 
   const sendAiVisitorTurn = () => {
@@ -2607,7 +2700,121 @@ function SmartWhatsAppChat() {
                     <div style={{ fontSize: 10, fontWeight: 700, color: '#fda4af', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.28)', padding: '2px 9px', borderRadius: 999 }}>
                       {isBn ? 'REC · মানোন্নয়নের জন্য কলটি রেকর্ড হচ্ছে' : 'REC · Call recorded for quality'}
                     </div>
+                    {aiLiveScreenLabel && (
+                      <div style={{ fontSize: 10.5, fontWeight: 700, color: '#fde68a', background: 'rgba(212,175,55,0.14)', border: '1px solid rgba(212,175,55,0.34)', padding: '3px 10px', borderRadius: 999, maxWidth: '94%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        👁️ {isBn ? `সাইকা দেখছে: ${aiLiveScreenLabel}` : `Saika sees: ${aiLiveScreenLabel}`}
+                      </div>
+                    )}
                   </div>
+
+                  {/* Live Order Confirmation & 1-Tap Quick-Edit Card */}
+                  {aiOrderCard && (
+                    <div style={{ padding: '10px 11px', borderRadius: 13, background: 'linear-gradient(135deg, rgba(16,185,129,0.16), rgba(212,175,55,0.10))', border: '1px solid rgba(52,211,153,0.42)', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: '#6ee7b7' }}>
+                          ✅ {isBn ? `অর্ডার কনফার্মড #${String(aiOrderCard.id || '').replace('DOT-', '')}` : `Order #${aiOrderCard.id}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setAiOrderEditing((v) => !v)}
+                          style={{ fontSize: 10.5, fontWeight: 700, color: '#fde68a', background: 'rgba(212,175,55,0.18)', border: '1px solid rgba(212,175,55,0.4)', borderRadius: 7, padding: '2px 7px', cursor: 'pointer' }}
+                        >
+                          {aiOrderEditing ? (isBn ? 'বাতিল' : 'Cancel') : (isBn ? '✏️ তথ্য ঠিক করুন' : '✏️ Edit')}
+                        </button>
+                      </div>
+                      {!aiOrderEditing ? (
+                        <div style={{ fontSize: 11, color: '#e2e8f0', lineHeight: 1.5 }}>
+                          <div><b>{aiOrderCard.customerName}</b> · {aiOrderCard.customerPhone}</div>
+                          <div style={{ color: '#cbd5e1' }}>📍 {aiOrderCard.address}</div>
+                          <div style={{ color: '#fde68a', fontWeight: 700, marginTop: 2 }}>
+                            💰 {isBn ? `মোট ৳${aiOrderCard.total} (ডেলিভারি ৳${aiOrderCard.delivery} সহ · ক্যাশ অন ডেলিভারি)` : `Total ৳${aiOrderCard.total} (COD)`}
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                          <input
+                            value={aiOrderDraft.name}
+                            onChange={(e) => setAiOrderDraft((d) => ({ ...d, name: e.target.value }))}
+                            placeholder={isBn ? 'আপনার নাম' : 'Your Name'}
+                            style={{ width: '100%', padding: '5px 8px', borderRadius: 7, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(0,0,0,0.45)', color: '#fff', fontSize: 11.5 }}
+                          />
+                          <input
+                            value={aiOrderDraft.phone}
+                            onChange={(e) => setAiOrderDraft((d) => ({ ...d, phone: e.target.value }))}
+                            placeholder={isBn ? '১১ ডিজিটের মোবাইল নম্বর' : '11-digit Phone'}
+                            style={{ width: '100%', padding: '5px 8px', borderRadius: 7, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(0,0,0,0.45)', color: '#fff', fontSize: 11.5 }}
+                          />
+                          <input
+                            value={aiOrderDraft.address}
+                            onChange={(e) => setAiOrderDraft((d) => ({ ...d, address: e.target.value }))}
+                            placeholder={isBn ? 'সম্পূর্ণ ঠিকানা' : 'Full Address'}
+                            style={{ width: '100%', padding: '5px 8px', borderRadius: 7, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(0,0,0,0.45)', color: '#fff', fontSize: 11.5 }}
+                          />
+                          <button
+                            type="button"
+                            disabled={aiOrderSaving}
+                            onClick={handleQuickFixVoiceOrder}
+                            style={{ padding: '6px 10px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, #d4af37, #f5d77b)', color: '#111', fontSize: 11.5, fontWeight: 800, cursor: 'pointer' }}
+                          >
+                            {aiOrderSaving ? (isBn ? 'সেভ হচ্ছে…' : 'Saving…') : (isBn ? '💾 সঠিক তথ্য সেভ করুন' : '💾 Save Changes')}
+                          </button>
+                        </div>
+                      )}
+                      {aiOrderSavedMsg && <div style={{ fontSize: 10.5, color: '#6ee7b7', fontWeight: 700 }}>{aiOrderSavedMsg}</div>}
+                    </div>
+                  )}
+
+                  {/* Voice-to-Visual Live Product Cards Strip */}
+                  {aiVisualProducts.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, textAlign: 'left' }}>
+                      <div style={{ fontSize: 10, fontWeight: 700, color: '#f5d77b', letterSpacing: 0.4, textTransform: 'uppercase' }}>
+                        ✨ {isBn ? 'সাইকার দেখানো প্রোডাক্ট' : 'Products from Saika'}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 152, overflowY: 'auto' }}>
+                        {aiVisualProducts.slice(0, 3).map((vp: any) => (
+                          <div
+                            key={vp.id || vp.slug}
+                            style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '7px 8px', borderRadius: 11, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(212,175,55,0.25)' }}
+                          >
+                            {vp.image ? (
+                              <img src={vp.image} alt={vp.name} style={{ width: 42, height: 42, borderRadius: 8, objectFit: 'cover', flexShrink: 0, background: '#111' }} />
+                            ) : (
+                              <div style={{ width: 42, height: 42, borderRadius: 8, background: 'rgba(212,175,55,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>🛍️</div>
+                            )}
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{vp.name}</div>
+                              <div style={{ fontSize: 11, fontWeight: 800, color: '#f5d77b', marginTop: 1 }}>
+                                ৳{vp.price}
+                                {vp.compareAt && vp.compareAt > vp.price && (
+                                  <span style={{ fontSize: 10, color: '#94a3b8', textDecoration: 'line-through', marginLeft: 5, fontWeight: 500 }}>৳{vp.compareAt}</span>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flexShrink: 0 }}>
+                              {vp.slug && (
+                                <button
+                                  type="button"
+                                  onClick={() => go('product', vp.slug)}
+                                  style={{ fontSize: 10, fontWeight: 700, padding: '3px 7px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: '#fff', cursor: 'pointer' }}
+                                >
+                                  {isBn ? 'দেখুন' : 'View'}
+                                </button>
+                              )}
+                              {vp.inStock !== false && (
+                                <button
+                                  type="button"
+                                  onClick={() => cartCtx?.add?.({ id: vp.id || vp.slug, slug: vp.slug, name: vp.name, price: vp.price, image: vp.image || '' } as any, 1)}
+                                  style={{ fontSize: 10, fontWeight: 800, padding: '3px 7px', borderRadius: 6, border: 'none', background: 'linear-gradient(135deg, #d4af37, #f5d77b)', color: '#111', cursor: 'pointer' }}
+                                >
+                                  {isBn ? '+ কার্ট' : '+ Bag'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {audioRouteHint && (
                     <div style={{ padding: '6px 9px', borderRadius: 9, background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.28)', fontSize: 10.5, color: '#fde68a', lineHeight: 1.4 }}>

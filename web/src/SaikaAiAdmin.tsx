@@ -216,6 +216,35 @@ export function SaikaAiAdmin({
   const [memContent, setMemContent] = useState('');
   const [addingMem, setAddingMem] = useState(false);
 
+  // Storefront Sales Training, 1-Click AI Catalog Enrichment & Call Intelligence State
+  const [sfTraining, setSfTraining] = useState<{
+    salesRules: string;
+    faqEntries: { id: string; question: string; answer: string }[];
+    autoWhatsappAfterVoiceOrder: boolean;
+    enableWebEnrichment: boolean;
+    missedQuestions: { id: string; at: string; question: string; productContext?: string; resolved?: boolean }[];
+  }>({
+    salesRules: '',
+    faqEntries: [],
+    autoWhatsappAfterVoiceOrder: true,
+    enableWebEnrichment: true,
+    missedQuestions: [],
+  });
+  const [enrichStats, setEnrichStats] = useState<{ totalProducts: number; enrichedCount: number; remainingCount: number }>({
+    totalProducts: 0,
+    enrichedCount: 0,
+    remainingCount: 0,
+  });
+  const [enrichedSample, setEnrichedSample] = useState<any[]>([]);
+  const [savingSfTraining, setSavingSfTraining] = useState(false);
+  const [enrichingBusy, setEnrichingBusy] = useState(false);
+  const [enrichProgressMsg, setEnrichProgressMsg] = useState('');
+  const enrichStopRef = useRef(false);
+  const [faqQ, setFaqQ] = useState('');
+  const [faqA, setFaqA] = useState('');
+  const [promoteId, setPromoteId] = useState<string | null>(null);
+  const [promoteAns, setPromoteAns] = useState('');
+
   const showNotice = useCallback((text: string, type: 'ok' | 'err' = 'ok') => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 5000);
@@ -236,10 +265,22 @@ export function SaikaAiAdmin({
     async (initial = false) => {
       if (initial) setLoading(true);
       try {
-        const [ctrlRes, briefRes] = await Promise.all([
+        const [ctrlRes, briefRes, sfRes] = await Promise.all([
           saikaFetch('/admin/saika/control'),
           saikaFetch('/admin/ai-copilot/briefing'),
+          saikaFetch('/admin/saika/storefront-training'),
         ]);
+        if (sfRes?.ok && sfRes.training) {
+          setSfTraining({
+            salesRules: String(sfRes.training.salesRules || ''),
+            faqEntries: Array.isArray(sfRes.training.faqEntries) ? sfRes.training.faqEntries : [],
+            autoWhatsappAfterVoiceOrder: sfRes.training.autoWhatsappAfterVoiceOrder !== false,
+            enableWebEnrichment: sfRes.training.enableWebEnrichment !== false,
+            missedQuestions: Array.isArray(sfRes.training.missedQuestions) ? sfRes.training.missedQuestions : [],
+          });
+          if (sfRes.stats) setEnrichStats(sfRes.stats);
+          if (Array.isArray(sfRes.enrichedSample)) setEnrichedSample(sfRes.enrichedSample);
+        }
         if (ctrlRes?.ok) {
           const mergedCfg: SaikaControlConfig = {
             ...DEFAULT_CONFIG,
@@ -1747,6 +1788,324 @@ export function SaikaAiAdmin({
                     )}
                   </div>
                 </div>
+              </div>
+
+              {/* =====================================================================
+                  STOREFRONT CUSTOMER AI TRAINING, 1-CLICK ENRICHMENT & CALL INTELLIGENCE
+                 ===================================================================== */}
+              <div style={{ marginTop: 8, paddingTop: 18, borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+                <div className="fin-note" style={{ marginBottom: 14, background: 'rgba(212,175,55,0.08)', borderColor: 'rgba(212,175,55,0.3)' }}>
+                  <b>🛍️ কাস্টমার সেলস, প্রোডাক্ট নলেজ ও Call Intelligence হাব (Storefront AI):</b>
+                  <span>
+                    এখানকার প্রোডাক্ট নলেজ, সেলস/কম্বো স্ক্রিপ্ট ও FAQ সরাসরি <b>কাস্টমারদের ফ্রি ভয়েস কল ও লাইভ চ্যাটে</b> সাইকা ব্যবহার করবে। প্রাইভেট বসের ডাটা কখনোই কাস্টমারদের সাথে শেয়ার হবে না।
+                  </span>
+                </div>
+
+                {/* 1-Click AI Product Enrichment Card */}
+                <div className="fin-form-card" style={{ margin: '0 0 16px 0' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
+                    <div>
+                      <h3 style={{ fontSize: 15, margin: 0 }}>✨ ১-ক্লিক AI প্রোডাক্ট নলেজ এনরিচমেন্ট (Auto Web Research & Cache)</h3>
+                      <p className="fin-help" style={{ margin: '4px 0 0 0' }}>
+                        যে প্রোডাক্টগুলোর উপাদান, ব্যবহারবিধি ও উপকারিতা মিসিং আছে, সাইকা Google Search থেকে নির্ভুল তথ্য সংগ্রহ করে ডাটাবেজে ক্যাশ করে রাখবে (দাম ও স্টক সবসময় ১০০% আপনার স্টোর থেকেই বলবে)।
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {!enrichingBusy ? (
+                        <button
+                          type="button"
+                          className="sa-btn"
+                          onClick={async () => {
+                            enrichStopRef.current = false;
+                            setEnrichingBusy(true);
+                            setEnrichProgressMsg('অনলাইন থেকে মিসিং প্রোডাক্ট ডিটেইলস সংগ্রহ শুরু হয়েছে…');
+                            try {
+                              let rounds = 0;
+                              while (!enrichStopRef.current && rounds < 45) {
+                                rounds++;
+                                const resp = await fetch('/api/admin/saika/enrich-catalog', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json', 'x-admin-token': getTok() },
+                                  body: JSON.stringify({ batchSize: 5 }),
+                                }).then((r) => r.json());
+                                if (!resp?.ok) {
+                                  showNotice(resp?.error || 'এনরিচমেন্ট ব্যর্থ হয়েছে', 'err');
+                                  break;
+                                }
+                                if (resp.stats) setEnrichStats(resp.stats);
+                                setEnrichProgressMsg(
+                                  `✅ সম্পন্ন: ${resp.stats?.enrichedCount || 0} / ${resp.stats?.totalProducts || 0}টি প্রোডাক্ট (বাকি ${resp.stats?.remainingCount || 0}টি)`
+                                );
+                                if (!resp.processed || (resp.stats?.remainingCount || 0) <= 0) break;
+                              }
+                              showNotice('✅ প্রোডাক্ট নলেজ এনরিচমেন্ট আপডেট হয়েছে!');
+                              loadAll(false);
+                            } catch (e: any) {
+                              showNotice(e?.message || 'নেটওয়ার্ক এরর', 'err');
+                            } finally {
+                              setEnrichingBusy(false);
+                            }
+                          }}
+                        >
+                          ✨ মিসিং প্রোডাক্ট এনরিচ করুন ({enrichStats.remainingCount}টি বাকি)
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="fin-text-btn"
+                          style={{ color: '#fca5a5', borderColor: 'rgba(248,113,113,0.4)' }}
+                          onClick={() => {
+                            enrichStopRef.current = true;
+                            setEnrichProgressMsg('থামানো হচ্ছে…');
+                          }}
+                        >
+                          ⏹ থামান
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Progress Bar */}
+                  <div style={{ marginBottom: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#cbd5e1', marginBottom: 5 }}>
+                      <span>এনরিচড প্রোডাক্ট: <b>{enrichStats.enrichedCount}</b> / {enrichStats.totalProducts}</span>
+                      <span>{enrichStats.totalProducts > 0 ? Math.round((enrichStats.enrichedCount / enrichStats.totalProducts) * 100) : 0}%</span>
+                    </div>
+                    <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${enrichStats.totalProducts > 0 ? Math.min(100, Math.round((enrichStats.enrichedCount / enrichStats.totalProducts) * 100)) : 0}%`,
+                          background: 'linear-gradient(90deg, #d4af37, #10b981)',
+                          transition: 'width 0.3s ease',
+                        }}
+                      />
+                    </div>
+                    {enrichProgressMsg && <div style={{ fontSize: 12, color: '#fde68a', marginTop: 6 }}>{enrichProgressMsg}</div>}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderRadius: 10, background: '#100f18', border: '1px solid rgba(255,255,255,0.07)' }}>
+                      <div>
+                        <div style={{ fontSize: 12.5, fontWeight: 700, color: '#fff' }}>🌐 কলের সময় অটো অনলাইন সার্চ + ক্যাশ</div>
+                        <div style={{ fontSize: 11, color: '#94a3b8' }}>মিসিং ডিটেইলস চাইলে অনলাইন থেকে এনে ক্যাশ করবে</div>
+                      </div>
+                      <PillSwitch
+                        checked={sfTraining.enableWebEnrichment}
+                        onChange={async (v) => {
+                          setSfTraining((s) => ({ ...s, enableWebEnrichment: v }));
+                          await saikaFetch('/admin/saika/storefront-training', { method: 'PUT', body: JSON.stringify({ enableWebEnrichment: v }) });
+                          showNotice('✅ সেটিংস সেভ হয়েছে');
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderRadius: 10, background: '#100f18', border: '1px solid rgba(255,255,255,0.07)' }}>
+                      <div>
+                        <div style={{ fontSize: 12.5, fontWeight: 700, color: '#fff' }}>💬 ভয়েস অর্ডারের পর অটো WhatsApp রিসিপ্ট</div>
+                        <div style={{ fontSize: 11, color: '#94a3b8' }}>অর্ডার ইনভয়েস ও ব্যবহারবিধি WhatsApp-এ পাঠাবে</div>
+                      </div>
+                      <PillSwitch
+                        checked={sfTraining.autoWhatsappAfterVoiceOrder}
+                        onChange={async (v) => {
+                          setSfTraining((s) => ({ ...s, autoWhatsappAfterVoiceOrder: v }));
+                          await saikaFetch('/admin/saika/storefront-training', { method: 'PUT', body: JSON.stringify({ autoWhatsappAfterVoiceOrder: v }) });
+                          showNotice('✅ সেটিংস সেভ হয়েছে');
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: 16 }}>
+                  {/* Sales, Upsell & Combo Script */}
+                  <div className="fin-form-card" style={{ margin: 0 }}>
+                    <h3 style={{ fontSize: 15, marginBottom: 10 }}>🎯 সেলস স্ক্রিপ্ট, কম্বো/আপসেল ও পলিসি ট্রেইনিং</h3>
+                    <textarea
+                      rows={6}
+                      value={sfTraining.salesRules}
+                      onChange={(e) => setSfTraining((s) => ({ ...s, salesRules: e.target.value }))}
+                      placeholder="যেমন:&#10;- কেউ Niacinamide সিরাম নিলে সাথে Cleanser বা Sunscreen সাজেস্ট করবে।&#10;- ২টা প্রোডাক্ট একসাথে নিলে ডেলিভারি চার্জ সাশ্রয় হয় জানাবে।&#10;- সব পণ্য ১০০% অরিজিনাল ইমপোর্টেড ও গোপন প্যাকেজিংয়ে ডেলিভারি হয়।"
+                      style={{ marginBottom: 12 }}
+                    />
+                    <button
+                      type="button"
+                      className="sa-btn"
+                      disabled={savingSfTraining}
+                      onClick={async () => {
+                        setSavingSfTraining(true);
+                        const r = await saikaFetch('/admin/saika/storefront-training', {
+                          method: 'PUT',
+                          body: JSON.stringify({ salesRules: sfTraining.salesRules }),
+                        });
+                        setSavingSfTraining(false);
+                        if (r?.ok) showNotice('✅ কাস্টমার সেলস ট্রেইনিং সেভ হয়েছে!');
+                        else showNotice(r?.error || 'সেভ ব্যর্থ', 'err');
+                      }}
+                    >
+                      {savingSfTraining ? 'সেভ হচ্ছে…' : '💾 সেলস ট্রেইনিং সেভ করুন'}
+                    </button>
+                  </div>
+
+                  {/* Storefront FAQ & Objection Bank */}
+                  <div className="fin-form-card" style={{ margin: 0 }}>
+                    <h3 style={{ fontSize: 15, marginBottom: 10 }}>❓ কাস্টমার FAQ ও অবজেকশন উত্তর ব্যাংক ({sfTraining.faqEntries.length})</h3>
+                    <input
+                      type="text"
+                      value={faqQ}
+                      onChange={(e) => setFaqQ(e.target.value)}
+                      placeholder="কাস্টমারের প্রশ্ন (যেমন: প্রোডাক্ট অরিজিনাল কিনা?)"
+                      style={{ marginBottom: 8 }}
+                    />
+                    <textarea
+                      rows={2}
+                      value={faqA}
+                      onChange={(e) => setFaqA(e.target.value)}
+                      placeholder="সাইকা যেভাবে উত্তর দেবে (যেমন: জ্বি স্যার, ১০০% অরিজিনাল ইমপোর্টেড পণ্য, হাতে পেয়ে চেক করে টাকা দেবেন।)"
+                      style={{ marginBottom: 8 }}
+                    />
+                    <button
+                      type="button"
+                      className="sa-btn"
+                      disabled={!faqQ.trim() || !faqA.trim()}
+                      onClick={async () => {
+                        const nextFaqs = [{ id: 'faq_' + Date.now().toString(36), question: faqQ.trim(), answer: faqA.trim() }, ...sfTraining.faqEntries];
+                        const r = await saikaFetch('/admin/saika/storefront-training', {
+                          method: 'PUT',
+                          body: JSON.stringify({ faqEntries: nextFaqs }),
+                        });
+                        if (r?.ok) {
+                          setSfTraining((s) => ({ ...s, faqEntries: nextFaqs }));
+                          setFaqQ('');
+                          setFaqA('');
+                          showNotice('✅ FAQ যুক্ত হয়েছে!');
+                        }
+                      }}
+                      style={{ marginBottom: 12 }}
+                    >
+                      ➕ FAQ যুক্ত করুন
+                    </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 230, overflowY: 'auto' }}>
+                      {sfTraining.faqEntries.length === 0 ? (
+                        <div style={{ fontSize: 12, color: '#94a3b8' }}>এখনো কোনো কাস্টমার FAQ যোগ করা হয়নি।</div>
+                      ) : (
+                        sfTraining.faqEntries.map((f) => (
+                          <div key={f.id} style={{ padding: '9px 11px', borderRadius: 9, background: '#100f18', border: '1px solid rgba(255,255,255,0.07)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                              <strong style={{ fontSize: 12.5, color: '#fde68a' }}>Q: {f.question}</strong>
+                              <button
+                                type="button"
+                                className="fin-text-btn"
+                                style={{ color: '#fca5a5', borderColor: 'rgba(248,113,113,0.3)' }}
+                                onClick={async () => {
+                                  const nextFaqs = sfTraining.faqEntries.filter((x) => x.id !== f.id);
+                                  const r = await saikaFetch('/admin/saika/storefront-training', { method: 'PUT', body: JSON.stringify({ faqEntries: nextFaqs }) });
+                                  if (r?.ok) setSfTraining((s) => ({ ...s, faqEntries: nextFaqs }));
+                                }}
+                              >
+                                মুছুন
+                              </button>
+                            </div>
+                            <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 3 }}>A: {f.answer}</div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Call Intelligence — Missed Questions Log */}
+                <div className="fin-form-card" style={{ margin: '16px 0 0 0' }}>
+                  <h3 style={{ fontSize: 15, marginBottom: 8 }}>📊 Call Intelligence — কাস্টমারদের মিসিং প্রশ্ন ({sfTraining.missedQuestions.filter((m) => !m.resolved).length}টি নতুন)</h3>
+                  <p className="fin-help" style={{ marginBottom: 12 }}>
+                    কলে কাস্টমাররা যেসব বিষয়ে তথ্য চেয়েছিল কিন্তু স্টোর ডেসক্রিপশনে ছিল না, সেগুলো এখানে অটোমেটিক লগ হয়। ১ ক্লিকেই এগুলো FAQ-তে যোগ করে সাইকাকে আরও স্মার্ট করতে পারবেন।
+                  </p>
+                  {sfTraining.missedQuestions.length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: '#94a3b8' }}>এখনো কোনো মিসিং প্রশ্ন রেকর্ড হয়নি।</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 260, overflowY: 'auto' }}>
+                      {sfTraining.missedQuestions.slice(0, 25).map((mq) => (
+                        <div key={mq.id} style={{ padding: '10px 12px', borderRadius: 10, background: '#100f18', border: mq.resolved ? '1px solid rgba(255,255,255,0.05)' : '1px solid rgba(212,175,55,0.28)', opacity: mq.resolved ? 0.65 : 1 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <div>
+                              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#fff' }}>{mq.question}</span>
+                              {mq.productContext && (
+                                <span style={{ fontSize: 11, color: '#fde68a', marginLeft: 8 }}>({mq.productContext})</span>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {!mq.resolved && (
+                                <button
+                                  type="button"
+                                  className="fin-text-btn"
+                                  style={{ color: '#6ee7b7', borderColor: 'rgba(52,211,153,0.35)' }}
+                                  onClick={() => { setPromoteId(promoteId === mq.id ? null : mq.id); setPromoteAns(''); }}
+                                >
+                                  ➕ FAQ বানান
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="fin-text-btn"
+                                style={{ color: '#fca5a5', borderColor: 'rgba(248,113,113,0.3)' }}
+                                onClick={async () => {
+                                  const r = await saikaFetch('/admin/saika/missed-questions/action', { method: 'POST', body: JSON.stringify({ action: 'delete', id: mq.id }) });
+                                  if (r?.ok && r.training) setSfTraining(r.training);
+                                }}
+                              >
+                                মুছুন
+                              </button>
+                            </div>
+                          </div>
+                          {promoteId === mq.id && (
+                            <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                              <input
+                                type="text"
+                                value={promoteAns}
+                                onChange={(e) => setPromoteAns(e.target.value)}
+                                placeholder="এই প্রশ্নের আদর্শ বাংলা উত্তর লিখুন…"
+                                style={{ flex: 1 }}
+                              />
+                              <button
+                                type="button"
+                                className="sa-btn"
+                                disabled={!promoteAns.trim()}
+                                onClick={async () => {
+                                  const r = await saikaFetch('/admin/saika/missed-questions/action', {
+                                    method: 'POST',
+                                    body: JSON.stringify({ action: 'promote_faq', id: mq.id, answer: promoteAns.trim() }),
+                                  });
+                                  if (r?.ok && r.training) {
+                                    setSfTraining(r.training);
+                                    setPromoteId(null);
+                                    setPromoteAns('');
+                                    showNotice('✅ FAQ-তে যুক্ত হয়েছে!');
+                                  }
+                                }}
+                              >
+                                সেভ
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {enrichedSample.length > 0 && (
+                  <div className="fin-form-card" style={{ margin: '16px 0 0 0' }}>
+                    <h3 style={{ fontSize: 14, marginBottom: 8 }}>📚 ক্যাশড প্রোডাক্ট নলেজ প্রিভিউ (সর্বশেষ {enrichedSample.length}টি)</h3>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8, maxHeight: 240, overflowY: 'auto' }}>
+                      {enrichedSample.map((ep) => (
+                        <div key={ep.id || ep.slug} style={{ padding: '9px 11px', borderRadius: 9, background: '#100f18', border: '1px solid rgba(255,255,255,0.06)' }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#e9d5ff' }}>{ep.name}</div>
+                          <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 3 }}>{ep.summaryBn}</div>
+                          {ep.howToUse && <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>📖 {ep.howToUse}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
