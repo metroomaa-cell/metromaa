@@ -2453,6 +2453,23 @@ export function Admin() {
     returnExchange: 0,
     cancelled: 0,
   });
+  const [seenOrderCounts, setSeenOrderCounts] = useState<Record<string, number>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('secrate_seen_order_counts_v1') || '{}');
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch { return {}; }
+  });
+  const markOrderBucketSeen = (key?: keyof typeof orderCounts) => {
+    setSeenOrderCounts((prev) => {
+      const next = key ? { ...prev, [key]: orderCounts[key] } : { ...orderCounts };
+      try { localStorage.setItem('secrate_seen_order_counts_v1', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const getNewBadge = (key: keyof typeof orderCounts) => {
+    if (seenOrderCounts[key] == null) return 0;
+    return Math.max(0, orderCounts[key] - seenOrderCounts[key]);
+  };
   useEffect(() => {
     if (!authed) return;
     const beep = () => { try { const a = new (window.AudioContext || (window as any).webkitAudioContext)(); const o = a.createOscillator(); const g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = 0.08; o.start(); o.frequency.setValueAtTime(660, a.currentTime + 0.12); o.stop(a.currentTime + 0.24); } catch {} };
@@ -2471,7 +2488,23 @@ export function Admin() {
         if (st === 'hold' || isCourierHoldOrderGlobal(ord)) issues++;
         if (st === 'return' || ord?.isExchange || ord?.exchangeStatus === 'exchange_in_progress') returnExchange++;
       }
-      setOrderCounts({ pending, incomplete, readyToShip, shipped, issues, delivered, returnExchange, cancelled });
+      const latest = { pending, incomplete, readyToShip, shipped, issues, delivered, returnExchange, cancelled };
+      setOrderCounts(latest);
+      setSeenOrderCounts((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        (Object.keys(latest) as Array<keyof typeof latest>).forEach((k) => {
+          // Initialize unseen baseline on first visit, or lower baseline when items leave a bucket
+          if (next[k] == null || latest[k] < next[k]) {
+            next[k] = latest[k];
+            changed = true;
+          }
+        });
+        if (changed) {
+          try { localStorage.setItem('secrate_seen_order_counts_v1', JSON.stringify(next)); } catch {}
+        }
+        return changed ? next : prev;
+      });
       if (prevTotal.current === null) setLastSeen((ls) => (ls === null ? n : ls));
       else if (n > prevTotal.current) { beep(); if (document.title.indexOf('🔴') < 0) document.title = `🔴 new order — ${store} Admin`; }
       prevTotal.current = n;
@@ -3269,18 +3302,18 @@ export function Admin() {
             </svg>,
             [
               { id: 'orders', label: 'Create New Order', action: () => { setShowGlobalCreateOrder(true); setMobileMenuOpen(false); } },
-              { id: 'orders', label: 'Order List', badge: newOrders, action: () => navigateOrders('Order List', 'all') },
-              { id: 'orders', label: 'Pending Orders', badge: orderCounts.pending, action: () => navigateOrders('Pending Orders', 'pending') },
-              { id: 'orders', label: 'Incomplete Orders', badge: orderCounts.incomplete, action: () => navigateOrders('Incomplete Orders', 'incomplete') },
-              { id: 'orders', label: 'Ready To Ship', badge: orderCounts.readyToShip, action: () => navigateOrders('Ready To Ship', 'ready_to_ship') },
-              { id: 'orders', label: 'Shipped / In Courier', badge: orderCounts.shipped, action: () => navigateOrders('Shipped / In Courier', 'shipped') },
-              { id: 'orders', label: 'Hold & Courier Issues', badge: orderCounts.issues, action: () => navigateOrders('Hold & Courier Issues', 'hold_issues') },
-              { id: 'orders', label: 'Delivered', action: () => navigateOrders('Delivered', 'delivered') },
-              { id: 'orders', label: 'Return & Exchange', badge: orderCounts.returnExchange, action: () => navigateOrders('Return & Exchange', 'return_exchange') },
-              { id: 'orders', label: 'Cancelled', action: () => navigateOrders('Cancelled', 'cancelled') },
+              { id: 'orders', label: 'Order List', badge: newOrders, action: () => { markOrderBucketSeen(); navigateOrders('Order List', 'all'); } },
+              { id: 'orders', label: 'Pending Orders', badge: getNewBadge('pending'), action: () => { markOrderBucketSeen('pending'); navigateOrders('Pending Orders', 'pending'); } },
+              { id: 'orders', label: 'Incomplete Orders', badge: getNewBadge('incomplete'), action: () => { markOrderBucketSeen('incomplete'); navigateOrders('Incomplete Orders', 'incomplete'); } },
+              { id: 'orders', label: 'Ready To Ship', badge: getNewBadge('readyToShip'), action: () => { markOrderBucketSeen('readyToShip'); navigateOrders('Ready To Ship', 'ready_to_ship'); } },
+              { id: 'orders', label: 'Shipped / In Courier', badge: getNewBadge('shipped'), action: () => { markOrderBucketSeen('shipped'); navigateOrders('Shipped / In Courier', 'shipped'); } },
+              { id: 'orders', label: 'Hold & Courier Issues', badge: getNewBadge('issues'), action: () => { markOrderBucketSeen('issues'); navigateOrders('Hold & Courier Issues', 'hold_issues'); } },
+              { id: 'orders', label: 'Delivered', badge: getNewBadge('delivered'), action: () => { markOrderBucketSeen('delivered'); navigateOrders('Delivered', 'delivered'); } },
+              { id: 'orders', label: 'Return & Exchange', badge: getNewBadge('returnExchange'), action: () => { markOrderBucketSeen('returnExchange'); navigateOrders('Return & Exchange', 'return_exchange'); } },
+              { id: 'orders', label: 'Cancelled', badge: getNewBadge('cancelled'), action: () => { markOrderBucketSeen('cancelled'); navigateOrders('Cancelled', 'cancelled'); } },
               { id: 'orders', label: 'Bulk Order Actions', action: () => navigateOrders('Bulk Order Actions', 'all', '', true) },
             ],
-            newOrders || orderCounts.pending
+            newOrders + getNewBadge('pending') + getNewBadge('incomplete') + getNewBadge('issues') + getNewBadge('returnExchange')
           )}
 
           {/* 3. Courier (Completely Dedicated Section) */}
