@@ -2957,22 +2957,20 @@ function SmartWhatsAppChat() {
             </svg>
           </button>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 7 }}>
-            {/* Smart 5-Second Auto-Hide Mini Greeting Bubble */}
-            {showMiniHint && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 9 }}>
+            {/* Smart 5-Second Auto-Hide Mini Greeting Bubble (only when menu is collapsed) */}
+            {showMiniHint && !chatyOpen && (
               <div className="secrate-concierge-mini-bubble">
                 <button
                   type="button"
                   onClick={() => {
                     setShowMiniHint(false);
-                    setHubTab('chat');
-                    setCallMode(false);
-                    setOpen(true);
+                    setChatyOpen(true);
                   }}
                   style={{ background: 'transparent', border: 'none', color: '#f8fafc', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 >
                   <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', flexShrink: 0 }} />
-                  <span>{isBn ? 'সাহায্য লাগবে? মেসেজ করুন' : 'Need help? Message us'}</span>
+                  <span>{isBn ? 'সাহায্য লাগবে? মেসেজ বা কল করুন' : 'Need help? Chat or Call'}</span>
                 </button>
                 <button
                   type="button"
@@ -2985,58 +2983,129 @@ function SmartWhatsAppChat() {
               </div>
             )}
 
-            <div className="secrate-concierge-dock">
-              {/* Direct Quick WhatsApp Circle (Desktop only; inside 4-tab Hub on Mobile) */}
-              <button
-                type="button"
-                className="secrate-concierge-wa-mini"
-                onClick={() => { setShowMiniHint(false); setHubTab('whatsapp'); setCallMode(false); setOpen(true); setShowTooltip(false); }}
-                aria-label="WhatsApp Concierge"
-                title="WhatsApp"
-              >
-                <WhatsAppIcon size={21} variant="official" />
-              </button>
+            {/* Luxury 3-Channel Vertical Speed-Dial Menu (Call · AI Message · WhatsApp) */}
+            {chatyOpen && (
+              <div className="secrate-speed-dial-list">
+                {/* 1. Free Call */}
+                <button
+                  id="secrate-free-call-btn"
+                  type="button"
+                  className="secrate-speed-dial-item"
+                  onClick={() => {
+                    setChatyOpen(false);
+                    setShowMiniHint(false);
+                    setHubTab('call');
+                    setCallMode(true);
+                    setCallState('form');
+                    setCallErr('');
+                    setOpen(true);
+                  }}
+                >
+                  <span className="secrate-speed-dial-label">
+                    {isBn ? 'ফ্রি কল (সাইকা)' : 'Free Call (Saika)'}
+                  </span>
+                  <span className="secrate-speed-dial-icon secrate-sd-call">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                    </svg>
+                  </span>
+                </button>
 
-              {/* Primary Luxury Glass Concierge Capsule (Desktop) / Compact 48px Message Box FAB (Mobile) */}
-              <button
-                id="secrate-free-call-btn"
-                type="button"
-                className="secrate-concierge-pill"
-                onClick={() => {
-                  setShowMiniHint(false);
-                  setHubTab('chat');
-                  setCallMode(false);
-                  setOpen(true);
-                  setShowTooltip(false);
-                }}
-                aria-label="Open Secrate Luxury Concierge"
-              >
-                <span className="secrate-concierge-orb">
-                  <img
-                    src="/saika-crystal-orb.png"
-                    alt="Saika"
-                    className="secrate-concierge-orb-img"
-                  />
-                  <span className="secrate-concierge-msg-icon" aria-hidden="true">
-                    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                {/* 2. AI Message Chat */}
+                <button
+                  type="button"
+                  className="secrate-speed-dial-item"
+                  onClick={() => {
+                    setChatyOpen(false);
+                    setShowMiniHint(false);
+                    setHubTab('chat');
+                    setCallMode(false);
+                    setOpen(true);
+                  }}
+                >
+                  <span className="secrate-speed-dial-label">
+                    {isBn ? 'AI মেসেজ চ্যাট' : 'AI Message Chat'}
+                  </span>
+                  <span className="secrate-speed-dial-icon secrate-sd-chat">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
                       <circle cx="9.5" cy="12" r="0.9" fill="currentColor" stroke="none" />
                       <circle cx="12.5" cy="12" r="0.9" fill="currentColor" stroke="none" />
                       <circle cx="15.5" cy="12" r="0.9" fill="currentColor" stroke="none" />
                     </svg>
                   </span>
-                  <span className="secrate-concierge-online-dot" />
-                </span>
-                <span className="secrate-concierge-pill-text">
-                  <span style={{ fontSize: 12.5, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
-                    {isBn ? 'সাইকা কেয়ার' : `${brand} Care`}
+                </button>
+
+                {/* 3. WhatsApp */}
+                <button
+                  type="button"
+                  className="secrate-speed-dial-item"
+                  onClick={() => {
+                    setChatyOpen(false);
+                    setShowMiniHint(false);
+                    setHubTab('whatsapp');
+                    setCallMode(false);
+                    setOpen(true);
+                  }}
+                >
+                  <span className="secrate-speed-dial-label">
+                    {isBn ? 'হোয়াটসঅ্যাপ' : 'WhatsApp'}
                   </span>
-                  <span style={{ fontSize: 10, fontWeight: 600, color: '#f5d77b' }}>
-                    {isBn ? 'AI চ্যাট · ফ্রি কল' : 'AI Chat · Free Call'}
+                  <span className="secrate-speed-dial-icon secrate-sd-wa">
+                    <WhatsAppIcon size={21} variant="official" />
                   </span>
+                </button>
+              </div>
+            )}
+
+            {/* Single Clean Primary Launcher Button (Toggles 3-Option Menu) */}
+            <button
+              id="secrate-wa-toggle-btn"
+              type="button"
+              className={'secrate-concierge-pill' + (chatyOpen ? ' is-open' : '')}
+              onClick={() => {
+                setShowMiniHint(false);
+                setShowTooltip(false);
+                setChatyOpen((v) => !v);
+              }}
+              aria-label="Open Contact Options"
+            >
+              {chatyOpen ? (
+                <span style={{ width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f5d77b' }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
                 </span>
-              </button>
-            </div>
+              ) : (
+                <>
+                  <span className="secrate-concierge-orb">
+                    <img
+                      src="/saika-crystal-orb.png"
+                      alt="Saika"
+                      className="secrate-concierge-orb-img"
+                    />
+                    <span className="secrate-concierge-msg-icon" aria-hidden="true">
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                        <circle cx="9.5" cy="12" r="0.9" fill="currentColor" stroke="none" />
+                        <circle cx="12.5" cy="12" r="0.9" fill="currentColor" stroke="none" />
+                        <circle cx="15.5" cy="12" r="0.9" fill="currentColor" stroke="none" />
+                      </svg>
+                    </span>
+                    <span className="secrate-concierge-online-dot" />
+                  </span>
+                  <span className="secrate-concierge-pill-text">
+                    <span style={{ fontSize: 12.5, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
+                      {isBn ? 'সাইকা কেয়ার' : `${brand} Care`}
+                    </span>
+                    <span style={{ fontSize: 10, fontWeight: 600, color: '#f5d77b' }}>
+                      {isBn ? 'কল · মেসেজ · হোয়াটসঅ্যাপ' : 'Call · Message · WhatsApp'}
+                    </span>
+                  </span>
+                </>
+              )}
+            </button>
           </div>
         )}
       </div>

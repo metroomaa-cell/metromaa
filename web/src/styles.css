@@ -5966,6 +5966,79 @@ select.field:disabled{opacity:.5;cursor:not-allowed}
   to { opacity: 1; transform: translateY(0); }
 }
 
+.secrate-concierge-pill.is-open {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  justify-content: center;
+}
+
+.secrate-speed-dial-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 9px;
+  animation: secrateHintFadeIn 0.22s ease-out;
+}
+
+.secrate-speed-dial-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.18s ease;
+}
+
+.secrate-speed-dial-item:hover {
+  transform: translateX(-3px);
+}
+
+.secrate-speed-dial-label {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(11, 13, 22, 0.94);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(212, 175, 55, 0.36);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36);
+}
+
+.secrate-speed-dial-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+}
+
+.secrate-sd-call {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  border: 1.5px solid rgba(110, 231, 183, 0.75);
+  color: #ffffff;
+}
+
+.secrate-sd-chat {
+  background: linear-gradient(135deg, #e5c158 0%, #c59b27 100%);
+  border: 1.5px solid rgba(254, 240, 138, 0.8);
+  color: #0b0d16;
+}
+
+.secrate-sd-wa {
+  background: rgba(11, 13, 22, 0.94);
+  border: 1.5px solid rgba(37, 211, 102, 0.85);
+}
+
 @media (max-width: 767px) {
   .secrate-concierge-wa-mini {
     display: none !important;
