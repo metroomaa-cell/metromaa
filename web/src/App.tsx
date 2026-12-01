@@ -2914,17 +2914,18 @@ function SmartWhatsAppChat() {
         </div>
       )}
 
-      {/* Sleek Luxury Glass Concierge Pill Launcher (No Ugly Emojis!) */}
+      {/* Sleek Luxury Glass Concierge Launcher (Compact Single Orb on Mobile, Luxury Pill on Desktop) */}
       <div className="secrate-wa-trigger-container">
         {open ? (
           <button
             id="secrate-wa-toggle-btn"
             type="button"
+            className="secrate-concierge-close-fab"
             onClick={() => { setOpen(false); setShowTooltip(false); }}
             aria-label="Close Concierge"
             style={{
-              width: 50,
-              height: 50,
+              width: 44,
+              height: 44,
               borderRadius: '50%',
               border: '1px solid rgba(212, 175, 55, 0.48)',
               background: 'rgba(11, 13, 22, 0.94)',
@@ -2934,43 +2935,32 @@ function SmartWhatsAppChat() {
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
-              boxShadow: '0 10px 30px rgba(0,0,0,0.45)'
+              boxShadow: '0 8px 24px rgba(0,0,0,0.45)'
             }}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
               <line x1="18" y1="6" x2="6" y2="18" />
               <line x1="6" y1="6" x2="18" y2="18" />
             </svg>
           </button>
         ) : (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {/* Direct Quick WhatsApp Circle */}
+          <div className="secrate-concierge-dock">
+            {/* Direct Quick WhatsApp Circle (Desktop only; inside 4-tab Hub on Mobile) */}
             <button
               type="button"
+              className="secrate-concierge-wa-mini"
               onClick={() => { setHubTab('whatsapp'); setCallMode(false); setOpen(true); setShowTooltip(false); }}
               aria-label="WhatsApp Concierge"
               title="WhatsApp"
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: '50%',
-                border: '1.5px solid rgba(37, 211, 102, 0.7)',
-                background: 'rgba(11, 13, 22, 0.92)',
-                backdropFilter: 'blur(14px)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.32)'
-              }}
             >
-              <WhatsAppIcon size={22} variant="official" />
+              <WhatsAppIcon size={21} variant="official" />
             </button>
 
-            {/* Primary Luxury Glass Concierge Capsule */}
+            {/* Primary Luxury Glass Concierge Capsule (Desktop) / Compact 46px Crystal Orb (Mobile) */}
             <button
               id="secrate-free-call-btn"
               type="button"
+              className="secrate-concierge-pill"
               onClick={() => {
                 setHubTab('chat');
                 setCallMode(false);
@@ -2978,31 +2968,16 @@ function SmartWhatsAppChat() {
                 setShowTooltip(false);
               }}
               aria-label="Open Secrate Luxury Concierge"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 9,
-                padding: '6px 14px 6px 7px',
-                borderRadius: 999,
-                border: '1px solid rgba(212, 175, 55, 0.48)',
-                background: 'linear-gradient(135deg, rgba(13, 15, 25, 0.94) 0%, rgba(24, 21, 38, 0.94) 100%)',
-                backdropFilter: 'blur(18px)',
-                WebkitBackdropFilter: 'blur(18px)',
-                color: '#ffffff',
-                cursor: 'pointer',
-                boxShadow: '0 12px 32px rgba(0, 0, 0, 0.42), 0 0 18px rgba(212, 175, 55, 0.18)',
-                transition: 'transform 0.2s ease'
-              }}
             >
-              <span style={{ position: 'relative', width: 34, height: 34, borderRadius: '50%', padding: 1.5, background: 'linear-gradient(135deg, #e5c158, #10b981)', flexShrink: 0 }}>
+              <span className="secrate-concierge-orb">
                 <img
                   src="/saika-crystal-orb.png"
                   alt="Saika"
                   style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }}
                 />
-                <span style={{ position: 'absolute', bottom: -1, right: -1, width: 9, height: 9, borderRadius: '50%', background: '#10b981', border: '2px solid #0d0f19' }} />
+                <span className="secrate-concierge-online-dot" />
               </span>
-              <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.18 }}>
+              <span className="secrate-concierge-pill-text">
                 <span style={{ fontSize: 12.5, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
                   {isBn ? 'সাইকা কেয়ার' : `${brand} Care`}
                 </span>
