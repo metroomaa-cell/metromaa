@@ -2841,14 +2841,16 @@ export function getCallStats() {
 }
 
 export function getTelephonySettings() {
+  const brand = resolveStoreBrand();
+  const isSecrate = String(brand?.domain || '').toLowerCase().includes('secrate');
   const defaults = {
     enabled: true,
     provider: 'webrtc',
     callerId: '09638752122',
-    sipServer: 'timingboost.xyz',
-    wssUrl: 'wss://timingboost.xyz/ws',
+    sipServer: isSecrate ? 'secrate.shop' : 'timingboost.xyz',
+    wssUrl: isSecrate ? 'wss://secrate.shop/ws' : 'wss://timingboost.xyz/ws',
     sipUsername: '1001',
-    sipPassword: 'TbSip#1001!',
+    sipPassword: isSecrate ? 'SecSip#1001!' : 'TbSip#1001!',
     retentionDays: 30,
     autoRecord: true,
     testMode: false,

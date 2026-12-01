@@ -1832,15 +1832,19 @@ function SmartWhatsAppChat() {
     try {
       const JsSIPMod = await import('jssip');
       const JsSIP = JsSIPMod.default || JsSIPMod;
-      const socket = new JsSIP.WebSocketInterface('wss://timingboost.xyz/ws');
+      const curHost = (typeof window !== 'undefined' ? window.location.hostname : '').toLowerCase().replace(/^www\./, '');
+      const isSecrateDomain = curHost === 'secrate.shop' || curHost.endsWith('.secrate.shop') || curHost === 'secrate.site';
+      const sipDomain = isSecrateDomain ? 'secrate.shop' : 'timingboost.xyz';
+      const sipGuestPass = isSecrateDomain ? 'SecGuest#2026!' : 'TbGuest#2026!';
+      const socket = new JsSIP.WebSocketInterface(`wss://${sipDomain}/ws`);
       const safeName = callerName.trim().replace(/["\r\n()]/g, '') || 'Visitor';
       const safePhone = callerPhone.trim().replace(/["\r\n()]/g, '');
       const displayLabel = safePhone ? `${safeName} [${callDept}] (${safePhone})` : `${safeName} [${callDept}]`;
 
       const ua = new JsSIP.UA({
         sockets: [socket],
-        uri: 'sip:guest@timingboost.xyz',
-        password: 'TbGuest#2026!',
+        uri: `sip:guest@${sipDomain}`,
+        password: sipGuestPass,
         display_name: displayLabel,
         register: true,
         session_timers: false
@@ -1884,7 +1888,7 @@ function SmartWhatsAppChat() {
             serialNumber: callQueueRef.current?.serialNumber || null
           })
         }).catch(() => {});
-        const session = ua.call('sip:600@timingboost.xyz', {
+        const session = ua.call(`sip:600@${sipDomain}`, {
           mediaConstraints: { audio: true, video: false },
           pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
           eventHandlers: {

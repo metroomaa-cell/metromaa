@@ -33614,17 +33614,22 @@ function CallsAdmin() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSettings({
-                    ...settings,
-                    provider: 'custom_sip',
-                    sipServer: 'timingboost.xyz',
-                    wssUrl: 'wss://timingboost.xyz/ws',
-                    sipUsername: '1001',
-                    callerId: settings.callerId || '09638752122'
-                  })}
+                  onClick={() => {
+                    const hostDom = typeof window !== 'undefined' ? window.location.hostname.toLowerCase().replace(/^www\./, '') : 'secrate.shop';
+                    const isSecrate = hostDom.includes('secrate');
+                    const sipDom = isSecrate ? 'secrate.shop' : 'timingboost.xyz';
+                    setSettings({
+                      ...settings,
+                      provider: 'webrtc',
+                      sipServer: sipDom,
+                      wssUrl: `wss://${sipDom}/ws`,
+                      sipUsername: '1001',
+                      callerId: settings.callerId || '09638752122'
+                    });
+                  }}
                   style={{ padding: '6px 12px', borderRadius: 8, background: 'rgba(139, 92, 246, 0.2)', border: '1px solid rgba(139, 92, 246, 0.5)', color: '#c4b5fd', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
                 >
-                  🖥️ Asterisk WebRTC PBX (VPS 2)
+                  🖥️ Dedicated Asterisk WebRTC PBX
                 </button>
               </div>
             </div>
