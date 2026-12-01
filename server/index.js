@@ -9166,11 +9166,28 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const preferEnglish = !hasBanglaScript && !isBanglish && lang === 'en' && /^[A-Za-z0-9\s.,?!'"-]+$/.test(userText) && userText.split(/\s+/).length >= 3;
 
     const activeKb = activeProduct ? getCachedProductKnowledge(activeProduct) : null;
+    let resolvedKb = activeKb;
+    // If customer asks a detailed usage/benefits/ingredients/safety question in Web Chat & product isn't enriched yet, auto-enrich online & cache!
+    const asksDeepDetails = /ব্যবহার|কীভাবে|কিভাবে|কাজ\s*কী|উপকারিতা|উপাদান|পার্শ্বপ্রতিক্রিয়া|সাইড\s*ইফেক্ট|কতদিন|রেজাল্ট|স্কিন|ত্বক|সকালে|রাতে|প্যাচ|অরিজিনাল|how\s*to\s*use|benefit|ingredient|side\s*effect|skin|routine|original|result/i.test(userText);
+    const sfCfgForChat = getSaikaStorefrontTraining();
+    let chatProductForKb = activeProduct;
+    if (!chatProductForKb && asksDeepDetails) {
+      const uNorm = normalizeAiMatch(userText);
+      chatProductForKb = allProducts.find((p) => {
+        const pn = normalizeAiMatch(p.name);
+        return pn.length >= 4 && uNorm.includes(pn);
+      }) || null;
+      if (chatProductForKb) resolvedKb = getCachedProductKnowledge(chatProductForKb);
+    }
+    if (chatProductForKb && asksDeepDetails && sfCfgForChat.enableWebEnrichment !== false && (!resolvedKb || !resolvedKb.howToUse || Number(resolvedKb.dossierVersion || 1) < 2)) {
+      const enr = await enrichProductKnowledgeFromWeb(chatProductForKb, userText).catch(() => null);
+      if (enr?.ok && enr.knowledge) resolvedKb = enr.knowledge;
+    }
     const sfTrainBlock = buildStorefrontTrainingPromptBlock();
 
-    const sysPrompt = `You are "Saika" (সাইকা), the warm, fast, smart Bangladeshi shopping concierge for "${storeName}".
+    const sysPrompt = `You are "Saika" (সাইকা), the warm, fast, smart Bangladeshi shopping & skincare/wellness consultant for "${storeName}".
 Delivery: Inside Dhaka ৳${insideDhakaFee} (24-48h), Outside Dhaka ৳${outsideDhakaFee} (2-3 days). Cash on Delivery (COD) all over Bangladesh.
-${activeProduct ? `Visitor is currently viewing: id="${activeProduct.id}", name="${activeProduct.name}", price=৳${activeProduct.salePrice || activeProduct.price}${activeKb ? `, summary="${activeKb.summaryBn}", benefits="${activeKb.benefits}", usage="${activeKb.howToUse}"` : ''}.` : ''}
+${chatProductForKb ? `Active Product Focus: id="${chatProductForKb.id}", name="${chatProductForKb.name}", price=৳${chatProductForKb.salePrice || chatProductForKb.price}${resolvedKb ? `, summary="${resolvedKb.summaryBn}", benefits="${resolvedKb.benefits}", howToUse="${resolvedKb.howToUse}", ingredients="${resolvedKb.ingredients}", suitableFor="${resolvedKb.suitableFor}", timeline="${resolvedKb.resultsTimeline || ''}", layering="${resolvedKb.layeringGuide || ''}", safety="${resolvedKb.safetyNotes || ''}", origin="${resolvedKb.brandOrigin || ''}", bestPair="${resolvedKb.bestStorePair || ''}"` : ''}.` : ''}
 ${trackedOrderCard ? `Matched Order: #${trackedOrderCard.id}, status="${trackedOrderCard.statusLabelBn}", total=৳${trackedOrderCard.total}, courier="${trackedOrderCard.courierName || 'Processing'}".` : ''}
 Products: ${JSON.stringify(catalogSummary)}
 ${sfTrainBlock}
@@ -9789,17 +9806,27 @@ function saveProductAiKnowledge(product, knowledge) {
   if (!ig.productAiKnowledge || typeof ig.productAiKnowledge !== 'object') ig.productAiKnowledge = {};
   const key = String(product.id || product.slug || '').trim();
   if (!key) return null;
+  const prev = ig.productAiKnowledge[key] || (product.slug ? ig.productAiKnowledge[String(product.slug)] : null) || {};
   const entry = {
-    productId: String(product.id || ''),
-    slug: String(product.slug || ''),
-    name: String(product.name || ''),
-    summaryBn: String(knowledge.summaryBn || '').slice(0, 600),
-    benefits: String(knowledge.benefits || '').slice(0, 600),
-    ingredients: String(knowledge.ingredients || '').slice(0, 500),
-    howToUse: String(knowledge.howToUse || '').slice(0, 500),
-    suitableFor: String(knowledge.suitableFor || '').slice(0, 300),
-    safetyNotes: String(knowledge.safetyNotes || '').slice(0, 300),
-    grounded: !!knowledge.grounded,
+    productId: String(product.id || prev.productId || ''),
+    slug: String(product.slug || prev.slug || ''),
+    name: String(product.name || prev.name || ''),
+    summaryBn: String(knowledge.summaryBn ?? prev.summaryBn ?? '').slice(0, 600),
+    benefits: String(knowledge.benefits ?? prev.benefits ?? '').slice(0, 800),
+    ingredients: String(knowledge.ingredients ?? prev.ingredients ?? '').slice(0, 650),
+    howToUse: String(knowledge.howToUse ?? prev.howToUse ?? '').slice(0, 800),
+    suitableFor: String(knowledge.suitableFor ?? prev.suitableFor ?? '').slice(0, 350),
+    resultsTimeline: String(knowledge.resultsTimeline ?? prev.resultsTimeline ?? '').slice(0, 300),
+    durationPerPack: String(knowledge.durationPerPack ?? prev.durationPerPack ?? '').slice(0, 220),
+    layeringGuide: String(knowledge.layeringGuide ?? prev.layeringGuide ?? '').slice(0, 500),
+    safetyNotes: String(knowledge.safetyNotes ?? prev.safetyNotes ?? '').slice(0, 450),
+    brandOrigin: String(knowledge.brandOrigin ?? prev.brandOrigin ?? '').slice(0, 220),
+    authenticityTips: String(knowledge.authenticityTips ?? prev.authenticityTips ?? '').slice(0, 350),
+    storageAndExpiry: String(knowledge.storageAndExpiry ?? prev.storageAndExpiry ?? '').slice(0, 250),
+    bestStorePair: String(knowledge.bestStorePair ?? prev.bestStorePair ?? '').slice(0, 300),
+    qaCache: Array.isArray(knowledge.qaCache) ? knowledge.qaCache.slice(0, 25) : (Array.isArray(prev.qaCache) ? prev.qaCache.slice(0, 25) : []),
+    dossierVersion: 2,
+    grounded: knowledge.grounded !== undefined ? !!knowledge.grounded : !!prev.grounded,
     updatedAt: new Date().toISOString()
   };
   ig.productAiKnowledge[key] = entry;
@@ -9815,34 +9842,49 @@ async function enrichProductKnowledgeFromWeb(product, customerQuestion = '') {
   const apiKey = getCallCenterGeminiApiKey() || getAdminSaikaApiKey() || getStoreGeminiApiKey();
   if (!apiKey) return { ok: false, error: 'No Gemini API key available' };
 
-  const existingDesc = stripHtmlText([product.shortDesc, product.desc, product.longDesc].filter(Boolean).join(' '), 500);
-  const prompt = `You are a verified product researcher for an e-commerce store in Bangladesh.
-Research accurate, factual details about this product:
+  const existingDesc = stripHtmlText([product.shortDesc, product.desc, product.longDesc].filter(Boolean).join(' '), 600);
+  const storeCategoryPeers = ((getCatalog()?.products) || [])
+    .filter((p) => p && !p.deleted && !p.soldOut && p.id !== product.id && p.category && p.category === product.category)
+    .slice(0, 10)
+    .map((p) => p.name)
+    .join(', ');
+
+  const prompt = `You are a senior, 100% factual product & skincare/wellness researcher for an online store in Bangladesh.
+Research accurate, verified, official-brand details about this exact product:
 Product Name: "${product.name}"
 Category: "${product.category || ''}" ${product.subCategory ? '/ ' + product.subCategory : ''}
-Store Notes: "${existingDesc || 'Not provided'}"
+Store Notes: "${existingDesc || 'Not provided on store website — research accurately online'}"
+Other In-Stock Store Products in Same Category (for pairing): ${storeCategoryPeers || 'N/A'}
 ${customerQuestion ? `Specific Customer Question: "${customerQuestion}"` : ''}
 
-CRITICAL RULES:
+CRITICAL ACCURACY RULES:
 - Return ONLY a valid JSON object (no markdown fences, no commentary).
-- Write all field values in natural, concise Bangladeshi Bengali (বাংলা).
+- Write ALL field values in clear, natural, easy-to-understand Bangladeshi Bengali (বাংলা).
 - NEVER mention, guess, or invent ANY price, discount, or delivery fee.
-- Be 100% factual based on official brand/product knowledge; if a detail is unknown for a generic item, keep it honest and concise.
+- Provide genuine, complete, accurate product knowledge (exact usage step-by-step, timing morning/night, quantity/drops, benefits, active ingredients, timeline, layering dos & don'ts, safety/pregnancy/patch-test, country of origin, authenticity signs, storage).
+- If a specific product is generic/unbranded and an obscure fact isn't verifiable, state honest general guidance without fabricating fake lab claims.
 
 JSON format:
 {
-  "summaryBn": "১-২ লাইনে প্রোডাক্টটির মূল পরিচয় ও কাজ",
-  "benefits": "মূল ৩-৪টি উপকারিতা",
-  "ingredients": "প্রধান উপাদানসমূহ (জানা থাকলে)",
-  "howToUse": "সঠিক ব্যবহারের নিয়ম",
-  "suitableFor": "কোন ধরন বা কাদের জন্য সবচেয়ে উপযোগী",
-  "safetyNotes": "সতর্কতা বা পার্শ্বপ্রতিক্রিয়া (থাকলে)"
+  "summaryBn": "১-২ লাইনে প্রোডাক্টটির মূল পরিচয় ও প্রধান কাজ",
+  "benefits": "প্রধান ৪-৫টি উপকারিতা বিস্তারিত ও স্পষ্টভাবে",
+  "howToUse": "ধাপে ধাপে ব্যবহারের নিয়ম (সকাল না রাত, কতটুকু/কত ফোঁটা, কীভাবে ও কতক্ষণ ব্যবহার করতে হবে, সপ্তাহে কয়দিন)",
+  "ingredients": "মূল অ্যাক্টিভ উপাদানসমূহ ও তাদের কাজ",
+  "suitableFor": "কোন ধরন (Oily/Dry/Sensitive/Combination/Acne-prone বা বয়স/ছেলে-মেয়ে) এর জন্য সবচেয়ে উপযোগী",
+  "resultsTimeline": "নিয়মিত ব্যবহারে সাধারণত কতদিনে ভালো ফল দেখা যায়",
+  "durationPerPack": "১টি বোতল/প্যাক নিয়মিত ব্যবহারে আনুমানিক কতদিন চলে",
+  "layeringGuide": "কোন প্রোডাক্টের সাথে ব্যবহার করলে সবচেয়ে ভালো ফল মেলে এবং কোন উপাদানের সাথে একসাথে ব্যবহার করা উচিত নয়",
+  "safetyNotes": "সতর্কতা, প্যাচ টেস্ট, সানস্ক্রিন প্রয়োজনীয়তা, সেন্সিটিভ স্কিন বা প্রেগন্যান্সি সতর্কতা",
+  "brandOrigin": "ব্র্যান্ডের নাম ও কোন দেশের তৈরি/অরিজিন",
+  "authenticityTips": "আসল পণ্য চেনার সহজ উপায় (টেক্সচার, গন্ধ, সিল, ব্যাচ কোড)",
+  "storageAndExpiry": "কোথায় সংরক্ষণ করবেন এবং খোলার পর সাধারণত কতদিন ভালো থাকে",
+  "bestStorePair": "স্টোরের কোন ধরনের বা কোন প্রোডাক্টের সাথে কম্বো করে নিলে সবচেয়ে ভালো রেজাল্ট পাওয়া যাবে"
 }`;
 
   const callGemini = async (useSearch) => {
     const body = {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 700 }
+      generationConfig: { temperature: 0.2, maxOutputTokens: 1200 }
     };
     if (useSearch) {
       body.tools = [{ googleSearch: {} }];
@@ -9853,7 +9895,7 @@ JSON format:
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(12000)
+      signal: AbortSignal.timeout(15000)
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
@@ -9873,6 +9915,68 @@ JSON format:
     }
     const saved = saveProductAiKnowledge(product, { ...out.parsed, grounded: out.grounded });
     return { ok: true, knowledge: saved };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+async function answerSpecificProductQuestionFromWeb(product, question) {
+  if (!product || !question) return { ok: false, error: 'Product and question required' };
+  const cleanQ = String(question || '').trim().slice(0, 260);
+  const existing = getCachedProductKnowledge(product);
+  if (existing && Array.isArray(existing.qaCache)) {
+    const qNorm = normalizeAiMatch(cleanQ);
+    const hit = existing.qaCache.find((item) => normalizeAiMatch(item.q) === qNorm || (qNorm.length > 10 && normalizeAiMatch(item.q).includes(qNorm)));
+    if (hit && hit.a) {
+      return { ok: true, cached: true, answer: hit.a, knowledge: existing };
+    }
+  }
+
+  const apiKey = getCallCenterGeminiApiKey() || getAdminSaikaApiKey() || getStoreGeminiApiKey();
+  if (!apiKey) return { ok: false, error: 'No Gemini API key available' };
+
+  const storeDesc = stripHtmlText([product.shortDesc, product.desc, product.longDesc].filter(Boolean).join(' '), 500);
+  const prompt = `You are a 100% factual product consultant for an e-commerce store in Bangladesh.
+Product: "${product.name}" (Category: ${product.category || 'General'})
+Store Notes: ${storeDesc || 'None'}
+Customer's Specific Question: "${cleanQ}"
+
+RULES:
+- Use verified official brand / dermatology / product knowledge via Google Search.
+- Answer in 2-4 crisp, warm, natural Bangladeshi Bengali (বাংলা) sentences directly answering the exact question.
+- NEVER mention, guess, or invent ANY price, discount, or delivery fee.
+- Do not use markdown, bullet symbols, or emojis—write clean spoken-ready Bengali.`;
+
+  const callSearch = async (useSearch) => {
+    const body = {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 450 }
+    };
+    if (useSearch) body.tools = [{ googleSearch: {} }];
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(11000)
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const txt = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join(' ').replace(/\s+/g, ' ').trim();
+    if (!txt) throw new Error('Empty answer');
+    return { txt, grounded: useSearch };
+  };
+
+  try {
+    let out;
+    try {
+      out = await callSearch(true);
+    } catch (_) {
+      out = await callSearch(false);
+    }
+    const prevQa = Array.isArray(existing?.qaCache) ? existing.qaCache : [];
+    const nextQa = [{ q: cleanQ, a: out.txt.slice(0, 700), at: new Date().toISOString() }, ...prevQa].slice(0, 25);
+    const saved = saveProductAiKnowledge(product, { qaCache: nextQa, grounded: out.grounded });
+    return { ok: true, cached: false, grounded: out.grounded, answer: out.txt, knowledge: saved };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
@@ -9942,13 +10046,20 @@ function buildVisitorPageContextBlock({ pageType = '', productSlug = '', categor
 - Variations/Sizes: ${vars}
 - Delivery Charge: Inside Dhaka ${delIn}৳, Outside Dhaka ${delOut}৳
 - Store Description: ${desc || 'Not detailed in store yet (if customer asks about ingredients/usage/benefits, call fetch_product_web_details!)'}
-${kb ? `- Verified AI Knowledge:
+${kb ? `- 12-Point Master Product Dossier (Verified Knowledge):
   * Summary: ${kb.summaryBn || ''}
   * Benefits: ${kb.benefits || ''}
-  * Ingredients: ${kb.ingredients || ''}
-  * How to Use: ${kb.howToUse || ''}
+  * Step-by-Step Usage System: ${kb.howToUse || ''}
+  * Active Ingredients: ${kb.ingredients || ''}
   * Suitable For: ${kb.suitableFor || ''}
-  * Safety: ${kb.safetyNotes || ''}` : ''}
+  * Expected Results Timeline: ${kb.resultsTimeline || ''}
+  * Duration per Pack: ${kb.durationPerPack || ''}
+  * Layering & Pairing Guide: ${kb.layeringGuide || ''}
+  * Safety & Patch Test: ${kb.safetyNotes || ''}
+  * Brand & Origin: ${kb.brandOrigin || ''}
+  * Authenticity Tips: ${kb.authenticityTips || ''}
+  * Storage & Expiry: ${kb.storageAndExpiry || ''}
+  * Best Store Combo Pair: ${kb.bestStorePair || ''}${Array.isArray(kb.qaCache) && kb.qaCache.length ? `\n  * Previously Researched Specific Q&As: ${kb.qaCache.slice(0, 4).map((q) => `Q:${q.q} -> A:${q.a}`).join(' | ')}` : ''}` : ''}
 CRITICAL: The customer is looking RIGHT AT "${target.name}" on their screen right now! If they say "এই প্রোডাক্টটা কী কাজে লাগে / দাম কত / কীভাবে ব্যবহার করব / এটা অর্ডার করব", answer IMMEDIATELY about "${target.name}" WITHOUT asking them for the product name!`);
       }
     } else if (categorySlug) {
@@ -10037,7 +10148,15 @@ function getAiProductCatalogSummary() {
           ingredients: kb.ingredients,
           howToUse: kb.howToUse,
           suitableFor: kb.suitableFor,
-          safetyNotes: kb.safetyNotes
+          resultsTimeline: kb.resultsTimeline || '',
+          durationPerPack: kb.durationPerPack || '',
+          layeringGuide: kb.layeringGuide || '',
+          safetyNotes: kb.safetyNotes,
+          brandOrigin: kb.brandOrigin || '',
+          authenticityTips: kb.authenticityTips || '',
+          storageAndExpiry: kb.storageAndExpiry || '',
+          bestStorePair: kb.bestStorePair || '',
+          qaCache: Array.isArray(kb.qaCache) ? kb.qaCache.slice(0, 5) : []
         } : null
       };
     });
@@ -10544,7 +10663,12 @@ function executeAiCallTool(name, args, session) {
         const firstProd = (getCatalog()?.products || []).find((p) => String(p.id) === String(orderItems[0]?.id));
         const kb = getCachedProductKnowledge(firstProd);
         const itemsText = orderItems.map((i) => `• ${i.name} × ${i.qty} — ৳${i.subtotal}`).join('\n');
-        const usageLine = kb?.howToUse ? `\n\n📖 *ব্যবহারের নিয়ম:*\n${kb.howToUse}` : '';
+        const routineParts = [];
+        if (kb?.howToUse) routineParts.push(`📖 *ব্যবহারের নিয়ম:* ${kb.howToUse}`);
+        if (kb?.resultsTimeline) routineParts.push(`⏳ *রেজাল্ট টাইমলাইন:* ${kb.resultsTimeline}`);
+        if (kb?.layeringGuide) routineParts.push(`✨ *কম্বিনেশন টিপস:* ${kb.layeringGuide}`);
+        if (kb?.safetyNotes) routineParts.push(`⚠️ *সতর্কতা:* ${kb.safetyNotes}`);
+        const usageLine = routineParts.length ? `\n\n${routineParts.join('\n')}` : '';
         const waMsg = `আসসালামু আলাইকুম ${cName}! 🌸\n*${sName}*-এ আপনার ভয়েস কল অর্ডারটি সফলভাবে গৃহীত হয়েছে।\n\n🧾 *অর্ডার আইডি:* #${created.id}\n📦 *পণ্যসমূহ:*\n${itemsText}\n🚚 *ডেলিভারি চার্জ:* ৳${delivery}\n💰 *সর্বমোট (ক্যাশ অন ডেলিভারি):* ৳${total}\n📍 *ঠিকানা:* ${cAddr}${usageLine}\n\nআমাদের টিম দ্রুত আপনার পার্সেলটি পাঠিয়ে দেবে। যেকোনো প্রয়োজনে এই নম্বরে রিপ্লাই দিন!`;
         sendBaileysMessage(cPhone, waMsg, created.id, 'ai_voice_order_confirm').catch(() => {});
       }
@@ -11092,7 +11216,10 @@ async function executeAiCallToolAsync(name, args, session) {
     }
     session.pendingVisual = { kind: 'products', products: [formatVisualProductCard(matched)].filter(Boolean) };
     const cached = getCachedProductKnowledge(matched);
-    if (cached && cached.summaryBn && cached.howToUse) {
+    const tr = getSaikaStorefrontTraining();
+    const hasFullV2Dossier = !!(cached && cached.summaryBn && cached.howToUse && cached.resultsTimeline && Number(cached.dossierVersion || 1) >= 2);
+    // If customer asked a specific deep follow-up question AND dossier already exists, run targeted Live Grounded Q&A Search so ANY niche question gets a 100% accurate answer!
+    if (hasFullV2Dossier && !qText) {
       actions.push({ tool: 'fetch_product_web_details', product: matched.name, cached: true });
       return {
         result: {
@@ -11102,18 +11229,44 @@ async function executeAiCallToolAsync(name, args, session) {
           storePrice: matched.price,
           stock: matched.soldOut ? 'Out of Stock' : (matched.stock ?? 'In Stock'),
           knowledge: cached,
-          instruction: 'Answer concisely in natural Bengali using this verified knowledge. Quote ONLY storePrice for price.'
+          instruction: 'Answer concisely and accurately in natural Bengali using this verified 12-point dossier. Quote ONLY storePrice for price.'
         },
         actions
       };
     }
-    const tr = getSaikaStorefrontTraining();
-    recordSaikaMissedQuestion({ question: qText || `${matched.name} details`, productContext: matched.name, sessionId: session.sessionId });
+    if (hasFullV2Dossier && qText && tr.enableWebEnrichment !== false) {
+      const qaRes = await answerSpecificProductQuestionFromWeb(matched, qText);
+      if (qaRes.ok && qaRes.answer) {
+        if (!qaRes.cached) {
+          recordSaikaMissedQuestion({ question: qText, productContext: matched.name, sessionId: session.sessionId });
+        }
+        actions.push({ tool: 'fetch_product_web_details', product: matched.name, specificQa: true, cached: !!qaRes.cached, grounded: !!qaRes.grounded });
+        return {
+          result: {
+            ok: true,
+            cached: !!qaRes.cached,
+            productName: matched.name,
+            storePrice: matched.price,
+            stock: matched.soldOut ? 'Out of Stock' : (matched.stock ?? 'In Stock'),
+            directAnswerBn: qaRes.answer,
+            knowledge: qaRes.knowledge || cached,
+            instruction: 'Answer the customer directly in warm natural Bengali using directAnswerBn and the 12-point dossier. Quote ONLY storePrice for price.'
+          },
+          actions
+        };
+      }
+    }
+    recordSaikaMissedQuestion({ question: qText || `${matched.name} full details`, productContext: matched.name, sessionId: session.sessionId });
     if (tr.enableWebEnrichment === false) {
-      return { result: { ok: false, productName: matched.name, storePrice: matched.price, message: 'Web enrichment is disabled; share only the store description.' }, actions };
+      return { result: { ok: false, productName: matched.name, storePrice: matched.price, knowledge: cached || null, message: 'Web enrichment is disabled; share only the store description.' }, actions };
     }
     const enriched = await enrichProductKnowledgeFromWeb(matched, qText);
     if (enriched.ok && enriched.knowledge) {
+      let specificAns = '';
+      if (qText) {
+        const qa = await answerSpecificProductQuestionFromWeb(matched, qText).catch(() => null);
+        if (qa?.ok && qa.answer) specificAns = qa.answer;
+      }
       actions.push({ tool: 'fetch_product_web_details', product: matched.name, grounded: enriched.knowledge.grounded });
       return {
         result: {
@@ -11122,13 +11275,118 @@ async function executeAiCallToolAsync(name, args, session) {
           productName: matched.name,
           storePrice: matched.price,
           stock: matched.soldOut ? 'Out of Stock' : (matched.stock ?? 'In Stock'),
+          directAnswerBn: specificAns || undefined,
           knowledge: enriched.knowledge,
-          instruction: 'Answer warmly and concisely in natural Bengali using this newly researched knowledge. Quote ONLY storePrice for price.'
+          instruction: 'Answer warmly and accurately in natural Bengali using this verified 12-point dossier (and directAnswerBn if present). Quote ONLY storePrice for price.'
         },
         actions
       };
     }
     return { result: { ok: false, productName: matched.name, storePrice: matched.price, error: enriched.error || 'Could not fetch web details right now.' }, actions };
+  }
+  if (name === 'recommend_routine_for_problem') {
+    const problem = String(args?.problem || '').trim();
+    const skinType = String(args?.skinType || '').trim();
+    const budget = Number(args?.budget || 0);
+    const inStock = getAiProductCatalogSummary().filter((p) => String(p.stock).toLowerCase() !== 'out of stock' && Number(p.stock) !== 0);
+    const queryStr = `${problem} ${skinType}`.toLowerCase();
+    // Map common Bengali & English skincare/wellness concerns to smart search keywords
+    const concernKeywords = [];
+    if (/ব্রণ|পিম্পল|acne|pimple|ব্ল্যাকহেড|blackhead|পোর|pore/i.test(queryStr)) concernKeywords.push('niacinamide', 'salicylic', 'bha', 'acne', 'tea tree', 'cleanser', 'foaming', 'zinc', 'oil');
+    if (/দাগ|কালো\s*দাগ|স্পট|মেছতা|spot|dark|pigment|melasma|উজ্জ্বল|ফর্সা|bright|glow|whitening/i.test(queryStr)) concernKeywords.push('alpha arbutin', 'vitamin c', 'niacinamide', 'glycolic', 'tranexamic', 'bright', 'glow', 'kojic', 'sunscreen');
+    if (/শুষ্ক|ড্রাই|dry|খসখসে|হাইড্রেট|hydrat|moistur/i.test(queryStr)) concernKeywords.push('hyaluronic', 'ceramide', 'moisturiz', 'hydrat', 'cream', 'lotion', 'squalane');
+    if (/অয়েলি|তৈলাক্ত|oily|তেলতেলে/i.test(queryStr)) concernKeywords.push('niacinamide', 'oil', 'gel', 'foaming', 'salicylic', 'matte', 'clay');
+    if (/চুল|hair|খুশকি|dandruff|পড়া|fall/i.test(queryStr)) concernKeywords.push('hair', 'rosemary', 'shampoo', 'oil', 'serum', 'biotin', 'multi-peptide');
+    if (/বয়স|রিঙ্কল|বলিরেখা|anti.?aging|wrinkle|retinol|collagen/i.test(queryStr)) concernKeywords.push('retinol', 'peptide', 'collagen', 'anti', 'aging', 'hyaluronic');
+    if (/সান|রোদ|sun|tan|ট্যান/i.test(queryStr)) concernKeywords.push('sunscreen', 'spf', 'sun', 'uv', 'vitamin c');
+    if (/পারফিউম|সুগন্ধি|perfume|attar|body\s*mist|fragrance/i.test(queryStr)) concernKeywords.push('perfume', 'mist', 'body', 'fragrance', 'attar', 'scent');
+    if (/ওয়েলনেস|ইনটিমেট|wellness|intimate|টাইমিং|timing|stamina|energy/i.test(queryStr)) concernKeywords.push('wellness', 'intimate', 'delay', 'spray', 'gel', 'oil', 'capsule', 'honey');
+    const rawTerms = normalizeAiMatch(queryStr).split(/\s+/).filter((t) => t.length > 2);
+    const allKeys = [...new Set([...concernKeywords, ...rawTerms])];
+
+    const scored = inStock
+      .filter((p) => !(budget > 0 && Number(p.price) > budget * 1.15))
+      .map((p) => {
+        const kb = p.aiKnowledge || {};
+        const hay = normalizeAiMatch(`${p.name} ${p.category} ${p.subCategory} ${p.shortDesc} ${p.keywords} ${kb.summaryBn || ''} ${kb.benefits || ''} ${kb.suitableFor || ''} ${kb.ingredients || ''}`);
+        let score = 0;
+        for (const k of allKeys) {
+          if (hay.includes(normalizeAiMatch(k))) score += (concernKeywords.includes(k) ? 3 : 2);
+        }
+        return { p, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((x) => x.p);
+
+    const picks = scored.length > 0 ? scored : inStock.slice(0, 3);
+    const cards = picks.map(formatVisualProductCard).filter(Boolean);
+    if (cards.length > 0) {
+      session.pendingVisual = { kind: 'products', products: cards };
+    }
+    actions.push({ tool: 'recommend_routine_for_problem', problem, count: picks.length });
+    return {
+      result: {
+        ok: true,
+        problem,
+        skinType,
+        recommendedProducts: picks.map((p) => ({
+          name: p.name,
+          price: p.price,
+          category: p.category,
+          summaryBn: p.aiKnowledge?.summaryBn || p.shortDesc?.slice(0, 140) || '',
+          howToUse: p.aiKnowledge?.howToUse || '',
+          benefits: p.aiKnowledge?.benefits || '',
+          layeringGuide: p.aiKnowledge?.layeringGuide || ''
+        })),
+        comboTotal: picks.reduce((s, p) => s + Number(p.price || 0), 0),
+        instruction: 'Visual product cards are now on the customer screen! Present a warm, clear morning/night routine in Bengali using these exact in-stock store products, explain how each step works, and mention they can order 1 item or the full combo to save on delivery.'
+      },
+      actions
+    };
+  }
+  if (name === 'compare_store_products') {
+    const qA = String(args?.productA || '').trim();
+    const qB = String(args?.productB || '').trim();
+    const products = getAiProductCatalogSummary();
+    const findProd = (q) => {
+      const n = normalizeAiMatch(q);
+      if (!n) return null;
+      const terms = n.split(/\s+/).filter((t) => t.length > 1);
+      return products.find((p) => normalizeAiMatch(p.name) === n || normalizeAiMatch(p.slug) === n)
+        || products.find((p) => normalizeAiMatch(`${p.name} ${p.slug}`).includes(n) || n.includes(normalizeAiMatch(p.name)))
+        || products.find((p) => terms.length > 0 && terms.every((t) => normalizeAiMatch(`${p.name} ${p.slug}`).includes(t)))
+        || products.find((p) => terms.some((t) => normalizeAiMatch(p.name).includes(t)));
+    };
+    const pA = findProd(qA);
+    const pB = findProd(qB);
+    if (!pA || !pB) {
+      return { result: { ok: false, error: 'Could not find both products in the store catalog. Ask for the exact two product names.' }, actions };
+    }
+    // Enrich missing dossiers on the spot so comparison is 100% factual
+    const rawProds = getCatalog()?.products || [];
+    const tr = getSaikaStorefrontTraining();
+    for (const target of [pA, pB]) {
+      if (tr.enableWebEnrichment !== false && (!target.aiKnowledge || !target.aiKnowledge.benefits)) {
+        const rawP = rawProds.find((x) => String(x.id) === String(target.id));
+        if (rawP) {
+          const enr = await enrichProductKnowledgeFromWeb(rawP).catch(() => null);
+          if (enr?.ok && enr.knowledge) target.aiKnowledge = enr.knowledge;
+        }
+      }
+    }
+    session.pendingVisual = { kind: 'products', products: [formatVisualProductCard(pA), formatVisualProductCard(pB)].filter(Boolean) };
+    actions.push({ tool: 'compare_store_products', productA: pA.name, productB: pB.name });
+    return {
+      result: {
+        ok: true,
+        productA: { name: pA.name, price: pA.price, stock: pA.stock, dossier: pA.aiKnowledge || pA.shortDesc },
+        productB: { name: pB.name, price: pB.price, stock: pB.stock, dossier: pB.aiKnowledge || pB.shortDesc },
+        instruction: 'Both product cards are now visible on the customer screen! Give a clear, honest Bengali comparison covering ingredients, key benefit difference, skin suitability, and exact store prices, then recommend which one fits their need best.'
+      },
+      actions
+    };
   }
   if (name === 'show_products_on_screen') {
     const q = String(args?.query || '').trim();
@@ -12715,6 +12973,48 @@ app.get('/api/admin/saika/storefront-training', adminAuth, requireSaikaPermissio
   }
 });
 
+// Product Knowledge Inspector & Manual Editor (100% Admin Control over 12-Point Master Dossier)
+app.get('/api/admin/saika/product-knowledge', adminAuth, requireSaikaPermission, (req, res) => {
+  try {
+    const q = String(req.query?.q || '').trim().toLowerCase();
+    const kbMap = getProductAiKnowledgeMap();
+    const activeProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+    const filtered = q
+      ? activeProducts.filter((p) => `${p.name || ''} ${p.slug || ''} ${p.category || ''} ${p.subCategory || ''}`.toLowerCase().includes(q))
+      : activeProducts;
+    const items = filtered.slice(0, 40).map((p) => {
+      const kb = kbMap[String(p.id || '')] || kbMap[String(p.slug || '')] || null;
+      return {
+        id: String(p.id),
+        slug: String(p.slug || ''),
+        name: String(p.name || ''),
+        price: Number(p.price || 0),
+        category: String(p.category || ''),
+        image: Array.isArray(p.images) && p.images[0] ? p.images[0] : (p.image || ''),
+        enriched: !!(kb && kb.summaryBn),
+        dossierVersion: Number(kb?.dossierVersion || (kb?.summaryBn ? 1 : 0)),
+        knowledge: kb || null
+      };
+    });
+    res.json({ ok: true, total: filtered.length, items });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
+app.put('/api/admin/saika/product-knowledge/:id', adminAuth, requireRole('owner', 'manager'), (req, res) => {
+  try {
+    const pid = String(req.params.id || '').trim();
+    const activeProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted);
+    const prod = activeProducts.find((p) => String(p.id) === pid || String(p.slug) === pid);
+    if (!prod) return res.status(404).json({ ok: false, error: 'Product not found' });
+    const saved = saveProductAiKnowledge(prod, req.body || {});
+    res.json({ ok: true, knowledge: saved });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
 app.put('/api/admin/saika/storefront-training', adminAuth, requireRole('owner', 'manager'), (req, res) => {
   try {
     const b = req.body || {};
@@ -13429,8 +13729,10 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
 1. Speak natural Bangladeshi Bengali (short, warm, human phone-call sentences — no markdown, no bullet points, no emojis!). Always introduce yourself as Saika (সাইকা) from ${storeName}.
 2. Do not pretend to be a human representative. If asked, clearly say you are the store's automated voice assistant.
 3. NEVER guess prices, variations, stock, or delivery charges — ALWAYS quote prices/stock ONLY from the Store Catalog or Live Customer Screen above.
-   - If the customer asks about benefits, key ingredients, how to use, skin type suitability, or side effects AND those details are missing from the store description, IMMEDIATELY say "এক সেকেন্ড স্যার, আমি সঠিক তথ্যটি চেক করে বলছি..." and call \`fetch_product_web_details({ productName, question })\`!
-   - When recommending or comparing products, call \`show_products_on_screen({ query })\` so the customer sees the product photo, price & order button right on their call screen!
+   - If the customer asks ANY specific product question (step-by-step usage, morning/night timing, benefits, ingredients, timeline, layering/combinations, pregnancy/age/sensitive-skin safety, origin, authenticity, storage) AND the exact answer isn't already in the 12-point dossier above, IMMEDIATELY say "এক সেকেন্ড স্যার, আমি সঠিক তথ্যটি চেক করে জানাচ্ছি..." and call \`fetch_product_web_details({ productName, question })\` to get 100% verified online facts!
+   - If the customer describes a problem (acne, dark spots, oily/dry skin, hair fall, wellness need) without naming a product, call \`recommend_routine_for_problem({ problem, skinType, budget })\` to build a personalized morning/night routine from in-stock store products and show visual cards!
+   - If the customer wants to compare 2 products ("কোনটা ভালো?"), call \`compare_store_products({ productA, productB })\`!
+   - When recommending or searching products, call \`show_products_on_screen({ query })\` so the customer sees the product photo, price & order button right on their call screen!
    - If the customer asks to receive product details/link on WhatsApp, call \`send_whatsapp_product_info({ phone, productName })\`!
 4. ${landingSummary ? `CRITICAL: The customer is calling from the "${landingSummary.title}" landing page. ONLY talk about "${landingSummary.title}" and its packages listed above. Do NOT discuss any other products.` : 'LIVE PAGE CO-BROWSING: You CAN see the exact product or category page the customer currently has open (and any [LIVE SCREEN UPDATE] messages during the call). When they say "এই প্রোডাক্টটা" or "এই ক্যাটাগরি", answer directly about what is on their screen without asking them to repeat the name!'}
 5. DO NOT proactively push or transfer to a human representative. ONLY call \`request_human_transfer\` if the customer explicitly asks to speak to a human representative/staff/manager. If the customer says "না" or wants to order with you, NEVER transfer!
@@ -13439,8 +13741,10 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
 
     const liveTools = [{
       functionDeclarations: [
-        { name: 'get_product_details', description: 'Search product catalog for exact prices, variations, delivery charges, stock, and cached AI details', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } } } },
-        { name: 'fetch_product_web_details', description: 'Research and cache accurate benefits, ingredients, usage instructions, and safety notes for a store product when details are missing from the store description. Never use for prices.', parameters: { type: 'OBJECT', properties: { productName: { type: 'STRING' }, question: { type: 'STRING' } }, required: ['productName'] } },
+        { name: 'get_product_details', description: 'Search product catalog for exact prices, variations, delivery charges, stock, and 12-point AI dossier', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } } } },
+        { name: 'fetch_product_web_details', description: 'Research and cache 100% accurate 12-point product details or answer ANY specific customer question (usage, benefits, ingredients, layering, pregnancy/age safety, timeline, origin) via Google Search. Never use for prices.', parameters: { type: 'OBJECT', properties: { productName: { type: 'STRING' }, question: { type: 'STRING' } }, required: ['productName'] } },
+        { name: 'recommend_routine_for_problem', description: 'Build a personalized morning/night routine and combo recommendation from in-stock store products based on the customer problem/skin type/budget and display visual cards on screen', parameters: { type: 'OBJECT', properties: { problem: { type: 'STRING' }, skinType: { type: 'STRING' }, budget: { type: 'NUMBER' } }, required: ['problem'] } },
+        { name: 'compare_store_products', description: 'Compare two store products side by side (ingredients, benefits, suitability, store price) and show both product cards on screen', parameters: { type: 'OBJECT', properties: { productA: { type: 'STRING' }, productB: { type: 'STRING' } }, required: ['productA', 'productB'] } },
         { name: 'show_products_on_screen', description: 'Display 1 to 3 matching store product cards (with photo, price, View and Add to Cart buttons) directly inside the customer live call screen', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } }, required: ['query'] } },
         { name: 'send_whatsapp_product_info', description: 'Send a store product link, price, and usage guide directly to the customer on WhatsApp when they ask for it', parameters: { type: 'OBJECT', properties: { phone: { type: 'STRING' }, productName: { type: 'STRING' } }, required: ['phone', 'productName'] } },
         { name: 'update_order_address', description: 'Update customer shipping address when customer gives a correction', parameters: { type: 'OBJECT', properties: { orderId: { type: 'STRING' }, newAddress: { type: 'STRING' }, note: { type: 'STRING' } }, required: ['newAddress'] } },

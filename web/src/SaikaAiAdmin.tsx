@@ -244,6 +244,30 @@ export function SaikaAiAdmin({
   const [faqA, setFaqA] = useState('');
   const [promoteId, setPromoteId] = useState<string | null>(null);
   const [promoteAns, setPromoteAns] = useState('');
+  // 12-Point Product Knowledge Inspector & Manual Editor State
+  const [kbQuery, setKbQuery] = useState('');
+  const [kbItems, setKbItems] = useState<any[]>([]);
+  const [kbLoading, setKbLoading] = useState(false);
+  const [kbEditingId, setKbEditingId] = useState<string | null>(null);
+  const [kbDraft, setKbDraft] = useState<Record<string, string>>({});
+  const [kbSaving, setKbSaving] = useState(false);
+  const [kbReEnrichingId, setKbReEnrichingId] = useState<string | null>(null);
+
+  const loadProductKnowledgeList = useCallback(async (qStr = '') => {
+    setKbLoading(true);
+    try {
+      const r = await saikaFetch('/admin/saika/product-knowledge?q=' + encodeURIComponent(qStr));
+      if (r?.ok && Array.isArray(r.items)) setKbItems(r.items);
+    } finally {
+      setKbLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeSection === 'knowledge') {
+      loadProductKnowledgeList(kbQuery);
+    }
+  }, [activeSection]);
 
   const showNotice = useCallback((text: string, type: 'ok' | 'err' = 'ok') => {
     setToast({ type, text });
@@ -2106,6 +2130,203 @@ export function SaikaAiAdmin({
                     </div>
                   </div>
                 )}
+
+                {/* 12-Point Master Product Dossier Inspector, Manual Editor & 1-Click Re-Enrich */}
+                <div className="fin-form-card" style={{ margin: '16px 0 0 0' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
+                    <div>
+                      <h3 style={{ fontSize: 15, margin: 0 }}>🔍 ১২-পয়েন্ট Master Product Knowledge ইন্সপেক্টর ও এডিটর</h3>
+                      <p className="fin-help" style={{ margin: '4px 0 0 0' }}>
+                        যেকোনো প্রোডাক্ট খুঁজে তার ব্যবহারবিধি, উপকারিতা, উপাদান, লেয়ারিং, সতর্কতা ও রেজাল্ট টাইমলাইন দেখুন, ম্যানুয়ালি এডিট করুন অথবা ১ ক্লিকে অনলাইন থেকে রি-এনরিচ করুন।
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        value={kbQuery}
+                        onChange={(e) => setKbQuery(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') loadProductKnowledgeList(kbQuery); }}
+                        placeholder="প্রোডাক্ট বা ক্যাটাগরি খুঁজুন…"
+                        style={{ width: 220, margin: 0 }}
+                      />
+                      <button
+                        type="button"
+                        className="sa-btn"
+                        disabled={kbLoading}
+                        onClick={() => loadProductKnowledgeList(kbQuery)}
+                      >
+                        {kbLoading ? 'খুঁজছে…' : 'খুঁজুন'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 460, overflowY: 'auto' }}>
+                    {kbItems.length === 0 ? (
+                      <div style={{ fontSize: 12.5, color: '#94a3b8', padding: '10px 0' }}>
+                        {kbLoading ? 'লোড হচ্ছে…' : 'কোনো প্রোডাক্ট পাওয়া যায়নি।'}
+                      </div>
+                    ) : (
+                      kbItems.map((item) => {
+                        const kb = item.knowledge || {};
+                        const isEdit = kbEditingId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            style={{
+                              padding: '12px 14px',
+                              borderRadius: 11,
+                              background: '#100f18',
+                              border: item.enriched ? '1px solid rgba(52,211,153,0.28)' : '1px solid rgba(255,255,255,0.08)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                {item.image ? (
+                                  <img src={item.image} alt={item.name} style={{ width: 38, height: 38, borderRadius: 8, objectFit: 'cover', background: '#111' }} />
+                                ) : (
+                                  <div style={{ width: 38, height: 38, borderRadius: 8, background: 'rgba(212,175,55,0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🛍️</div>
+                                )}
+                                <div>
+                                  <div style={{ fontSize: 13, fontWeight: 700, color: '#fff' }}>
+                                    {item.name}{' '}
+                                    <span style={{ fontSize: 11.5, color: '#fde68a', fontWeight: 600 }}>· ৳{item.price}</span>
+                                  </div>
+                                  <div style={{ fontSize: 11, color: item.enriched ? '#6ee7b7' : '#94a3b8', marginTop: 2 }}>
+                                    {item.enriched
+                                      ? `✅ ${item.dossierVersion >= 2 ? '১২-পয়েন্ট Master Dossier' : 'বেসিক ক্যাশ'} রেডি${Array.isArray(kb.qaCache) && kb.qaCache.length ? ` · ${kb.qaCache.length}টি Q&A` : ''}`
+                                      : '⏳ এখনো এনরিচ করা হয়নি'}
+                                  </div>
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="fin-text-btn"
+                                  disabled={kbReEnrichingId === item.id}
+                                  style={{ color: '#fde68a', borderColor: 'rgba(212,175,55,0.38)' }}
+                                  onClick={async () => {
+                                    setKbReEnrichingId(item.id);
+                                    try {
+                                      const r = await fetch('/api/admin/saika/enrich-catalog', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json', 'x-admin-token': getTok() },
+                                        body: JSON.stringify({ productId: item.id, force: true }),
+                                      }).then((x) => x.json());
+                                      if (r?.ok) {
+                                        showNotice(`✅ "${item.name}"-এর ১২-পয়েন্ট নলেজ আপডেট হয়েছে!`);
+                                        if (r.stats) setEnrichStats(r.stats);
+                                        loadProductKnowledgeList(kbQuery);
+                                      } else {
+                                        showNotice(r?.error || 'রি-এনরিচ ব্যর্থ', 'err');
+                                      }
+                                    } finally {
+                                      setKbReEnrichingId(null);
+                                    }
+                                  }}
+                                >
+                                  {kbReEnrichingId === item.id ? '⏳ সার্চ করছে…' : '🔄 রি-এনরিচ'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="fin-text-btn"
+                                  style={{ color: '#c4b5fd', borderColor: 'rgba(167,139,250,0.35)' }}
+                                  onClick={() => {
+                                    if (isEdit) {
+                                      setKbEditingId(null);
+                                    } else {
+                                      setKbEditingId(item.id);
+                                      setKbDraft({
+                                        summaryBn: kb.summaryBn || '',
+                                        benefits: kb.benefits || '',
+                                        howToUse: kb.howToUse || '',
+                                        ingredients: kb.ingredients || '',
+                                        suitableFor: kb.suitableFor || '',
+                                        resultsTimeline: kb.resultsTimeline || '',
+                                        durationPerPack: kb.durationPerPack || '',
+                                        layeringGuide: kb.layeringGuide || '',
+                                        safetyNotes: kb.safetyNotes || '',
+                                        brandOrigin: kb.brandOrigin || '',
+                                        authenticityTips: kb.authenticityTips || '',
+                                        storageAndExpiry: kb.storageAndExpiry || '',
+                                        bestStorePair: kb.bestStorePair || '',
+                                      });
+                                    }
+                                  }}
+                                >
+                                  {isEdit ? 'বন্ধ করুন' : '✏️ এডিট'}
+                                </button>
+                              </div>
+                            </div>
+
+                            {!isEdit && item.enriched && (
+                              <div style={{ marginTop: 8, fontSize: 12, color: '#cbd5e1', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 6 }}>
+                                {kb.benefits && <div><b style={{ color: '#a7f3d0' }}>✨ উপকারিতা:</b> {kb.benefits}</div>}
+                                {kb.howToUse && <div><b style={{ color: '#fde68a' }}>📖 ব্যবহারবিধি:</b> {kb.howToUse}</div>}
+                                {kb.ingredients && <div><b style={{ color: '#ddd6fe' }}>🧪 উপাদান:</b> {kb.ingredients}</div>}
+                                {kb.resultsTimeline && <div><b style={{ color: '#93c5fd' }}>⏳ রেজাল্ট:</b> {kb.resultsTimeline}</div>}
+                                {kb.layeringGuide && <div><b style={{ color: '#fbcfe8' }}>🔗 লেয়ারিং:</b> {kb.layeringGuide}</div>}
+                                {kb.safetyNotes && <div><b style={{ color: '#fca5a5' }}>⚠️ সতর্কতা:</b> {kb.safetyNotes}</div>}
+                              </div>
+                            )}
+
+                            {isEdit && (
+                              <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8 }}>
+                                {[
+                                  ['summaryBn', '১. মূল পরিচয় ও কাজ'],
+                                  ['benefits', '২. বিস্তারিত উপকারিতা'],
+                                  ['howToUse', '৩. স্টেপ-বাই-স্টেপ ব্যবহারের নিয়ম'],
+                                  ['ingredients', '৪. মূল উপাদান'],
+                                  ['suitableFor', '৫. কোন ত্বক/কাদের জন্য উপযোগী'],
+                                  ['resultsTimeline', '৬. কতদিনে রেজাল্ট দেখা যায়'],
+                                  ['durationPerPack', '৭. ১ বোতল/প্যাক কতদিন চলে'],
+                                  ['layeringGuide', '৮. লেয়ারিং (কী সাথে লাগাবে/লাগাবে না)'],
+                                  ['safetyNotes', '৯. সতর্কতা ও প্যাচ টেস্ট'],
+                                  ['brandOrigin', '১০. ব্র্যান্ড ও অরিজিন'],
+                                  ['authenticityTips', '১১. আসল চেনার উপায়'],
+                                  ['storageAndExpiry', '১২. সংরক্ষণ ও মেয়াদ'],
+                                  ['bestStorePair', '১৩. সেরা কম্বো পেয়ার সাজেশন'],
+                                ].map(([field, label]) => (
+                                  <label key={field} style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11.5, color: '#cbd5e1' }}>
+                                    <span>{label}</span>
+                                    <textarea
+                                      rows={2}
+                                      value={kbDraft[field] || ''}
+                                      onChange={(e) => setKbDraft((d) => ({ ...d, [field]: e.target.value }))}
+                                    />
+                                  </label>
+                                ))}
+                                <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 8, marginTop: 4 }}>
+                                  <button
+                                    type="button"
+                                    className="sa-btn"
+                                    disabled={kbSaving}
+                                    onClick={async () => {
+                                      setKbSaving(true);
+                                      const r = await saikaFetch('/admin/saika/product-knowledge/' + encodeURIComponent(item.id), {
+                                        method: 'PUT',
+                                        body: JSON.stringify(kbDraft),
+                                      });
+                                      setKbSaving(false);
+                                      if (r?.ok) {
+                                        showNotice(`✅ "${item.name}"-এর ১২-পয়েন্ট ডসিয়ার সেভ হয়েছে!`);
+                                        setKbEditingId(null);
+                                        loadProductKnowledgeList(kbQuery);
+                                      } else {
+                                        showNotice(r?.error || 'সেভ ব্যর্থ', 'err');
+                                      }
+                                    }}
+                                  >
+                                    {kbSaving ? 'সেভ হচ্ছে…' : '💾 ১২-পয়েন্ট নলেজ সেভ করুন'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           )}

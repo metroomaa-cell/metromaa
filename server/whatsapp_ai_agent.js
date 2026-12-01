@@ -419,21 +419,42 @@ export async function handleSmartWhatsAppAI({
     const deliveryInside = Number(settings.deliveryInsideDhaka ?? 60);
     const deliveryOutside = Number(settings.deliveryOutsideDhaka ?? 120);
 
+    const ig = getIntegrations() || {};
+    const productKbMap = ig.productAiKnowledge && typeof ig.productAiKnowledge === 'object' ? ig.productAiKnowledge : {};
+    const sfTrain = ig.saikaStorefrontTraining || {};
+    const sfFaqs = Array.isArray(sfTrain.faqEntries)
+      ? sfTrain.faqEntries.slice(0, 30).map((f) => ({ q: f.question, a: f.answer }))
+      : [];
+
     const catalog = getActiveVisionCatalog()
       .slice(0, 60)
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        price: Number(p.price || 0),
-        stock: p.stock ?? null,
-        soldOut: p.soldOut === true,
-        variations: Array.isArray(p.variations) ? p.variations.map((v) => ({ name: v.name || v.label || v.title || v.size || '', price: Number(v.price ?? p.price ?? 0), stock: v.stock ?? p.stock ?? null, soldOut: p.soldOut === true || v.soldOut === true })) : [],
-        deliveryInside: Number(p.customDeliveryInside ?? deliveryInside),
-        deliveryOutside: Number(p.customDeliveryOutside ?? deliveryOutside),
-        category: p.category || '',
-      }));
+      .map((p) => {
+        const kb = productKbMap[String(p.id || '')] || productKbMap[String(p.slug || '')] || null;
+        return {
+          id: p.id,
+          name: p.name,
+          price: Number(p.price || 0),
+          stock: p.stock ?? null,
+          soldOut: p.soldOut === true,
+          variations: Array.isArray(p.variations) ? p.variations.map((v) => ({ name: v.name || v.label || v.title || v.size || '', price: Number(v.price ?? p.price ?? 0), stock: v.stock ?? p.stock ?? null, soldOut: p.soldOut === true || v.soldOut === true })) : [],
+          deliveryInside: Number(p.customDeliveryInside ?? deliveryInside),
+          deliveryOutside: Number(p.customDeliveryOutside ?? deliveryOutside),
+          category: p.category || '',
+          ...(kb ? {
+            benefits: kb.benefits || kb.summaryBn || '',
+            howToUse: kb.howToUse || '',
+            ingredients: kb.ingredients || '',
+            suitableFor: kb.suitableFor || '',
+            timeline: kb.resultsTimeline || '',
+            layering: kb.layeringGuide || '',
+            safety: kb.safetyNotes || '',
+            origin: kb.brandOrigin || '',
+            bestPair: kb.bestStorePair || ''
+          } : {})
+        };
+      });
 
-    const faqs = getWaAiFaqs().map((f) => ({ q: f.question, a: f.answer }));
+    const faqs = [...getWaAiFaqs().map((f) => ({ q: f.question, a: f.answer })), ...sfFaqs];
     const ordersCtx = aiConfig.orderTrackEnabled ? findCustomerOrdersContext(senderPhone, trimmedText) : [];
     const memory = chatMemory.get(chatKey) || { turns: [], lastAiReplies: [] };
 
@@ -451,8 +472,9 @@ LIVE STORE INFO:
 - Store Name: ${storeName}
 - Delivery Charge: Inside Dhaka ৳${deliveryInside}, Outside Dhaka ৳${deliveryOutside} (Cash on Delivery available)
 - Extra Store Policy / Info: ${aiConfig.storeInfo || 'Discreet & secure packaging across Bangladesh. 24-48h inside Dhaka, 2-4 days outside Dhaka.'}
+${sfTrain.salesRules ? `- Store Sales, Upsell & Combo Training:\n${sfTrain.salesRules}` : ''}
 
-LIVE PRODUCT CATALOG (${catalog.length} items):
+LIVE PRODUCT CATALOG (${catalog.length} items — includes 12-point verified benefits, usage system, ingredients, timeline, layering & safety when cached):
 ${JSON.stringify(catalog)}
 
 VERIFIED FAQ KNOWLEDGE BASE (${faqs.length} entries):
