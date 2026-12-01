@@ -948,9 +948,13 @@ function SmartWhatsAppChat() {
   // Free Web-to-Web Live Voice Call State
   const [callMode, setCallMode] = useState(false);
   const [callState, setCallState] = useState<'form' | 'connecting' | 'ringing' | 'connected' | 'error'>('form');
-  const [callerName, setCallerName] = useState('');
-  const [callerPhone, setCallerPhone] = useState('');
-  const [callDept, setCallDept] = useState<'Order' | 'Tracking' | 'Advice'>('Order');
+  const [callerName, setCallerName] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('secrate_visitor_profile') || '{}').name || ''; } catch { return ''; }
+  });
+  const [callerPhone, setCallerPhone] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('secrate_visitor_profile') || '{}').phone || ''; } catch { return ''; }
+  });
+  const [callDept, setCallDept] = useState<'Order' | 'Tracking' | 'Advice' | 'Support'>('Order');
   const [callSecs, setCallSecs] = useState(0);
   const [callMuted, setCallMuted] = useState(false);
   const [showKeypad, setShowKeypad] = useState(false);
@@ -958,10 +962,62 @@ function SmartWhatsAppChat() {
   const [callQueueInfo, setCallQueueInfo] = useState<{ ticketId: string; serialNumber: string; aheadCount: number; estimatedWaitSec: number; onlineAgents: number; busyAgents: number } | null>(null);
   const callQueueRef = useRef<any>(null);
   const [humanAudioMode, setHumanAudioMode] = useState<'speaker' | 'earpiece'>('speaker');
+  const [audioRouteHint, setAudioRouteHint] = useState('');
   const uaRef = useRef<any>(null);
   const sessionRef = useRef<any>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const callTimerRef = useRef<any>(null);
+
+  // Unified Luxury Concierge Hub State (AI Chat + Voice Call + Order Tracker + Callback)
+  const [hubTab, setHubTab] = useState<'chat' | 'call' | 'track' | 'whatsapp'>('chat');
+  const [chatSessionId] = useState(() => {
+    try {
+      const existing = localStorage.getItem('secrate_webchat_sid');
+      if (existing) return existing;
+      const fresh = 'wchat_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+      localStorage.setItem('secrate_webchat_sid', fresh);
+      return fresh;
+    } catch {
+      return 'wchat_' + Date.now().toString(36);
+    }
+  });
+  const [chatMsgs, setChatMsgs] = useState<any[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatSending, setChatSending] = useState(false);
+  const [chatImagePreview, setChatImagePreview] = useState('');
+  const [chatHumanActive, setChatHumanActive] = useState(false);
+  const [chatAgentName, setChatAgentName] = useState('');
+  const [voiceListening, setVoiceListening] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatFileRef = useRef<HTMLInputElement | null>(null);
+  const speechRecRef = useRef<any>(null);
+
+  // Instant Order Tracker State
+  const [trackQuery, setTrackQuery] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('secrate_visitor_profile') || '{}').phone || ''; } catch { return ''; }
+  });
+  const [trackBusy, setTrackBusy] = useState(false);
+  const [trackErr, setTrackErr] = useState('');
+  const [trackResults, setTrackResults] = useState<any[] | null>(null);
+
+  // 1-Tap Callback Request State
+  const [cbOpen, setCbOpen] = useState(false);
+  const [cbBusy, setCbBusy] = useState(false);
+  const [cbResult, setCbResult] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  // Persist visitor profile for zero-typing returning experience
+  useEffect(() => {
+    try {
+      if (callerName || callerPhone) {
+        localStorage.setItem('secrate_visitor_profile', JSON.stringify({ name: callerName, phone: callerPhone }));
+      }
+    } catch (_) {}
+  }, [callerName, callerPhone]);
+
+  // Sync legacy callMode flag to unified hubTab
+  useEffect(() => {
+    if (callMode) setHubTab('call');
+  }, [callMode]);
 
   // Smart AI Website Voice Assistant State (Gemini 3.8 Live Real-Time Audio)
   const [aiCfg, setAiCfg] = useState<{ enabled: boolean; websiteInboundAi: boolean; hasApiKey: boolean; adminOnline: boolean; supportPhone: string }>({ enabled: true, websiteInboundAi: true, hasApiKey: true, adminOnline: true, supportPhone: '' });
@@ -1170,10 +1226,283 @@ function SmartWhatsAppChat() {
     aiLiveRef.current?.setMuted(next);
   };
 
-  const toggleAiAudioMode = () => {
+  const toggleAiAudioMode = async () => {
     const next = aiAudioMode === 'speaker' ? 'earpiece' : 'speaker';
     setAiAudioMode(next);
-    aiLiveRef.current?.setAudioOutputMode(next);
+    setAudioRouteHint('');
+    try {
+      const res = await aiLiveRef.current?.setAudioOutputMode(next);
+      if (next === 'earpiece') {
+        if (res?.hardwareSwitched) {
+          setAudioRouteHint(language === 'bn' ? `অডিও রুট: ${res.deviceLabel || 'ইয়ারপিস/হেডসেট'}` : `Routed to: ${res.deviceLabel || 'Earpiece/Headset'}`);
+        } else {
+          setAudioRouteHint(language === 'bn'
+            ? 'প্রাইভেট লো-ভলিউম মোড চালু (ফোন ইয়ারপিসের জন্য ইয়ারফোন/ব্লুটুথ ব্যবহার করুন অথবা কলব্যাক দিন)'
+            : 'Private low-volume voice mode active (use earphones/Bluetooth for hardware earpiece)');
+        }
+      }
+    } catch (_) {}
+  };
+
+  const toggleHumanAudioMode = async () => {
+    const next = humanAudioMode === 'speaker' ? 'earpiece' : 'speaker';
+    setHumanAudioMode(next);
+    setAudioRouteHint('');
+    let hardwareSwitched = false;
+    let devLabel = '';
+    try {
+      const navAny = navigator as any;
+      if (navAny?.audioSession) navAny.audioSession.type = 'play-and-record';
+    } catch (_) {}
+    const audioEl = remoteAudioRef.current as any;
+    if (audioEl) {
+      audioEl.volume = next === 'earpiece' ? 0.42 : 1.0;
+      try {
+        if (typeof audioEl.setSinkId === 'function' && navigator.mediaDevices?.enumerateDevices) {
+          const devs = await navigator.mediaDevices.enumerateDevices();
+          const outs = devs.filter((d) => d.kind === 'audiooutput');
+          const target = next === 'earpiece'
+            ? (outs.find((d) => /earpiece|handset|receiver/i.test(d.label))
+              || outs.find((d) => /communications|headset|headphone|bluetooth|airpods|buds|earphone/i.test(d.label))
+              || outs.find((d) => d.deviceId === 'communications'))
+            : (outs.find((d) => /speaker/i.test(d.label)) || outs.find((d) => d.deviceId === 'default'));
+          if (target?.deviceId) {
+            await audioEl.setSinkId(target.deviceId);
+            hardwareSwitched = true;
+            devLabel = target.label || target.deviceId;
+            if (next === 'earpiece') audioEl.volume = 0.85;
+          }
+        }
+      } catch (_) {}
+      if (audioEl.paused) audioEl.play().catch(() => {});
+    }
+    if (next === 'earpiece') {
+      setAudioRouteHint(hardwareSwitched
+        ? (language === 'bn' ? `অডিও রুট: ${devLabel || 'ইয়ারপিস/হেডসেট'}` : `Routed to: ${devLabel || 'Earpiece/Headset'}`)
+        : (language === 'bn'
+          ? 'প্রাইভেট লো-ভলিউম মোড চালু (ইয়ারপিসের জন্য ইয়ারফোন/ব্লুটুথ ব্যবহার করুন অথবা কলব্যাক দিন)'
+          : 'Private low-volume voice mode active (use earphones/Bluetooth for hardware earpiece)'));
+    }
+  };
+
+  // Detect current product page context for Page-Aware AI Concierge
+  const getCurrentPageProductContext = () => {
+    const slug = route.name === 'product' && route.param ? String(route.param) : '';
+    let pName = '';
+    try {
+      if (slug || /^\/(?:page|landing|p)\//i.test(window.location.pathname || '')) {
+        const h1 = document.querySelector('h1');
+        if (h1?.textContent) pName = h1.textContent.trim().slice(0, 120);
+      }
+    } catch (_) {}
+    return { slug, productName: pName, pageUrl: typeof window !== 'undefined' ? window.location.href : '' };
+  };
+
+  // Sync website chat session & poll for live human takeover messages while open on Chat tab
+  useEffect(() => {
+    if (!open || hubTab !== 'chat') return;
+    let alive = true;
+    const pull = async () => {
+      try {
+        const r = await fetch(`/api/store-chat/session/${encodeURIComponent(chatSessionId)}`);
+        if (!r.ok || !alive) return;
+        const d = await r.json();
+        if (d?.session && alive) {
+          setChatHumanActive(!!d.session.humanTakeover);
+          setChatAgentName(d.session.assignedAgent || '');
+          if (Array.isArray(d.session.messages) && d.session.messages.length > 0) {
+            setChatMsgs(d.session.messages);
+          }
+        }
+      } catch (_) {}
+    };
+    pull();
+    const iv = setInterval(pull, 3200);
+    return () => { alive = false; clearInterval(iv); };
+  }, [open, hubTab, chatSessionId]);
+
+  useEffect(() => {
+    if (hubTab === 'chat' && open) {
+      setTimeout(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, 60);
+    }
+  }, [chatMsgs.length, chatSending, hubTab, open]);
+
+  const sendStoreChat = async (overrideText?: string) => {
+    const txt = (overrideText !== undefined ? overrideText : chatInput).trim();
+    const imgToSend = overrideText !== undefined ? '' : chatImagePreview;
+    if ((!txt && !imgToSend) || chatSending) return;
+
+    if (overrideText === undefined) {
+      setChatInput('');
+      setChatImagePreview('');
+    }
+    const optimistic = {
+      id: `local_${Date.now()}`,
+      role: 'user',
+      text: txt || (language === 'bn' ? 'ছবি পাঠানো হয়েছে' : 'Image sent'),
+      imagePreview: imgToSend || undefined,
+      ts: Date.now()
+    };
+    setChatMsgs((prev) => [...prev, optimistic]);
+    setChatSending(true);
+
+    try {
+      const ctx = getCurrentPageProductContext();
+      const resp = await fetch('/api/store-chat/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: chatSessionId,
+          message: txt,
+          imageDataUrl: imgToSend || undefined,
+          visitorName: callerName.trim() || undefined,
+          visitorPhone: callerPhone.trim() || undefined,
+          pageUrl: ctx.pageUrl,
+          productSlug: ctx.slug,
+          productName: ctx.productName,
+          lang: language
+        })
+      });
+      const data = await resp.json();
+      if (resp.ok && data?.ok) {
+        if (Array.isArray(data.messages)) setChatMsgs(data.messages);
+        setChatHumanActive(!!data.humanTakeover);
+        if (data.assignedAgent) setChatAgentName(data.assignedAgent);
+      } else {
+        setChatMsgs((prev) => [...prev, {
+          id: `err_${Date.now()}`,
+          role: 'sys',
+          text: data?.error || (language === 'bn' ? 'দুঃখিত, এই মুহূর্তে উত্তর দেওয়া সম্ভব হয়নি। আবার চেষ্টা করুন।' : 'Sorry, unable to respond right now. Please try again.'),
+          ts: Date.now()
+        }]);
+      }
+    } catch (_) {
+      setChatMsgs((prev) => [...prev, {
+        id: `err_${Date.now()}`,
+        role: 'sys',
+        text: language === 'bn' ? 'নেটওয়ার্ক সংযোগে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।' : 'Network error. Please try again.',
+        ts: Date.now()
+      }]);
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  const handleChatImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 820;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setChatImagePreview(canvas.toDataURL('image/jpeg', 0.76));
+        } catch (_) {
+          if (typeof reader.result === 'string') setChatImagePreview(reader.result);
+        }
+      };
+      if (typeof reader.result === 'string') img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const toggleVoiceToText = () => {
+    if (voiceListening && speechRecRef.current) {
+      try { speechRecRef.current.stop(); } catch (_) {}
+      setVoiceListening(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      alert(language === 'bn' ? 'আপনার ব্রাউজারে বাংলা ভয়েস টাইপিং সাপোর্ট করে না। অনুগ্রহ করে টাইপ করুন অথবা ফ্রি কল করুন।' : 'Voice typing is not supported in this browser.');
+      return;
+    }
+    try {
+      const rec = new SR();
+      rec.lang = language === 'bn' ? 'bn-BD' : 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (ev: any) => {
+        const transcript = ev?.results?.[0]?.[0]?.transcript || '';
+        if (transcript) {
+          setChatInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+      };
+      rec.onerror = () => setVoiceListening(false);
+      rec.onend = () => setVoiceListening(false);
+      speechRecRef.current = rec;
+      setVoiceListening(true);
+      rec.start();
+    } catch (_) {
+      setVoiceListening(false);
+    }
+  };
+
+  const runOrderTrack = async () => {
+    const q = trackQuery.trim();
+    if (!q || trackBusy) return;
+    setTrackBusy(true);
+    setTrackErr('');
+    try {
+      const r = await fetch('/api/store-chat/track-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) {
+        setTrackErr(d.error || (language === 'bn' ? 'অর্ডার খুঁজে পাওয়া যায়নি।' : 'Order not found.'));
+        setTrackResults([]);
+      } else {
+        setTrackResults(Array.isArray(d.orders) ? d.orders : []);
+      }
+    } catch (_) {
+      setTrackErr(language === 'bn' ? 'সার্ভারে সংযোগ করা যায়নি।' : 'Connection failed.');
+    } finally {
+      setTrackBusy(false);
+    }
+  };
+
+  const submitCallbackRequest = async () => {
+    const ph = callerPhone.trim();
+    if (!ph || cbBusy) {
+      setCbResult({ ok: false, msg: language === 'bn' ? 'অনুগ্রহ করে আপনার ১১ ডিজিটের মোবাইল নম্বর দিন।' : 'Please enter your mobile number.' });
+      return;
+    }
+    setCbBusy(true);
+    setCbResult(null);
+    try {
+      const ctx = getCurrentPageProductContext();
+      const r = await fetch('/api/store-chat/callback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: callerName.trim() || 'Website Visitor',
+          phone: ph,
+          topic: callDept,
+          productName: ctx.productName,
+          pageUrl: ctx.pageUrl
+        })
+      });
+      const d = await r.json();
+      if (r.ok && d.ok) {
+        setCbResult({ ok: true, msg: d.message || (language === 'bn' ? 'কলব্যাক রিকোয়েস্ট রিসিভ হয়েছে!' : 'Callback requested!') });
+      } else {
+        setCbResult({ ok: false, msg: d.error || (language === 'bn' ? 'সঠিক নম্বর দিন (01XXXXXXXXX)।' : 'Invalid mobile number.') });
+      }
+    } catch (_) {
+      setCbResult({ ok: false, msg: language === 'bn' ? 'নেটওয়ার্ক সমস্যা হয়েছে।' : 'Network error.' });
+    } finally {
+      setCbBusy(false);
+    }
   };
 
   useEffect(() => {
@@ -1539,611 +1868,1127 @@ function SmartWhatsAppChat() {
     },
   ];
 
+  const currentProdCtx = getCurrentPageProductContext();
+  const isCallInProgress = aiCallStatus !== 'idle' || (callState !== 'form' && callState !== 'error');
+
+  const intentChips: { key: 'Order' | 'Tracking' | 'Advice' | 'Support'; bn: string; en: string }[] = [
+    { key: 'Order', bn: 'নতুন অর্ডার', en: 'New Order' },
+    { key: 'Tracking', bn: 'ডেলিভারি ট্র্যাক', en: 'Track Order' },
+    { key: 'Advice', bn: 'প্রোডাক্ট পরামর্শ', en: 'Product Advice' },
+    { key: 'Support', bn: 'সাপোর্ট', en: 'Support' },
+  ];
+
+  const chatQuickChips = [
+    ...(currentProdCtx.productName
+      ? [{ label: isBn ? `"${currentProdCtx.productName.slice(0, 22)}…" দাম ও অফার` : `Price & offer for this item`, prompt: isBn ? `আমি "${currentProdCtx.productName}" প্রোডাক্টটি দেখছি। এর দাম, অফার এবং কীভাবে অর্ডার করব জানাবেন?` : `Tell me price, offers and how to order "${currentProdCtx.productName}".` }]
+      : []),
+    { label: isBn ? 'সেরা প্রোডাক্ট দেখান' : 'Best Sellers', prompt: isBn ? 'আপনাদের সবচেয়ে জনপ্রিয় সেরা প্রোডাক্টগুলো দামসহ দেখান।' : 'Show me your most popular best-selling products with prices.' },
+    { label: isBn ? 'ডেলিভারি চার্জ কত?' : 'Delivery Charge', prompt: isBn ? 'ঢাকা ও ঢাকার বাইরে ডেলিভারি চার্জ কত এবং কতদিনে পাব?' : 'What are the delivery charges and delivery time?' },
+    { label: isBn ? 'অর্ডার করতে চাই' : 'Place Order', prompt: isBn ? 'আমি একটি প্রোডাক্ট অর্ডার করতে চাই, কীভাবে অর্ডার করব?' : 'I want to place an order. How can I order?' },
+  ];
+
+  const trackSteps = [
+    { bn: 'রিসিভড', en: 'Received' },
+    { bn: 'কনফার্মড', en: 'Confirmed' },
+    { bn: 'কুরিয়ারে', en: 'Shipped' },
+    { bn: 'ডেলিভারড', en: 'Delivered' },
+  ];
+
   return (
     <div className="secrate-smart-wa-wrap">
-      {/* Smart Chat Box Drawer */}
+      <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
+      <input ref={chatFileRef} type="file" accept="image/*" onChange={handleChatImageSelect} style={{ display: 'none' }} />
+
+      {/* Unified Luxury Obsidian Glass + Champagne Gold Concierge Hub */}
       {open && (
-        <div ref={cardRef} className="secrate-wa-card" role="dialog" aria-modal="true">
-          {/* Header */}
-          <div className="secrate-wa-header">
-            <div className="secrate-wa-agent">
-              <div className="secrate-wa-avatar">
-                <WhatsAppIcon size={22} variant="official" />
-                <span className="secrate-wa-live-dot" />
+        <div
+          ref={cardRef}
+          className="secrate-wa-card"
+          role="dialog"
+          aria-modal="true"
+          style={{
+            width: 374,
+            maxWidth: 'calc(100vw - 24px)',
+            borderRadius: 22,
+            overflow: 'hidden',
+            background: 'linear-gradient(168deg, rgba(11, 13, 22, 0.97) 0%, rgba(18, 16, 30, 0.98) 100%)',
+            backdropFilter: 'blur(24px)',
+            WebkitBackdropFilter: 'blur(24px)',
+            border: '1px solid rgba(212, 175, 55, 0.34)',
+            boxShadow: '0 26px 70px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.04) inset',
+            color: '#f8fafc',
+            display: 'flex',
+            flexDirection: 'column',
+            maxHeight: 'min(620px, calc(100vh - 96px))'
+          }}
+        >
+          {/* Luxury Header */}
+          <div style={{
+            padding: '13px 15px 11px',
+            background: 'linear-gradient(135deg, rgba(212, 175, 55, 0.14) 0%, rgba(16, 185, 129, 0.06) 55%, rgba(11, 13, 22, 0.6) 100%)',
+            borderBottom: '1px solid rgba(212, 175, 55, 0.18)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+              <div style={{ position: 'relative', width: 40, height: 40, borderRadius: '50%', flexShrink: 0, padding: 2, background: 'linear-gradient(135deg, #e5c158, #8b5cf6, #10b981)', boxShadow: '0 0 18px rgba(212, 175, 55, 0.32)' }}>
+                <img
+                  src="/saika-crystal-orb.png"
+                  alt="Saika Concierge"
+                  style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block', background: '#0b0d16' }}
+                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                />
+                <span style={{ position: 'absolute', bottom: 0, right: 0, width: 10, height: 10, borderRadius: '50%', background: '#10b981', border: '2px solid #0b0d16', boxShadow: '0 0 8px #10b981' }} />
               </div>
-              <div className="secrate-wa-agent-info">
-                <div className="secrate-wa-title">
-                  {brand} Concierge
-                  <span className="secrate-wa-badge">✓</span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 14.5, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{brand} Concierge</span>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0 }}>
+                    <circle cx="12" cy="12" r="10" fill="#d4af37" />
+                    <path d="M8 12.2l2.6 2.6L16.4 9" stroke="#0b0d16" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 </div>
-                <div className="secrate-wa-status">
-                  <span className="secrate-wa-green-pill" />
-                  {isBn ? 'অনলাইন · দ্রুত উত্তর দেওয়া হয়' : 'Active Now · Replies in 2m'}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#cbd5e1', marginTop: 1 }}>
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', flexShrink: 0 }} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {aiCfg.adminOnline
+                      ? (isBn ? 'প্রতিনিধি ও সাইকা অনলাইনে · তাৎক্ষণিক উত্তর' : 'Live Agents & Saika Online')
+                      : (isBn ? 'সাইকা AI ২৪/৭ সক্রিয় · তাৎক্ষণিক উত্তর' : 'Saika AI 24/7 Active')}
+                  </span>
                 </div>
               </div>
             </div>
             <button
               type="button"
-              className="secrate-wa-close-btn"
               onClick={() => setOpen(false)}
-              aria-label="Close chat"
+              aria-label="Close Concierge"
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: '50%',
+                border: '1px solid rgba(255,255,255,0.12)',
+                background: 'rgba(255,255,255,0.06)',
+                color: '#cbd5e1',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                flexShrink: 0
+              }}
             >
-              ✕
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
             </button>
           </div>
 
-          {/* Body */}
-          <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
-          <div className="secrate-wa-body" style={callMode ? { padding: 0, background: 'linear-gradient(165deg, #0b1322 0%, #101b2e 100%)' } : undefined}>
-            {callMode ? (
-              <div style={{ padding: '16px 16px 18px', textAlign: 'center', color: '#f8fafc' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          {/* 4-Tab Luxury Navigation Bar (hidden only while actively connected on a voice call) */}
+          {!isCallInProgress && (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(4, 1fr)',
+              gap: 4,
+              padding: '8px 10px',
+              background: 'rgba(255,255,255,0.025)',
+              borderBottom: '1px solid rgba(255,255,255,0.07)'
+            }}>
+              {[
+                {
+                  id: 'chat' as const,
+                  label: isBn ? 'AI চ্যাট' : 'AI Chat',
+                  icon: (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                    </svg>
+                  )
+                },
+                {
+                  id: 'call' as const,
+                  label: isBn ? 'ফ্রি কল' : 'Free Call',
+                  icon: (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                    </svg>
+                  )
+                },
+                {
+                  id: 'track' as const,
+                  label: isBn ? 'ট্র্যাক' : 'Track',
+                  icon: (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="1" y="3" width="15" height="13" rx="2" />
+                      <polygon points="16 8 20 8 23 11 23 16 16 16 16 8" />
+                      <circle cx="5.5" cy="18.5" r="2.5" />
+                      <circle cx="18.5" cy="18.5" r="2.5" />
+                    </svg>
+                  )
+                },
+                {
+                  id: 'whatsapp' as const,
+                  label: 'WhatsApp',
+                  icon: <WhatsAppIcon size={14} variant="official" />
+                }
+              ].map((tb) => {
+                const active = hubTab === tb.id;
+                return (
                   <button
+                    key={tb.id}
                     type="button"
-                    onClick={() => { stopAiVisitorCall(); stopLiveCall(); setCallMode(false); setShowKeypad(false); }}
-                    style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)', color: '#e2e8f0', borderRadius: 999, padding: '5px 12px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
+                    onClick={() => {
+                      setHubTab(tb.id);
+                      setCallMode(tb.id === 'call');
+                    }}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 3,
+                      padding: '7px 4px',
+                      borderRadius: 12,
+                      border: active ? '1px solid rgba(212, 175, 55, 0.5)' : '1px solid transparent',
+                      background: active ? 'linear-gradient(135deg, rgba(212, 175, 55, 0.2), rgba(212, 175, 55, 0.06))' : 'transparent',
+                      color: active ? '#f5d77b' : '#94a3b8',
+                      fontSize: 10.5,
+                      fontWeight: active ? 800 : 600,
+                      cursor: 'pointer',
+                      transition: 'all 0.18s ease'
+                    }}
                   >
-                    ← {isBn ? 'ফিরে যান' : 'Back'}
+                    {tb.icon}
+                    <span>{tb.label}</span>
                   </button>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, color: '#34d399', background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(16,185,129,0.32)', padding: '4px 10px', borderRadius: 999 }}>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981' }} />
-                    {isBn ? 'HD ফ্রি কল · ০৳' : 'HD FREE CALL'}
-                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {/* TAB 1: SAIKA AI LIVE MESSAGE CHAT */}
+          {hubTab === 'chat' && !isCallInProgress && (
+            <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+              {chatHumanActive && (
+                <div style={{ padding: '6px 12px', background: 'rgba(16, 185, 129, 0.14)', borderBottom: '1px solid rgba(16, 185, 129, 0.28)', fontSize: 11, color: '#6ee7b7', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>{isBn ? `${chatAgentName || 'প্রতিনিধি'} সরাসরি চ্যাটে যুক্ত হয়েছেন` : `${chatAgentName || 'Agent'} joined live chat`}</span>
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981' }} />
+                </div>
+              )}
+
+              {/* Messages Thread */}
+              <div style={{ flex: 1, overflowY: 'auto', padding: '12px 13px', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 230, maxHeight: 340 }}>
+                {/* Luxury Welcome Bubble */}
+                <div style={{ alignSelf: 'flex-start', maxWidth: '92%', padding: '10px 12px', borderRadius: '4px 15px 15px 15px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(212, 175, 55, 0.2)', fontSize: 12.5, lineHeight: 1.5, color: '#e2e8f0' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 800, color: '#e5c158', marginBottom: 3, letterSpacing: '0.03em' }}>
+                    {isBn ? `সাইকা · ${brand} AI কনসিয়ার্জ` : `Saika · ${brand} AI Concierge`}
+                  </div>
+                  <div>
+                    {currentProdCtx.productName
+                      ? (isBn
+                        ? `আসসালামু আলাইকুম! দেখছি আপনি "${currentProdCtx.productName}" দেখছেন। দাম, অফার বা অর্ডার সম্পর্কে যেকোনো প্রশ্ন লিখুন বা মাইকে বলুন!`
+                        : `Welcome! I see you're viewing "${currentProdCtx.productName}". Ask me anything about price, offers, or ordering!`)
+                      : (isBn
+                        ? `আসসালামু আলাইকুম! আমি সাইকা। প্রোডাক্টের দাম, সাজেশন, ছবি পাঠিয়ে খুঁজতে বা সরাসরি অর্ডার করতে আমাকে মেসেজ করুন।`
+                        : `Hello! I'm Saika. Ask about products, share an image, track orders, or order right here in chat.`)}
+                  </div>
                 </div>
 
-                {aiCallStatus !== 'idle' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center', padding: '4px 0' }}>
-                    {/* Smartphone Active Call Screen */}
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '10px 8px', borderRadius: 16, background: 'linear-gradient(160deg, rgba(16,185,129,0.16), rgba(14,165,233,0.12))', border: '1px solid rgba(16,185,129,0.3)' }}>
-                      <div style={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: '50%',
-                        background: aiCallStatus === 'connected' ? 'linear-gradient(135deg, #10b981, #0ea5e9)' : '#f59e0b',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: 26,
-                        boxShadow: `0 0 ${Math.round(10 + aiVol * 28)}px rgba(16,185,129,0.7)`,
-                        transition: 'box-shadow 0.08s ease'
-                      }}>
-                        {aiCallStatus === 'connected' ? '🎧' : '📞'}
-                      </div>
-                      <div style={{ fontSize: 15, fontWeight: 800, color: '#fff' }}>
-                        {isBn ? 'সাইকা (Saika)' : 'Saika'} · {brand}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span>
-                          {aiCallStatus === 'connecting'
-                            ? (isBn ? 'সংযুক্ত হচ্ছে...' : 'Connecting...')
-                            : aiCallStatus === 'ringing'
-                            ? (isBn ? 'রিং হচ্ছে...' : 'Ringing...')
-                            : `⏱️ ${String(Math.floor(aiSeconds / 60)).padStart(2, '0')}:${String(aiSeconds % 60).padStart(2, '0')}`}
-                        </span>
-                        <span style={{ display: 'inline-flex', gap: 2.5, alignItems: 'flex-end', height: 14 }}>
-                          {[0.4, 0.8, 1, 0.65, 0.45].map((m, idx) => (
-                            <span
-                              key={idx}
-                              style={{
-                                width: 3,
-                                height: `${Math.max(3, Math.round((aiCallStatus === 'connected' ? (0.25 + aiVol * 1.4) : 0.25) * m * 14))}px`,
-                                borderRadius: 3,
-                                background: '#38bdf8',
-                                transition: 'height 0.08s ease'
-                              }}
-                            />
-                          ))}
-                        </span>
-                      </div>
-                      <div style={{ marginTop: 4, fontSize: 10.5, fontWeight: 700, color: '#fda4af', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.32)', padding: '3px 9px', borderRadius: 999 }}>
-                        🔴 {isBn ? 'এই কলটি মানোন্নয়নের জন্য রেকর্ড করা হচ্ছে' : 'This call is being recorded'}
-                      </div>
+                {/* Quick Chips when conversation is fresh */}
+                {chatMsgs.length === 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                    {chatQuickChips.map((chip, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => sendStoreChat(chip.prompt)}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: 999,
+                          border: '1px solid rgba(212, 175, 55, 0.3)',
+                          background: 'rgba(212, 175, 55, 0.08)',
+                          color: '#f5d77b',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          textAlign: 'left'
+                        }}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Chat History */}
+                {chatMsgs.map((m) => (
+                  <div
+                    key={m.id}
+                    style={{
+                      alignSelf: m.role === 'user' ? 'flex-end' : m.role === 'sys' ? 'center' : 'flex-start',
+                      maxWidth: m.role === 'sys' ? '92%' : '88%',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: m.role === 'sys' ? '5px 10px' : '9px 12px',
+                        borderRadius: m.role === 'user' ? '15px 4px 15px 15px' : m.role === 'sys' ? 999 : '4px 15px 15px 15px',
+                        background: m.role === 'user'
+                          ? 'linear-gradient(135deg, rgba(212, 175, 55, 0.28), rgba(180, 138, 36, 0.2))'
+                          : m.role === 'agent'
+                          ? 'rgba(16, 185, 129, 0.16)'
+                          : m.role === 'sys'
+                          ? 'rgba(255,255,255,0.06)'
+                          : 'rgba(255,255,255,0.065)',
+                        border: m.role === 'user'
+                          ? '1px solid rgba(212, 175, 55, 0.42)'
+                          : m.role === 'agent'
+                          ? '1px solid rgba(16, 185, 129, 0.38)'
+                          : '1px solid rgba(255,255,255,0.1)',
+                        color: m.role === 'sys' ? '#94a3b8' : '#f8fafc',
+                        fontSize: m.role === 'sys' ? 10.5 : 12.5,
+                        lineHeight: 1.48,
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word'
+                      }}
+                    >
+                      {m.role === 'agent' && (
+                        <div style={{ fontSize: 10, fontWeight: 800, color: '#34d399', marginBottom: 2 }}>
+                          {m.agentName || (isBn ? 'কাস্টমার কেয়ার প্রতিনিধি' : 'Support Agent')}
+                        </div>
+                      )}
+                      {m.imagePreview && (
+                        <img
+                          src={m.imagePreview}
+                          alt="Uploaded"
+                          style={{ width: '100%', maxHeight: 150, objectFit: 'cover', borderRadius: 10, marginBottom: 6, display: 'block' }}
+                        />
+                      )}
+                      <div>{m.text}</div>
                     </div>
 
-                    {/* Live Captions */}
-                    {aiTurns.length > 0 && (
-                      <div style={{ maxHeight: 110, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 12, background: 'rgba(0,0,0,0.32)', border: '1px solid rgba(255,255,255,0.08)', textAlign: 'left' }}>
-                        {aiTurns.slice(-6).map((t, i) => (
+                    {/* Rich Clickable Product Cards returned by Saika AI */}
+                    {Array.isArray(m.products) && m.products.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {m.products.map((p: any) => (
                           <div
-                            key={i}
+                            key={p.id}
                             style={{
-                              alignSelf: t.role === 'user' ? 'flex-end' : t.role === 'sys' ? 'center' : 'flex-start',
-                              maxWidth: '90%',
-                              padding: '5px 9px',
-                              borderRadius: 9,
-                              fontSize: 11.5,
-                              lineHeight: 1.4,
-                              background: t.role === 'user' ? '#0ea5e9' : t.role === 'sys' ? 'rgba(245,158,11,0.16)' : 'rgba(255,255,255,0.1)',
-                              color: t.role === 'sys' ? '#fbbf24' : '#fff'
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 9,
+                              padding: '7px 8px',
+                              borderRadius: 12,
+                              background: 'rgba(15, 18, 30, 0.9)',
+                              border: '1px solid rgba(212, 175, 55, 0.28)'
                             }}
                           >
-                            {t.text}
+                            {p.image && (
+                              <img
+                                src={p.image}
+                                alt={p.name}
+                                style={{ width: 46, height: 46, borderRadius: 9, objectFit: 'cover', flexShrink: 0, background: '#1e293b' }}
+                              />
+                            )}
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {p.name}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                                <span style={{ fontSize: 12.5, fontWeight: 800, color: '#f5d77b' }}>৳{p.price}</span>
+                                {p.originalPrice && (
+                                  <span style={{ fontSize: 10.5, color: '#64748b', textDecoration: 'line-through' }}>৳{p.originalPrice}</span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpen(false);
+                                go('product/' + p.slug);
+                              }}
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: 9,
+                                border: 'none',
+                                background: 'linear-gradient(135deg, #e5c158, #c59b27)',
+                                color: '#0b0d16',
+                                fontSize: 10.5,
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                flexShrink: 0
+                              }}
+                            >
+                              {isBn ? 'অর্ডার করুন' : 'Order'}
+                            </button>
                           </div>
                         ))}
                       </div>
                     )}
 
-                    {/* Phone Circular Action Grid: Mute | Speaker/Earpiece | Message | Agent */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
-                      <button
-                        type="button"
-                        onClick={toggleAiVisitorMute}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '9px 3px', borderRadius: 14, border: '1px solid rgba(255,255,255,0.1)', background: aiMuted ? 'rgba(245,158,11,0.22)' : 'rgba(255,255,255,0.06)', color: '#fff', cursor: 'pointer' }}
-                      >
-                        <span style={{ fontSize: 17 }}>{aiMuted ? '🔇' : '🎙️'}</span>
-                        <span style={{ fontSize: 10, fontWeight: 700 }}>{aiMuted ? (isBn ? 'আনমিউট' : 'Unmute') : (isBn ? 'মিউট' : 'Mute')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={toggleAiAudioMode}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '9px 3px', borderRadius: 14, border: '1px solid rgba(255,255,255,0.1)', background: aiAudioMode === 'earpiece' ? 'rgba(139,92,246,0.26)' : 'rgba(56,189,248,0.18)', color: '#fff', cursor: 'pointer' }}
-                      >
-                        <span style={{ fontSize: 17 }}>{aiAudioMode === 'speaker' ? '🔊' : '📱'}</span>
-                        <span style={{ fontSize: 10, fontWeight: 700 }}>{aiAudioMode === 'speaker' ? (isBn ? 'স্পিকার' : 'Speaker') : (isBn ? 'ইয়ারপিস' : 'Earpiece')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAiShowKeypad((v) => !v)}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '9px 3px', borderRadius: 14, border: '1px solid rgba(255,255,255,0.1)', background: aiShowKeypad ? 'rgba(56,189,248,0.22)' : 'rgba(255,255,255,0.06)', color: '#fff', cursor: 'pointer' }}
-                      >
-                        <span style={{ fontSize: 17 }}>⌨️</span>
-                        <span style={{ fontSize: 10, fontWeight: 700 }}>{isBn ? 'লিখুন' : 'Text'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setCallState('connecting'); stopAiVisitorCall(); startLiveCall(true); }}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '9px 3px', borderRadius: 14, border: '1px solid rgba(16,185,129,0.4)', background: 'rgba(16,185,129,0.16)', color: '#34d399', cursor: 'pointer' }}
-                      >
-                        <span style={{ fontSize: 17 }}>👤</span>
-                        <span style={{ fontSize: 10, fontWeight: 700 }}>{isBn ? 'প্রতিনিধি' : 'Agent'}</span>
-                      </button>
-                    </div>
-
-                    {aiShowKeypad && (
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <input
-                          value={aiTextInput}
-                          onChange={(e) => setAiTextInput(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === 'Enter') sendAiVisitorTurn(); }}
-                          placeholder={isBn ? 'লিখে পাঠান...' : 'Type message...'}
-                          style={{ flex: 1, padding: '8px 10px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 12.5, outline: 'none' }}
-                        />
-                        <button
-                          type="button"
-                          onClick={sendAiVisitorTurn}
-                          style={{ padding: '0 12px', borderRadius: 10, border: 'none', background: '#10b981', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
-                        >
-                          ➤
-                        </button>
+                    {/* Inline Order Confirmation / Tracking Card */}
+                    {m.order && (
+                      <div style={{ padding: '9px 11px', borderRadius: 12, background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: 11.5 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, color: '#6ee7b7' }}>
+                          <span>#{m.order.id}</span>
+                          <span>৳{m.order.total}</span>
+                        </div>
+                        <div style={{ color: '#e2e8f0', marginTop: 3, fontWeight: 600 }}>{isBn ? m.order.statusLabelBn : m.order.statusLabelEn}</div>
+                        {m.order.itemsSummary && <div style={{ color: '#94a3b8', fontSize: 10.5, marginTop: 2 }}>{m.order.itemsSummary}</div>}
                       </div>
                     )}
+                  </div>
+                ))}
 
-                    {/* Hang Up Button */}
-                    <button
-                      type="button"
-                      onClick={stopAiVisitorCall}
-                      style={{ width: '100%', padding: '11px', borderRadius: 999, border: 'none', background: 'linear-gradient(135deg, #ef4444, #dc2626)', color: '#fff', fontWeight: 800, fontSize: 13.5, cursor: 'pointer', boxShadow: '0 6px 18px rgba(220,38,38,0.4)' }}
-                    >
-                      📵 {isBn ? 'কল কাটুন' : 'End Call'}
+                {chatSending && (
+                  <div style={{ alignSelf: 'flex-start', padding: '8px 12px', borderRadius: 14, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(212,175,55,0.2)', fontSize: 11.5, color: '#f5d77b' }}>
+                    {isBn ? 'সাইকা উত্তর লিখছে…' : 'Saika is typing…'}
+                  </div>
+                )}
+                <div ref={chatEndRef} />
+              </div>
+
+              {/* Image Preview Strip */}
+              {chatImagePreview && (
+                <div style={{ padding: '6px 12px', background: 'rgba(255,255,255,0.04)', borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <img src={chatImagePreview} alt="Preview" style={{ width: 42, height: 42, borderRadius: 8, objectFit: 'cover', border: '1px solid rgba(212,175,55,0.4)' }} />
+                  <span style={{ flex: 1, fontSize: 11, color: '#cbd5e1' }}>{isBn ? 'ছবিটি পাঠাতে সেন্ড চাপুন' : 'Ready to send image'}</span>
+                  <button
+                    type="button"
+                    onClick={() => setChatImagePreview('')}
+                    style={{ background: 'rgba(239,68,68,0.2)', border: 'none', color: '#fca5a5', borderRadius: 8, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                  >
+                    {isBn ? 'বাদ দিন' : 'Remove'}
+                  </button>
+                </div>
+              )}
+
+              {/* Luxury Input Bar with Image Upload + Bangla Voice Mic + Send */}
+              <div style={{ padding: '9px 11px 11px', borderTop: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.28)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    onClick={() => chatFileRef.current?.click()}
+                    title={isBn ? 'ছবি বা স্ক্রিনশট পাঠান' : 'Attach image'}
+                    style={{ width: 34, height: 34, borderRadius: 10, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.05)', color: '#cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <polyline points="21 15 16 10 5 21" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleVoiceToText}
+                    title={isBn ? 'মুখে বাংলায় বলুন' : 'Voice to text'}
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      border: voiceListening ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.12)',
+                      background: voiceListening ? 'rgba(239,68,68,0.25)' : 'rgba(255,255,255,0.05)',
+                      color: voiceListening ? '#fca5a5' : '#cbd5e1',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      flexShrink: 0
+                    }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                      <line x1="12" y1="19" x2="12" y2="23" />
+                      <line x1="8" y1="23" x2="16" y2="23" />
+                    </svg>
+                  </button>
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') sendStoreChat(); }}
+                    placeholder={voiceListening ? (isBn ? 'শুনছি… বাংলায় বলুন' : 'Listening…') : (isBn ? 'সাইকাকে মেসেজ লিখুন…' : 'Message Saika…')}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      padding: '8px 11px',
+                      borderRadius: 11,
+                      border: '1px solid rgba(255,255,255,0.14)',
+                      background: 'rgba(255,255,255,0.06)',
+                      color: '#fff',
+                      fontSize: 12.5,
+                      outline: 'none'
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={chatSending}
+                    onClick={() => sendStoreChat()}
+                    aria-label="Send message"
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 11,
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #e5c158, #c59b27)',
+                      color: '#0b0d16',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      flexShrink: 0
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13" />
+                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: FREE VOICE CALL (SAIKA AI + HUMAN AGENT + INTENT CHIPS + CALLBACK) */}
+          {(hubTab === 'call' || isCallInProgress) && (
+            <div style={{ padding: '14px 15px 16px', overflowY: 'auto', flex: 1 }}>
+              {aiCallStatus !== 'idle' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 11, textAlign: 'center' }}>
+                  {/* Active Saika AI Call Card */}
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7, padding: '14px 10px', borderRadius: 16, background: 'radial-gradient(circle at top, rgba(212,175,55,0.18), rgba(16,185,129,0.08) 65%, rgba(0,0,0,0.25))', border: '1px solid rgba(212,175,55,0.32)' }}>
+                    <div style={{
+                      width: 64,
+                      height: 64,
+                      borderRadius: '50%',
+                      padding: 3,
+                      background: aiCallStatus === 'connected' ? 'linear-gradient(135deg, #e5c158, #10b981)' : '#f59e0b',
+                      boxShadow: `0 0 ${Math.round(14 + aiVol * 30)}px rgba(212,175,55,0.55)`,
+                      transition: 'box-shadow 0.08s ease'
+                    }}>
+                      <img src="/saika-crystal-orb.png" alt="Saika" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }} />
+                    </div>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: '#fff' }}>
+                      {isBn ? 'সাইকা (Saika)' : 'Saika'} · {brand}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#f5d77b', display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+                      <span>
+                        {aiCallStatus === 'connecting'
+                          ? (isBn ? 'সংযুক্ত হচ্ছে…' : 'Connecting…')
+                          : aiCallStatus === 'ringing'
+                          ? (isBn ? 'রিং হচ্ছে…' : 'Ringing…')
+                          : `${String(Math.floor(aiSeconds / 60)).padStart(2, '0')}:${String(aiSeconds % 60).padStart(2, '0')}`}
+                      </span>
+                      <span style={{ display: 'inline-flex', gap: 2.5, alignItems: 'flex-end', height: 15 }}>
+                        {[0.4, 0.85, 1, 0.7, 0.45].map((m, idx) => (
+                          <span
+                            key={idx}
+                            style={{
+                              width: 3,
+                              height: `${Math.max(3, Math.round((aiCallStatus === 'connected' ? (0.28 + aiVol * 1.45) : 0.25) * m * 15))}px`,
+                              borderRadius: 3,
+                              background: '#e5c158',
+                              transition: 'height 0.08s ease'
+                            }}
+                          />
+                        ))}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#fda4af', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.28)', padding: '2px 9px', borderRadius: 999 }}>
+                      {isBn ? 'REC · মানোন্নয়নের জন্য কলটি রেকর্ড হচ্ছে' : 'REC · Call recorded for quality'}
+                    </div>
+                  </div>
+
+                  {audioRouteHint && (
+                    <div style={{ padding: '6px 9px', borderRadius: 9, background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.28)', fontSize: 10.5, color: '#fde68a', lineHeight: 1.4 }}>
+                      {audioRouteHint}
+                    </div>
+                  )}
+
+                  {aiTurns.length > 0 && (
+                    <div style={{ maxHeight: 104, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 5, padding: 8, borderRadius: 12, background: 'rgba(0,0,0,0.34)', border: '1px solid rgba(255,255,255,0.08)', textAlign: 'left' }}>
+                      {aiTurns.slice(-6).map((t, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            alignSelf: t.role === 'user' ? 'flex-end' : t.role === 'sys' ? 'center' : 'flex-start',
+                            maxWidth: '90%',
+                            padding: '5px 9px',
+                            borderRadius: 9,
+                            fontSize: 11.5,
+                            lineHeight: 1.4,
+                            background: t.role === 'user' ? 'rgba(212,175,55,0.26)' : t.role === 'sys' ? 'rgba(245,158,11,0.16)' : 'rgba(255,255,255,0.09)',
+                            color: t.role === 'sys' ? '#fbbf24' : '#fff'
+                          }}
+                        >
+                          {t.text}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Crisp SVG Control Grid */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                    <button type="button" onClick={toggleAiVisitorMute} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(255,255,255,0.12)', background: aiMuted ? 'rgba(245,158,11,0.24)' : 'rgba(255,255,255,0.05)', color: '#fff', cursor: 'pointer' }}>
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        {aiMuted ? (<><line x1="1" y1="1" x2="23" y2="23" /><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" /><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" /></>) : (<><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /></>)}
+                      </svg>
+                      <span style={{ fontSize: 10, fontWeight: 700 }}>{aiMuted ? (isBn ? 'আনমিউট' : 'Unmute') : (isBn ? 'মিউট' : 'Mute')}</span>
+                    </button>
+                    <button type="button" onClick={toggleAiAudioMode} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: aiAudioMode === 'earpiece' ? '1px solid rgba(212,175,55,0.55)' : '1px solid rgba(255,255,255,0.12)', background: aiAudioMode === 'earpiece' ? 'rgba(212,175,55,0.2)' : 'rgba(255,255,255,0.05)', color: aiAudioMode === 'earpiece' ? '#f5d77b' : '#fff', cursor: 'pointer' }}>
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        {aiAudioMode === 'speaker' ? (<><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /></>) : (<><path d="M3 18v-6a9 9 0 0 1 18 0v6" /><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" /></>)}
+                      </svg>
+                      <span style={{ fontSize: 10, fontWeight: 700 }}>{aiAudioMode === 'speaker' ? (isBn ? 'স্পিকার' : 'Speaker') : (isBn ? 'ইয়ারপিস' : 'Earpiece')}</span>
+                    </button>
+                    <button type="button" onClick={() => setAiShowKeypad((v) => !v)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(255,255,255,0.12)', background: aiShowKeypad ? 'rgba(212,175,55,0.2)' : 'rgba(255,255,255,0.05)', color: '#fff', cursor: 'pointer' }}>
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                      </svg>
+                      <span style={{ fontSize: 10, fontWeight: 700 }}>{isBn ? 'লিখুন' : 'Text'}</span>
+                    </button>
+                    <button type="button" onClick={() => { setCallState('connecting'); stopAiVisitorCall(); startLiveCall(true); }} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(16,185,129,0.42)', background: 'rgba(16,185,129,0.15)', color: '#34d399', cursor: 'pointer' }}>
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                        <circle cx="12" cy="7" r="4" />
+                      </svg>
+                      <span style={{ fontSize: 10, fontWeight: 700 }}>{isBn ? 'প্রতিনিধি' : 'Agent'}</span>
                     </button>
                   </div>
-                ) : callState === 'form' || callState === 'error' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 11, textAlign: 'left', padding: '4px 2px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '10px 12px', borderRadius: 14, background: 'linear-gradient(135deg, rgba(16,185,129,0.14), rgba(14,165,233,0.12))', border: '1px solid rgba(56,189,248,0.22)' }}>
-                      <div style={{ width: 42, height: 42, borderRadius: '50%', background: 'linear-gradient(135deg, #10b981, #0ea5e9)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, flexShrink: 0, boxShadow: '0 4px 14px rgba(16,185,129,0.4)' }}>
-                        🎧
+
+                  {aiShowKeypad && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        value={aiTextInput}
+                        onChange={(e) => setAiTextInput(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') sendAiVisitorTurn(); }}
+                        placeholder={isBn ? 'লিখে পাঠান…' : 'Type message…'}
+                        style={{ flex: 1, padding: '8px 10px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 12.5, outline: 'none' }}
+                      />
+                      <button type="button" onClick={sendAiVisitorTurn} style={{ padding: '0 14px', borderRadius: 10, border: 'none', background: '#e5c158', color: '#0b0d16', fontWeight: 800, fontSize: 12, cursor: 'pointer' }}>
+                        {isBn ? 'পাঠান' : 'Send'}
+                      </button>
+                    </div>
+                  )}
+
+                  <button type="button" onClick={() => { setAudioRouteHint(''); stopAiVisitorCall(); }} style={{ width: '100%', padding: '11px', borderRadius: 999, border: 'none', background: 'linear-gradient(135deg, #ef4444, #b91c1c)', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer', boxShadow: '0 6px 18px rgba(220,38,38,0.4)' }}>
+                    {isBn ? 'কল কাটুন' : 'End Call'}
+                  </button>
+                </div>
+              ) : callState === 'form' || callState === 'error' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left' }}>
+                  {/* Saika Luxury Voice Hero Card */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '10px 12px', borderRadius: 14, background: 'linear-gradient(135deg, rgba(212,175,55,0.14), rgba(16,185,129,0.08))', border: '1px solid rgba(212,175,55,0.28)' }}>
+                    <div style={{ width: 42, height: 42, borderRadius: '50%', padding: 2, background: 'linear-gradient(135deg, #e5c158, #10b981)', flexShrink: 0 }}>
+                      <img src="/saika-crystal-orb.png" alt="Saika" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 800, color: '#fff' }}>
+                        {isBn ? `সাইকা · ${brand} ভয়েস কেয়ার` : `Saika · ${brand} Voice Care`}
                       </div>
-                      <div>
-                        <div style={{ fontSize: 13.5, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
-                          {isBn ? `সাইকা (Saika) · ${brand}` : `Saika · ${brand} Care`}
-                        </div>
-                        <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.35 }}>
-                          {isBn ? '২৪/৭ ফ্রি HD ভয়েস কল · কোনো ব্যালেন্স লাগবে না' : '24/7 Free HD Voice Call · No Balance Needed'}
-                        </div>
+                      <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 1 }}>
+                        {isBn ? '২৪/৭ ফ্রি HD ভয়েস কল · কোনো ব্যালেন্স লাগবে না' : '24/7 Free HD Voice Call · Zero Charge'}
                       </div>
                     </div>
-                    {incomingAiCall && (
-                      <div style={{ padding: '9px 11px', borderRadius: 11, background: 'rgba(14,165,233,0.09)', border: '1px solid rgba(56,189,248,0.2)', color: '#cbd5e1', fontSize: 11.5, lineHeight: 1.5 }}>
-                        {isBn ? 'আপনার AI কল প্রস্তুত। কল ধরতে নিচের বোতাম চাপুন এবং মাইক্রোফোন ব্যবহারের অনুমতি দিন।' : 'Your AI call is ready. Tap Answer below and allow microphone access.'}
-                      </div>
-                    )}
-                    {callErr && (
-                      <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <span>{callErr}</span>
-                        {(aiCfg.supportPhone || num) && (
-                          <a
-                            href={`tel:${String(aiCfg.supportPhone || num).replace(/[^\d+]/g, '').replace(/^880/, '+880')}`}
-                            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 10px', borderRadius: 8, background: '#10b981', color: '#fff', fontWeight: 800, fontSize: 12, textDecoration: 'none' }}
+                  </div>
+
+                  {/* Quick Call Intent Chips */}
+                  <div>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: '#94a3b8', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      {isBn ? 'কী বিষয়ে কথা বলবেন?' : 'Select Call Topic'}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      {intentChips.map((chip) => {
+                        const sel = callDept === chip.key;
+                        return (
+                          <button
+                            key={chip.key}
+                            type="button"
+                            onClick={() => setCallDept(chip.key)}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: 999,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              border: sel ? '1px solid #e5c158' : '1px solid rgba(255,255,255,0.12)',
+                              background: sel ? 'rgba(212,175,55,0.22)' : 'rgba(255,255,255,0.04)',
+                              color: sel ? '#f5d77b' : '#cbd5e1'
+                            }}
                           >
-                            <span>📞</span>
-                            <span>{isBn ? 'সরাসরি ফোনে কল করুন' : 'Call Phone Directly'} ({aiCfg.supportPhone || num})</span>
-                          </a>
-                        )}
-                      </div>
-                    )}
+                            {isBn ? chip.bn : chip.en}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {incomingAiCall && (
+                    <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(212,175,55,0.12)', border: '1px solid rgba(212,175,55,0.3)', color: '#fde68a', fontSize: 11.5 }}>
+                      {isBn ? 'আপনার AI কল প্রস্তুত। কল ধরতে নিচের বাটনে চাপুন।' : 'Your AI call is ready. Tap below to answer.'}
+                    </div>
+                  )}
+
+                  {callErr && (
+                    <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.32)', color: '#fca5a5', fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <span>{callErr}</span>
+                      {(aiCfg.supportPhone || num) && (
+                        <a
+                          href={`tel:${String(aiCfg.supportPhone || num).replace(/[^\d+]/g, '').replace(/^880/, '+880')}`}
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 10px', borderRadius: 8, background: '#10b981', color: '#fff', fontWeight: 800, fontSize: 12, textDecoration: 'none' }}
+                        >
+                          {isBn ? 'সরাসরি ফোনে কল করুন' : 'Call Phone Directly'} ({aiCfg.supportPhone || num})
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
                     <input
                       type="text"
-                      placeholder={isBn ? 'আপনার নাম (ঐচ্ছিক)' : 'Your Name (optional)'}
+                      placeholder={isBn ? 'আপনার নাম' : 'Your Name'}
                       value={callerName}
                       onChange={(e) => setCallerName(e.target.value)}
-                      style={{
-                        width: '100%',
-                        boxSizing: 'border-box',
-                        padding: '10px 13px',
-                        borderRadius: 12,
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        background: 'rgba(255,255,255,0.06)',
-                        color: '#ffffff',
-                        fontSize: 13,
-                        outline: 'none'
-                      }}
+                      style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 11, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.05)', color: '#fff', fontSize: 12.5, outline: 'none' }}
                     />
                     <input
                       type="tel"
-                      placeholder={isBn ? 'মোবাইল নম্বর · 01XXXXXXXXX (ঐচ্ছিক)' : 'Mobile Number (optional)'}
+                      placeholder={isBn ? 'মোবাইল নম্বর' : 'Mobile No.'}
                       value={callerPhone}
                       onChange={(e) => setCallerPhone(e.target.value)}
-                      style={{
-                        width: '100%',
-                        boxSizing: 'border-box',
-                        padding: '10px 13px',
-                        borderRadius: 12,
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        background: 'rgba(255,255,255,0.06)',
-                        color: '#ffffff',
-                        fontSize: 13,
-                        outline: 'none'
-                      }}
+                      style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 11, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.05)', color: '#fff', fontSize: 12.5, outline: 'none' }}
                     />
-                    {canUseAiCall && (
-                      <button
-                        type="button"
-                        onClick={startAiVisitorCall}
-                        disabled={aiCallStatus === 'connecting'}
-                        style={{
-                          width: '100%',
-                          padding: '13px 16px',
-                          borderRadius: 14,
-                          border: 'none',
-                          background: 'linear-gradient(135deg, #10b981 0%, #0ea5e9 100%)',
-                          color: '#fff',
-                          fontWeight: 800,
-                          fontSize: 13.5,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 8,
-                          boxShadow: '0 8px 24px rgba(16, 185, 129, 0.38)'
-                        }}
-                      >
-                        <span>📞</span>
-                        <span>{aiCallStatus === 'connecting' ? (isBn ? 'সংযুক্ত হচ্ছে...' : 'Connecting...') : incomingAiCall ? (isBn ? '📞 AI কল ধরুন · সাইকা' : '📞 Answer AI Call · Saika') : (isBn ? 'কল করুন · সাইকা (২৪/৭ ফ্রি)' : 'Call Saika (24/7 Free)')}</span>
-                      </button>
-                    )}
+                  </div>
+
+                  {canUseAiCall && (
                     <button
                       type="button"
-                      onClick={startLiveCall}
+                      onClick={startAiVisitorCall}
+                      disabled={aiCallStatus === 'connecting'}
                       style={{
                         width: '100%',
-                        padding: '10px 14px',
-                        borderRadius: 12,
-                        border: '1px solid rgba(16,185,129,0.35)',
-                        background: 'rgba(16,185,129,0.08)',
-                        color: '#34d399',
-                        fontWeight: 700,
-                        fontSize: 12.5,
+                        padding: '12px 15px',
+                        borderRadius: 13,
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #e5c158 0%, #c59b27 100%)',
+                        color: '#0b0d16',
+                        fontWeight: 800,
+                        fontSize: 13.5,
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        gap: 6
+                        gap: 8,
+                        boxShadow: '0 8px 24px rgba(212, 175, 55, 0.34)'
                       }}
                     >
-                      <span>👤</span>
-                      <span>{isBn ? 'সরাসরি প্রতিনিধির সাথে কথা বলুন' : 'Talk Directly to Human Agent'}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div style={{ padding: '10px 4px 6px' }}>
-                    <div style={{ width: 68, height: 68, borderRadius: '50%', background: 'radial-gradient(circle, rgba(16,185,129,0.28) 0%, rgba(16,185,129,0.08) 100%)', border: '2px solid #10b981', boxShadow: '0 0 24px rgba(16,185,129,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', color: '#34d399' }}>
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
-                        <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
                       </svg>
-                    </div>
-                    <div style={{ fontSize: 15.5, fontWeight: 700, color: '#ffffff', marginBottom: 4 }}>
-                      {brand} Support
-                    </div>
-                    <div style={{ fontSize: 11.5, color: '#94a3b8', marginBottom: 6 }}>
-                      {callDept} Desk
-                    </div>
-                    <div style={{ fontSize: 14, color: callState === 'connected' ? '#34d399' : '#fbbf24', fontWeight: 700, fontFamily: 'monospace', marginBottom: 8 }}>
-                      {callState === 'connecting'
-                        ? (isBn ? 'সংযোগ করা হচ্ছে...' : 'Connecting...')
-                        : callState === 'ringing'
-                        ? (isBn ? 'প্রতিনিধিকে রিং হচ্ছে...' : 'Ringing agent...')
-                        : `${String(Math.floor(callSecs / 60)).padStart(2, '0')}:${String(callSecs % 60).padStart(2, '0')}`}
-                    </div>
-                    <div style={{ display: 'inline-block', marginBottom: 10, fontSize: 10.5, fontWeight: 700, color: '#fda4af', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.32)', padding: '3px 10px', borderRadius: 999 }}>
-                      🔴 {isBn ? 'এই কলটি মানোন্নয়নের জন্য রেকর্ড করা হচ্ছে' : 'This call is being recorded'}
-                    </div>
-                    {callQueueInfo && callState !== 'connected' && (
-                      <div style={{ margin: '0 auto 12px', padding: '8px 12px', borderRadius: 12, background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.32)', textAlign: 'center' }}>
-                        <div style={{ fontSize: 13, fontWeight: 800, color: '#7dd3fc' }}>
-                          🎫 {isBn ? `আপনার সিরিয়াল: #${callQueueInfo.serialNumber}` : `Your Serial: #${callQueueInfo.serialNumber}`}
-                        </div>
-                        <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
-                          {callQueueInfo.aheadCount > 0
-                            ? (isBn ? `⏳ আপনার সামনে ${callQueueInfo.aheadCount} জন অপেক্ষায় আছেন` : `⏳ ${callQueueInfo.aheadCount} caller(s) ahead`)
-                            : (isBn ? '🟢 আপনিই পরবর্তী কলার — প্রতিনিধি যুক্ত হচ্ছেন' : '🟢 You are next — connecting agent')}
-                        </div>
-                      </div>
-                    )}
+                      <span>{aiCallStatus === 'connecting' ? (isBn ? 'সংযুক্ত হচ্ছে…' : 'Connecting…') : incomingAiCall ? (isBn ? 'AI কল ধরুন · সাইকা' : 'Answer AI Call · Saika') : (isBn ? 'কল করুন · সাইকা (২৪/৭ ফ্রি)' : 'Call Saika (24/7 Free)')}</span>
+                    </button>
+                  )}
 
-                    {callState === 'connected' && showKeypad && (
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, maxWidth: 210, margin: '0 auto 14px' }}>
-                        {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((d) => (
-                          <button
-                            key={d}
-                            type="button"
-                            onClick={() => {
-                              try { sessionRef.current?.sendDTMF(d); } catch (_) {}
-                            }}
-                            style={{
-                              height: 38,
-                              borderRadius: 10,
-                              border: '1px solid rgba(255,255,255,0.12)',
-                              background: 'rgba(255,255,255,0.06)',
-                              color: '#f8fafc',
-                              fontSize: 15,
-                              fontWeight: 700,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {d}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
-                      {callState === 'connected' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (sessionRef.current) {
-                                if (callMuted) sessionRef.current.unmute({ audio: true });
-                                else sessionRef.current.mute({ audio: true });
-                              }
-                              setCallMuted(!callMuted);
-                            }}
-                            style={{ width: 42, height: 42, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.15)', background: callMuted ? '#ef4444' : 'rgba(255,255,255,0.09)', color: '#fff', cursor: 'pointer', fontSize: 16 }}
-                            title={callMuted ? 'Unmute' : 'Mute'}
-                          >
-                            {callMuted ? '🔇' : '🎙️'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = humanAudioMode === 'speaker' ? 'earpiece' : 'speaker';
-                              setHumanAudioMode(next);
-                              if (remoteAudioRef.current) {
-                                remoteAudioRef.current.volume = next === 'earpiece' ? 0.32 : 1.0;
-                              }
-                            }}
-                            style={{ width: 42, height: 42, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.15)', background: humanAudioMode === 'earpiece' ? '#8b5cf6' : 'rgba(56,189,248,0.2)', color: '#fff', cursor: 'pointer', fontSize: 16 }}
-                            title={humanAudioMode === 'speaker' ? 'Speaker' : 'Earpiece'}
-                          >
-                            {humanAudioMode === 'speaker' ? '🔊' : '📱'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowKeypad((v) => !v)}
-                            style={{ width: 42, height: 42, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.15)', background: showKeypad ? '#6366f1' : 'rgba(255,255,255,0.09)', color: '#fff', cursor: 'pointer', fontSize: 15 }}
-                            title="Keypad"
-                          >
-                            ⌨️
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => { stopLiveCall(); setShowKeypad(false); }}
-                        style={{ height: 42, padding: '0 20px', borderRadius: 21, border: 'none', background: '#dc2626', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 13, boxShadow: '0 4px 14px rgba(220,38,38,0.4)' }}
-                      >
-                        {isBn ? 'কল কাটুন' : 'End Call'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <>
-                {/* Bot Greeting Bubble */}
-                <div className="secrate-wa-msg-bubble">
-                  <div className="secrate-wa-msg-sender">{brand} Care</div>
-                  <div className="secrate-wa-msg-text">
-                    {isBn
-                      ? `আসসালামু আলাইকুম! 🌸 ${brand}-এ আপনাকে স্বাগতম। আপনার যেকোনো প্রশ্ন, স্কিনকেয়ার পরামর্শ বা অর্ডারের জন্য নিচের যেকোনো অপশনে ট্যাপ করুন অথবা মেসেজ লিখুন:`
-                      : `Hello! 🌸 Welcome to ${brand}. How can we help you today? Tap an option below or type your message:`}
-                  </div>
-                  <div className="secrate-wa-msg-time">{isBn ? 'এইমাত্র' : 'Just now'}</div>
-                </div>
-
-                {/* Quick Action Pills */}
-                <div className="secrate-wa-quick-title">
-                  {isBn ? '⚡ দ্রুত সহায়তার অপশন:' : '⚡ Quick assistance options:'}
-                </div>
-                <div className="secrate-wa-quick-list">
                   <button
                     type="button"
-                    className="secrate-wa-quick-btn"
-                    style={{ background: 'rgba(16, 185, 129, 0.12)', borderColor: 'rgba(16, 185, 129, 0.45)' }}
-                    onClick={() => { setCallMode(true); setCallState('form'); setCallErr(''); }}
+                    onClick={startLiveCall}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: 12,
+                      border: '1px solid rgba(16,185,129,0.4)',
+                      background: 'rgba(16,185,129,0.1)',
+                      color: '#6ee7b7',
+                      fontWeight: 700,
+                      fontSize: 12.5,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 7
+                    }}
                   >
-                    <span className="secrate-wa-quick-icon">📞</span>
-                    <span className="secrate-wa-quick-text" style={{ color: '#065f46', fontWeight: 700 }}>
-                      {isBn ? 'ফ্রি লাইভ ভয়েস কল (সরাসরি কথা বলুন)' : 'Free Live Voice Call (Talk Now)'}
-                    </span>
-                    <span className="secrate-wa-quick-arrow" style={{ color: '#059669' }}>›</span>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    <span>{isBn ? 'সরাসরি প্রতিনিধির সাথে কথা বলুন' : 'Talk Directly to Human Agent'}</span>
                   </button>
-                  {quickOptions.map((opt) => (
+
+                  {/* 1-Tap Instant Callback Request Box */}
+                  <div style={{ padding: '9px 11px', borderRadius: 12, background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.09)' }}>
                     <button
                       type="button"
-                      key={opt.id}
-                      className="secrate-wa-quick-btn"
-                      onClick={() => {
-                        setText(opt.msg);
-                        handleSend(opt.msg);
-                      }}
+                      onClick={() => { setCbOpen((v) => !v); setCbResult(null); }}
+                      style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'transparent', border: 'none', color: '#cbd5e1', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}
                     >
-                      <span className="secrate-wa-quick-icon">{opt.icon}</span>
-                      <span className="secrate-wa-quick-text">{opt.label}</span>
-                      <span className="secrate-wa-quick-arrow">›</span>
+                      <span>{isBn ? 'কল করতে সমস্যা? আমরাই আপনাকে কল দেব' : 'Prefer a Callback? We will call you'}</span>
+                      <span style={{ color: '#e5c158', fontSize: 11 }}>{cbOpen ? '−' : '+'}</span>
                     </button>
+                    {cbOpen && (
+                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 7 }}>
+                        <button
+                          type="button"
+                          disabled={cbBusy}
+                          onClick={submitCallbackRequest}
+                          style={{ width: '100%', padding: '9px 12px', borderRadius: 10, border: '1px solid rgba(212,175,55,0.45)', background: 'rgba(212,175,55,0.16)', color: '#f5d77b', fontWeight: 800, fontSize: 12, cursor: 'pointer' }}
+                        >
+                          {cbBusy ? (isBn ? 'পাঠানো হচ্ছে…' : 'Sending…') : (isBn ? 'ফ্রি কলব্যাক রিকোয়েস্ট পাঠান' : 'Request Instant Callback')}
+                        </button>
+                        {cbResult && (
+                          <div style={{ fontSize: 11, color: cbResult.ok ? '#6ee7b7' : '#fca5a5', lineHeight: 1.4 }}>
+                            {cbResult.msg}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                /* Active Human SIP Call Screen */
+                <div style={{ padding: '8px 4px', textAlign: 'center' }}>
+                  <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'radial-gradient(circle, rgba(16,185,129,0.28), rgba(16,185,129,0.06))', border: '2px solid #10b981', boxShadow: '0 0 24px rgba(16,185,129,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 10px', color: '#34d399' }}>
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+                      <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+                    </svg>
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: '#fff' }}>{brand} Support</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{callDept} Desk</div>
+                  <div style={{ fontSize: 14, color: callState === 'connected' ? '#34d399' : '#f5d77b', fontWeight: 800, fontFamily: 'monospace', margin: '6px 0' }}>
+                    {callState === 'connecting'
+                      ? (isBn ? 'সংযোগ করা হচ্ছে…' : 'Connecting…')
+                      : callState === 'ringing'
+                      ? (isBn ? 'প্রতিনিধিকে রিং হচ্ছে…' : 'Ringing agent…')
+                      : `${String(Math.floor(callSecs / 60)).padStart(2, '0')}:${String(callSecs % 60).padStart(2, '0')}`}
+                  </div>
+
+                  {audioRouteHint && (
+                    <div style={{ margin: '6px 0 10px', padding: '6px 9px', borderRadius: 9, background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.28)', fontSize: 10.5, color: '#fde68a', lineHeight: 1.4 }}>
+                      {audioRouteHint}
+                    </div>
+                  )}
+
+                  {callQueueInfo && callState !== 'connected' && (
+                    <div style={{ margin: '0 auto 10px', padding: '8px 11px', borderRadius: 11, background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.28)' }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 800, color: '#f5d77b' }}>
+                        {isBn ? `আপনার সিরিয়াল: #${callQueueInfo.serialNumber}` : `Serial: #${callQueueInfo.serialNumber}`}
+                      </div>
+                      <div style={{ fontSize: 10.5, color: '#cbd5e1', marginTop: 2 }}>
+                        {callQueueInfo.aheadCount > 0
+                          ? (isBn ? `আপনার সামনে ${callQueueInfo.aheadCount} জন অপেক্ষায়` : `${callQueueInfo.aheadCount} caller(s) ahead`)
+                          : (isBn ? 'প্রতিনিধি এখনই যুক্ত হচ্ছেন' : 'Connecting next available agent')}
+                      </div>
+                    </div>
+                  )}
+
+                  {callState === 'connected' && showKeypad && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7, maxWidth: 210, margin: '0 auto 12px' }}>
+                      {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => { try { sessionRef.current?.sendDTMF(d); } catch (_) {} }}
+                          style={{ height: 36, borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          {d}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'center', gap: 9, marginTop: 10 }}>
+                    {callState === 'connected' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (sessionRef.current) {
+                              if (callMuted) sessionRef.current.unmute({ audio: true });
+                              else sessionRef.current.mute({ audio: true });
+                            }
+                            setCallMuted(!callMuted);
+                          }}
+                          style={{ width: 42, height: 42, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.16)', background: callMuted ? '#ef4444' : 'rgba(255,255,255,0.08)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                          title={callMuted ? 'Unmute' : 'Mute'}
+                        >
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            {callMuted ? (<><line x1="1" y1="1" x2="23" y2="23" /><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" /></>) : (<><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /></>)}
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={toggleHumanAudioMode}
+                          style={{ width: 42, height: 42, borderRadius: '50%', border: humanAudioMode === 'earpiece' ? '1px solid #e5c158' : '1px solid rgba(255,255,255,0.16)', background: humanAudioMode === 'earpiece' ? 'rgba(212,175,55,0.24)' : 'rgba(255,255,255,0.08)', color: humanAudioMode === 'earpiece' ? '#f5d77b' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                          title={humanAudioMode === 'speaker' ? 'Switch to Earpiece' : 'Switch to Speaker'}
+                        >
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            {humanAudioMode === 'speaker' ? (<><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /></>) : (<><path d="M3 18v-6a9 9 0 0 1 18 0v6" /><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" /></>)}
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowKeypad((v) => !v)}
+                          style={{ width: 42, height: 42, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.16)', background: showKeypad ? 'rgba(212,175,55,0.24)' : 'rgba(255,255,255,0.08)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                          title="Keypad"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <rect x="4" y="4" width="4" height="4" rx="1" /><rect x="10" y="4" width="4" height="4" rx="1" /><rect x="16" y="4" width="4" height="4" rx="1" />
+                            <rect x="4" y="10" width="4" height="4" rx="1" /><rect x="10" y="10" width="4" height="4" rx="1" /><rect x="16" y="10" width="4" height="4" rx="1" />
+                          </svg>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setAudioRouteHint(''); stopLiveCall(); setShowKeypad(false); }}
+                      style={{ height: 42, padding: '0 22px', borderRadius: 21, border: 'none', background: 'linear-gradient(135deg, #ef4444, #b91c1c)', color: '#fff', fontWeight: 800, cursor: 'pointer', fontSize: 13 }}
+                    >
+                      {isBn ? 'কল কাটুন' : 'End Call'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: BUILT-IN INSTANT ORDER TRACKER */}
+          {hubTab === 'track' && !isCallInProgress && (
+            <div style={{ padding: '14px 15px 16px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 11 }}>
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 800, color: '#fff' }}>
+                  {isBn ? 'ইনস্ট্যান্ট অর্ডার ট্র্যাকার' : 'Instant Order Tracker'}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                  {isBn ? 'আপনার মোবাইল নম্বর অথবা অর্ডার আইডি দিয়ে লাইভ কুরিয়ার স্ট্যাটাস দেখুন' : 'Enter your mobile number or Order ID for live parcel status'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  type="text"
+                  value={trackQuery}
+                  onChange={(e) => setTrackQuery(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') runOrderTrack(); }}
+                  placeholder={isBn ? '01XXXXXXXXX বা DOT-XXXX' : '01XXXXXXXXX or DOT-XXXX'}
+                  style={{ flex: 1, minWidth: 0, padding: '9px 11px', borderRadius: 11, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 12.5, outline: 'none' }}
+                />
+                <button
+                  type="button"
+                  disabled={trackBusy}
+                  onClick={runOrderTrack}
+                  style={{ padding: '0 14px', borderRadius: 11, border: 'none', background: 'linear-gradient(135deg, #e5c158, #c59b27)', color: '#0b0d16', fontWeight: 800, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}
+                >
+                  {trackBusy ? '…' : (isBn ? 'ট্র্যাক' : 'Track')}
+                </button>
+              </div>
+
+              {trackErr && (
+                <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.3)', color: '#fca5a5', fontSize: 11.5 }}>
+                  {trackErr}
+                </div>
+              )}
+
+              {trackResults && trackResults.length === 0 && !trackErr && (
+                <div style={{ padding: '16px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', textAlign: 'center', fontSize: 12, color: '#94a3b8' }}>
+                  {isBn ? 'এই নম্বর বা অর্ডার আইডিতে কোনো অর্ডার পাওয়া যায়নি।' : 'No orders found for this number or ID.'}
+                </div>
+              )}
+
+              {trackResults && trackResults.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {trackResults.map((ord) => (
+                    <div key={ord.id} style={{ padding: '11px 12px', borderRadius: 14, background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(212,175,55,0.28)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 800, color: '#f5d77b' }}>#{ord.id}</span>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: '#fff' }}>৳{ord.total}</span>
+                      </div>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: ord.stepIndex === -1 ? '#f87171' : '#6ee7b7', marginBottom: 6 }}>
+                        {isBn ? ord.statusLabelBn : ord.statusLabelEn}
+                      </div>
+                      {/* 4-Step Timeline */}
+                      {ord.stepIndex >= 0 && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, marginBottom: 7 }}>
+                          {trackSteps.map((st, idx) => {
+                            const done = idx <= ord.stepIndex;
+                            return (
+                              <div key={idx} style={{ textAlign: 'center' }}>
+                                <div style={{ height: 4, borderRadius: 4, background: done ? 'linear-gradient(90deg, #e5c158, #10b981)' : 'rgba(255,255,255,0.12)', marginBottom: 4 }} />
+                                <span style={{ fontSize: 9.5, fontWeight: done ? 700 : 500, color: done ? '#e2e8f0' : '#64748b' }}>
+                                  {isBn ? st.bn : st.en}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {ord.itemsSummary && <div style={{ fontSize: 11, color: '#94a3b8' }}>{ord.itemsSummary}</div>}
+                      {(ord.courierName || ord.trackingCode) && (
+                        <div style={{ marginTop: 5, fontSize: 10.5, color: '#7dd3fc', fontFamily: 'monospace' }}>
+                          {ord.courierName ? `${ord.courierName} ` : ''}{ord.trackingCode ? `· ${ord.trackingCode}` : ''}
+                        </div>
+                      )}
+                    </div>
                   ))}
                 </div>
-              </>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
-          {/* Footer Input Area (hidden during Call Pad mode) */}
-          {!callMode && (
-            <div className="secrate-wa-footer">
-            <div className="secrate-wa-input-row">
-              <input
-                type="text"
-                className="secrate-wa-input"
-                placeholder={isBn ? 'আপনার প্রশ্ন বা মেসেজ লিখুন...' : 'Type your message here...'}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleSend();
-                }}
-              />
-              <button
-                type="button"
-                className="secrate-wa-send-btn"
-                onClick={() => handleSend()}
-                aria-label="Send via WhatsApp"
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="22" y1="2" x2="11" y2="13" />
-                  <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                </svg>
-              </button>
-            </div>
-            <div className="secrate-wa-trust">
-              <span>🔒 {isBn ? 'শতভাগ গোপনীয় ও সুরক্ষিত চ্যাট' : '100% Confidential & Secure Chat'}</span>
-            </div>
+          {/* TAB 4: LUXURY WHATSAPP DIRECT */}
+          {hubTab === 'whatsapp' && !isCallInProgress && (
+            <div style={{ padding: '14px 15px 15px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ padding: '10px 12px', borderRadius: 13, background: 'rgba(37, 211, 102, 0.1)', border: '1px solid rgba(37, 211, 102, 0.28)', fontSize: 12, color: '#d1fae5', lineHeight: 1.5 }}>
+                {isBn
+                  ? `সরাসরি আমাদের অফিসিয়াল হোয়াটসঅ্যাপে চ্যাট করতে নিচের যেকোনো অপশনে ট্যাপ করুন অথবা মেসেজ লিখুন:`
+                  : `Tap a quick option below or type your message to chat on our official WhatsApp:`}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                {quickOptions.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => { setText(opt.msg); handleSend(opt.msg); }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 12px',
+                      borderRadius: 12,
+                      border: '1px solid rgba(255,255,255,0.1)',
+                      background: 'rgba(255,255,255,0.045)',
+                      color: '#f8fafc',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      textAlign: 'left'
+                    }}
+                  >
+                    <span>{opt.label}</span>
+                    <span style={{ color: '#25D366', fontSize: 15, fontWeight: 700 }}>›</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                <input
+                  type="text"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleSend(); }}
+                  placeholder={isBn ? 'হোয়াটসঅ্যাপ মেসেজ লিখুন…' : 'Type WhatsApp message…'}
+                  style={{ flex: 1, minWidth: 0, padding: '9px 11px', borderRadius: 11, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 12.5, outline: 'none' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => handleSend()}
+                  style={{ padding: '0 14px', borderRadius: 11, border: 'none', background: '#25D366', color: '#052e16', fontWeight: 800, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}
+                >
+                  {isBn ? 'পাঠান' : 'Send'}
+                </button>
+              </div>
             </div>
           )}
         </div>
       )}
 
-      {/* Compact Mobile-Friendly Floating Action Dock */}
+      {/* Sleek Luxury Glass Concierge Pill Launcher (No Ugly Emojis!) */}
       <div className="secrate-wa-trigger-container">
         {open ? (
           <button
             id="secrate-wa-toggle-btn"
             type="button"
-            className="secrate-wa-fab open"
-            onClick={() => {
-              setOpen(false);
-              setShowTooltip(false);
-            }}
+            onClick={() => { setOpen(false); setShowTooltip(false); }}
             aria-label="Close Concierge"
-            title="Close"
+            style={{
+              width: 50,
+              height: 50,
+              borderRadius: '50%',
+              border: '1px solid rgba(212, 175, 55, 0.48)',
+              background: 'rgba(11, 13, 22, 0.94)',
+              backdropFilter: 'blur(16px)',
+              color: '#f5d77b',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              boxShadow: '0 10px 30px rgba(0,0,0,0.45)'
+            }}
           >
-            <span className="secrate-wa-fab-close">✕</span>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
           </button>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 10 }}>
-            {/* WordPress Chaty-style Expandable Channel List */}
-            {chatyOpen && (
-              <>
-                <button
-                  id="secrate-free-call-btn"
-                  type="button"
-                  onClick={() => {
-                    const isLanding = /^\/(?:page|landing|p)\//i.test(window.location.pathname || '');
-                    setOpen(true);
-                    setCallMode(true);
-                    setCallState('form');
-                    setCallErr('');
-                    setShowTooltip(false);
-                    setChatyOpen(false);
-                    if (isLanding) {
-                      startAiVisitorCall();
-                    }
-                  }}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 8, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
-                  title={canUseAiCall ? (isBn ? 'ফ্রি লাইভ কল (সাইকা ২৪/৭)' : 'Free Live Call') : (isBn ? 'ফ্রি কল (প্রতিনিধি)' : 'Free Live Call')}
-                >
-                  <span style={{ background: '#0f172a', color: '#f8fafc', fontSize: 11.5, fontWeight: 700, padding: '5px 11px', borderRadius: 999, boxShadow: '0 6px 18px rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.12)', whiteSpace: 'nowrap' }}>
-                    {canUseAiCall ? (isBn ? '📞 ফ্রি কল (সাইকা)' : '📞 Free Call (Saika)') : (isBn ? '📞 ফ্রি কল (প্রতিনিধি)' : '📞 Free Call (Agent)')}
-                  </span>
-                  <span style={{ width: 48, height: 48, borderRadius: '50%', background: 'linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%)', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 22px rgba(14, 165, 233, 0.45)', border: '2px solid rgba(255,255,255,0.92)' }}>
-                    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                    </svg>
-                  </span>
-                </button>
-                <button
-                  id="secrate-wa-toggle-btn"
-                  type="button"
-                  onClick={() => {
-                    setCallMode(false);
-                    setOpen(true);
-                    setShowTooltip(false);
-                    setChatyOpen(false);
-                  }}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 8, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
-                  aria-label="Toggle WhatsApp Smart Chat"
-                  title="WhatsApp Concierge"
-                >
-                  <span style={{ background: '#0f172a', color: '#f8fafc', fontSize: 11.5, fontWeight: 700, padding: '5px 11px', borderRadius: 999, boxShadow: '0 6px 18px rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.12)', whiteSpace: 'nowrap' }}>
-                    {isBn ? '💬 হোয়াটসঅ্যাপ' : '💬 WhatsApp'}
-                  </span>
-                  <span style={{ width: 48, height: 48, borderRadius: '50%', background: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 22px rgba(37, 211, 102, 0.45)', border: '2px solid #25D366', overflow: 'hidden' }}>
-                    <img src="/whatsapp-official.png" alt="WhatsApp" style={{ width: 34, height: 34, objectFit: 'contain' }} />
-                  </span>
-                </button>
-              </>
-            )}
-
-            {/* WordPress Chaty Main Circular Message Toggle Button */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {/* Direct Quick WhatsApp Circle */}
             <button
               type="button"
-              onClick={() => {
-                setChatyOpen((v) => !v);
-                setShowTooltip(false);
-              }}
-              aria-label="Contact & Live Call Menu"
+              onClick={() => { setHubTab('whatsapp'); setCallMode(false); setOpen(true); setShowTooltip(false); }}
+              aria-label="WhatsApp Concierge"
+              title="WhatsApp"
               style={{
-                width: 56,
-                height: 56,
+                width: 44,
+                height: 44,
                 borderRadius: '50%',
-                border: '2px solid rgba(255,255,255,0.9)',
-                background: chatyOpen ? '#0f172a' : 'linear-gradient(135deg, #4f46e5 0%, #0ea5e9 100%)',
-                color: '#ffffff',
+                border: '1.5px solid rgba(37, 211, 102, 0.7)',
+                background: 'rgba(11, 13, 22, 0.92)',
+                backdropFilter: 'blur(14px)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 cursor: 'pointer',
-                boxShadow: '0 10px 28px rgba(79, 70, 229, 0.45)',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.32)'
+              }}
+            >
+              <WhatsAppIcon size={22} variant="official" />
+            </button>
+
+            {/* Primary Luxury Glass Concierge Capsule */}
+            <button
+              id="secrate-free-call-btn"
+              type="button"
+              onClick={() => {
+                setHubTab('chat');
+                setCallMode(false);
+                setOpen(true);
+                setShowTooltip(false);
+              }}
+              aria-label="Open Secrate Luxury Concierge"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 9,
+                padding: '6px 14px 6px 7px',
+                borderRadius: 999,
+                border: '1px solid rgba(212, 175, 55, 0.48)',
+                background: 'linear-gradient(135deg, rgba(13, 15, 25, 0.94) 0%, rgba(24, 21, 38, 0.94) 100%)',
+                backdropFilter: 'blur(18px)',
+                WebkitBackdropFilter: 'blur(18px)',
+                color: '#ffffff',
+                cursor: 'pointer',
+                boxShadow: '0 12px 32px rgba(0, 0, 0, 0.42), 0 0 18px rgba(212, 175, 55, 0.18)',
                 transition: 'transform 0.2s ease'
               }}
             >
-              {chatyOpen ? (
-                <span style={{ fontSize: 22, fontWeight: 700, lineHeight: 1 }}>✕</span>
-              ) : (
-                <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-3 11H7v-2h10v2zm0-3H7V8h10v2z" />
-                </svg>
-              )}
+              <span style={{ position: 'relative', width: 34, height: 34, borderRadius: '50%', padding: 1.5, background: 'linear-gradient(135deg, #e5c158, #10b981)', flexShrink: 0 }}>
+                <img
+                  src="/saika-crystal-orb.png"
+                  alt="Saika"
+                  style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }}
+                />
+                <span style={{ position: 'absolute', bottom: -1, right: -1, width: 9, height: 9, borderRadius: '50%', background: '#10b981', border: '2px solid #0d0f19' }} />
+              </span>
+              <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.18 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
+                  {isBn ? 'সাইকা কেয়ার' : `${brand} Care`}
+                </span>
+                <span style={{ fontSize: 10, fontWeight: 600, color: '#f5d77b' }}>
+                  {isBn ? 'AI চ্যাট · ফ্রি কল' : 'AI Chat · Free Call'}
+                </span>
+              </span>
             </button>
           </div>
         )}

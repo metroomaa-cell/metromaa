@@ -2505,10 +2505,10 @@ export function Admin() {
   const perms = me?.permissions || {};
   const canUseSaika = role === 'owner' || !!me?.canAccessSaika || !!perms.canAccessSaika;
   const allowed = role === 'owner'
-    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings']
+    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings']
     : role === 'manager'
       ? [
-          'dashboard', 'orders', 'scanner', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings',
+          'dashboard', 'orders', 'scanner', 'web_chat', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings',
           ...(canUseSaika ? ['saika'] : []),
           ...(perms.canViewCampaigns !== false ? ['campaigns'] : []),
           ...(perms.canViewWhatsApp !== false ? ['whatsapp'] : []),
@@ -2516,7 +2516,7 @@ export function Admin() {
           ...(perms.canViewFinance !== false ? ['finance', 'reports'] : []),
         ]
       : [
-          'dashboard', 'orders', 'scanner', 'customers', 'courier_intelligence', 'calls', 'emails',
+          'dashboard', 'orders', 'scanner', 'web_chat', 'customers', 'courier_intelligence', 'calls', 'emails',
           ...(canUseSaika ? ['saika'] : []),
           ...(perms.canViewCampaigns ? ['campaigns'] : []),
           ...(perms.canViewWhatsApp ? ['whatsapp'] : []),
@@ -2526,9 +2526,25 @@ export function Admin() {
   const cur = allowed.includes(nav) ? nav : 'dashboard';
   const newOrders = cur === 'orders' || lastSeen == null || orderTotal == null ? 0 : Math.max(0, orderTotal - lastSeen);
   const [unreadEmails, setUnreadEmails] = useState(0);
+  const [unreadWebChats, setUnreadWebChats] = useState(0);
   const [showGlobalCreateOrder, setShowGlobalCreateOrder] = useState(false);
   const [staffAlertCount, setStaffAlertCount] = useState(0);
   const [ordersSearch, setOrdersSearch] = useState('');
+
+  useEffect(() => {
+    if (!authed) return;
+    const loadWebChatUnread = () => {
+      aFetch('/admin/web-chats')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d && typeof d.totalUnread === 'number') setUnreadWebChats(d.totalUnread);
+        })
+        .catch(() => {});
+    };
+    loadWebChatUnread();
+    const t = setInterval(loadWebChatUnread, 12000);
+    return () => clearInterval(t);
+  }, [authed]);
 
   useEffect(() => {
     if (!authed) return;
@@ -2585,7 +2601,7 @@ export function Admin() {
     orders: 'Order List', scanner: 'Scan To Update', fraud: 'Fraud & Risk Protection', courier_intelligence: 'Courier Intelligence DB',
     campaigns: 'Ad Profit Analysis', products: 'Product List', categories: 'Categories',
     colors: 'Color Palette', landings: 'Landing Pages', media: 'Media Library',
-    whatsapp: 'WhatsApp Automation', emails: 'Business Webmail', push_popups: 'Push Notifications',
+    web_chat: 'Website Live Chat', whatsapp: 'WhatsApp Automation', emails: 'Business Webmail', push_popups: 'Push Notifications',
     message_marketing: 'Message Marketing',
     reviews: 'Customer Reviews', finance: 'Finance Dashboard', reports: 'Profit & Loss', payment_gateways: 'Payment Gateways', coupons: 'Coupons & Discounts',
     customers: 'Customer CRM', calls: 'Dashboard', staff: 'Staff & Roles',
@@ -2611,7 +2627,7 @@ export function Admin() {
       scanner: 'courier_hub',
       fraud: 'courier_hub',
       campaigns: 'ads', products: 'inventory', categories: 'inventory', colors: 'inventory', landings: 'inventory', media: 'inventory',
-      whatsapp: 'messages', message_marketing: 'messages', emails: 'messages', push_popups: 'messages', finance: 'finance', reports: 'reports', payment_gateways: 'purchase', coupons: 'purchase',
+      web_chat: 'messages', whatsapp: 'messages', message_marketing: 'messages', emails: 'messages', push_popups: 'messages', finance: 'finance', reports: 'reports', payment_gateways: 'purchase', coupons: 'purchase',
       customers: 'task_followup', reviews: 'task_followup', calls: 'call_center', staff: 'work_inbox', integrations: 'work_inbox', settings: 'store_settings', backup: 'work_inbox',
     };
     const currentGroup = cur === 'integrations' && activeSubItem === t('Courier API Setup', 'কুরিয়ার এপিআই সেটআপ')
@@ -3298,13 +3314,14 @@ export function Admin() {
               <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
             </svg>,
             [
+              { id: 'web_chat', label: 'Website Live Chat', badge: unreadWebChats },
               { id: 'whatsapp', label: 'WhatsApp Automation' },
               { id: 'message_marketing', label: 'Message Marketing' },
               { id: 'emails', label: 'Business Webmail', badge: unreadEmails },
               { id: 'push_popups', label: 'Push Notifications' },
               { id: 'reviews', label: 'Customer Reviews' },
             ],
-            unreadEmails
+            unreadEmails + unreadWebChats
           )}
 
           {/* 6. Purchase */}
@@ -3548,6 +3565,7 @@ export function Admin() {
         {cur === 'finance' && <FinanceAdmin selectedTab={financeSection} onTabChange={(tab) => { setFinanceSection(tab); const item = ({ dashboard: 'Finance Dashboard', accounts: 'Accounts & Bank', income: 'Income & Expense', courier: 'Courier Settlement', cashflow: 'Cash Flow', assets: 'Asset Management' } as Record<string, string>)[tab]; if (item) setActiveSubItem(item); }} />}
         {cur === 'reports' && <ReportsAdmin reportType={reportSection} />}
         {cur === 'payment_gateways' && <PaymentGatewaysAdmin />}
+        {cur === 'web_chat' && <WebChatInboxAdmin onUnreadChange={setUnreadWebChats} />}
         {cur === 'whatsapp' && <WhatsAppAdmin />}
         {cur === 'message_marketing' && <MessageMarketingAdmin />}
         {cur === 'calls' && <CallsAdmin />}
@@ -17159,6 +17177,7 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
   );
 }
 
+
 function SettingsAdmin({ initialTab = 'store' }: { initialTab?: 'brand' | 'slider' | 'footer' | 'store' | 'fraud' | 'appearance' | 'content' | 'frontend' | 'checkout' | 'security' }) {
   const adminLanguage = useStoreLanguage();
   const [f, setF] = useState<any>(null);
@@ -26014,6 +26033,7 @@ function WhatsAppAdmin() {
   );
 }
 
+
 // ==========================================
 // 3. DEDICATED STORE BACKUP & RESTORE
 // ==========================================
@@ -33883,6 +33903,7 @@ function CallsAdmin() {
   );
 }
 
+
 function MediaAdmin() {
   const [list, setList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39388,6 +39409,361 @@ function CampaignAnalyticsAdmin({
               </div>
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+   WEBSITE LIVE CHAT INBOX (SAIKA AI + HUMAN TAKEOVER + INSTANT CALLBACKS)
+============================================================================ */
+function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) => void }) {
+  const [subTab, setSubTab] = useState<'chats' | 'callbacks'>('chats');
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [callbacks, setCallbacks] = useState<any[]>([]);
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [replyText, setReplyText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+
+  const loadData = async () => {
+    try {
+      const r = await aFetch('/admin/web-chats');
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d?.ok) {
+        const list = Array.isArray(d.sessions) ? d.sessions : [];
+        const cbs = Array.isArray(d.callbacks) ? d.callbacks : [];
+        setSessions(list);
+        setCallbacks(cbs);
+        if (onUnreadChange && typeof d.totalUnread === 'number') onUnreadChange(d.totalUnread);
+        setSelectedId((prev) => (prev && list.some((s: any) => s.sessionId === prev) ? prev : (list[0]?.sessionId || '')));
+      }
+    } catch (_) {}
+    finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+    const iv = setInterval(loadData, 4000);
+    return () => clearInterval(iv);
+  }, []);
+
+  const selected = sessions.find((s) => s.sessionId === selectedId) || null;
+
+  useEffect(() => {
+    if (selected && selected.unreadAdmin > 0) {
+      aFetch(`/admin/web-chats/${encodeURIComponent(selected.sessionId)}/read`, { method: 'POST' }).catch(() => {});
+    }
+  }, [selected?.sessionId, selected?.unreadAdmin]);
+
+  useEffect(() => {
+    setTimeout(() => { threadEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, 60);
+  }, [selected?.messages?.length, selectedId]);
+
+  const sendReply = async () => {
+    if (!selected || !replyText.trim() || sending) return;
+    setSending(true);
+    try {
+      const r = await aFetch(`/admin/web-chats/${encodeURIComponent(selected.sessionId)}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ text: replyText.trim() })
+      });
+      if (r.ok) {
+        setReplyText('');
+        await loadData();
+      }
+    } catch (_) {}
+    finally {
+      setSending(false);
+    }
+  };
+
+  const toggleTakeover = async (enable: boolean) => {
+    if (!selected) return;
+    await aFetch(`/admin/web-chats/${encodeURIComponent(selected.sessionId)}/takeover`, {
+      method: 'POST',
+      body: JSON.stringify({ humanTakeover: enable })
+    }).catch(() => {});
+    await loadData();
+  };
+
+  const deleteSession = async (sid: string) => {
+    if (!confirm('এই ওয়েবসাইট চ্যাট সেশনটি মুছে ফেলতে চান?')) return;
+    await aFetch(`/admin/web-chats/${encodeURIComponent(sid)}`, { method: 'DELETE' }).catch(() => {});
+    await loadData();
+  };
+
+  const markCallbackDone = async (id: string) => {
+    await aFetch(`/admin/web-callbacks/${encodeURIComponent(id)}/done`, { method: 'POST' }).catch(() => {});
+    await loadData();
+  };
+
+  const pendingCallbacks = callbacks.filter((c) => c.status === 'pending').length;
+
+  return (
+    <div className="sa-page">
+      <div className="sa-top" style={{ marginBottom: 16 }}>
+        <div>
+          <h1 style={{ margin: 0 }}>{t('Website Live Chat & Callbacks', 'ওয়েবসাইট লাইভ চ্যাট ও কলব্যাক ইনবক্স')}</h1>
+          <p className="dim" style={{ margin: '4px 0 0', fontSize: 12.5 }}>
+            {t('Monitor live Saika AI store conversations, take over chats in real time, and manage instant callback requests.', 'ওয়েবসাইটে সাইকা AI-এর লাইভ চ্যাট মনিটর করুন, যেকোনো সময় নিজে রিপ্লাই দিন এবং কাস্টমারদের কলব্যাক রিকোয়েস্ট দেখুন।')}
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className={'sa-btn' + (subTab === 'chats' ? ' primary' : '')}
+            onClick={() => setSubTab('chats')}
+          >
+            {t('Live AI Chats', 'লাইভ AI চ্যাট')} ({sessions.length})
+          </button>
+          <button
+            type="button"
+            className={'sa-btn' + (subTab === 'callbacks' ? ' primary' : '')}
+            onClick={() => setSubTab('callbacks')}
+          >
+            {t('Callback Requests', 'কলব্যাক রিকোয়েস্ট')} {pendingCallbacks > 0 ? `(${pendingCallbacks})` : ''}
+          </button>
+        </div>
+      </div>
+
+      {subTab === 'chats' ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 320px) 1fr', gap: 14, alignItems: 'start' }}>
+          {/* Left: Visitor Threads List */}
+          <div className="sa-card" style={{ padding: 12, maxHeight: 'calc(100vh - 210px)', overflowY: 'auto' }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 10, padding: '0 4px' }}>
+              {t('Active Store Visitors', 'সক্রিয় ওয়েবসাইট ভিজিটর')} ({sessions.length})
+            </div>
+            {loading && <div className="dim" style={{ padding: 16, fontSize: 12 }}>Loading…</div>}
+            {!loading && sessions.length === 0 && (
+              <div className="dim" style={{ padding: 20, textAlign: 'center', fontSize: 12.5 }}>
+                {t('No website chats yet. Visitor messages from the storefront Concierge will appear here live.', 'এখনও কোনো ওয়েবসাইট চ্যাট আসেনি। স্টোরফ্রন্ট থেকে কাস্টমার মেসেজ দিলে এখানে লাইভ দেখাবে।')}
+              </div>
+            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {sessions.map((s) => {
+                const active = s.sessionId === selectedId;
+                const lastMsg = s.messages?.[s.messages.length - 1];
+                return (
+                  <button
+                    key={s.sessionId}
+                    type="button"
+                    onClick={() => setSelectedId(s.sessionId)}
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '10px 11px',
+                      borderRadius: 10,
+                      border: active ? '1px solid rgba(139, 92, 246, 0.6)' : '1px solid rgba(255,255,255,0.07)',
+                      background: active ? 'rgba(139, 92, 246, 0.14)' : 'rgba(255,255,255,0.025)',
+                      color: '#fff',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {s.visitorName || 'Website Visitor'}
+                      </span>
+                      <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 999, background: s.humanTakeover ? 'rgba(16,185,129,0.2)' : 'rgba(212,175,55,0.18)', color: s.humanTakeover ? '#6ee7b7' : '#f5d77b', fontWeight: 700, flexShrink: 0 }}>
+                        {s.humanTakeover ? 'Human' : 'Saika AI'}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3, display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {s.visitorPhone || s.geo?.locationStr || s.ip || 'Guest'}
+                      </span>
+                      {s.unreadAdmin > 0 && (
+                        <span style={{ background: '#ef4444', color: '#fff', fontSize: 10, fontWeight: 800, padding: '0 6px', borderRadius: 999 }}>
+                          {s.unreadAdmin}
+                        </span>
+                      )}
+                    </div>
+                    {lastMsg && (
+                      <div style={{ fontSize: 11, color: '#64748b', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {lastMsg.text}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: Active Chat Conversation & Human Takeover Controls */}
+          <div className="sa-card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', height: 'calc(100vh - 210px)', minHeight: 460 }}>
+            {selected ? (
+              <>
+                <div style={{ padding: '13px 16px', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: '#fff', display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span>{selected.visitorName || 'Website Visitor'}</span>
+                      {selected.visitorPhone && <span style={{ fontSize: 12, color: '#38bdf8', fontFamily: 'monospace' }}>{selected.visitorPhone}</span>}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                      {selected.ip && <span>IP: <strong style={{ color: '#cbd5e1' }}>{selected.ip}</strong></span>}
+                      {selected.geo?.locationStr && <span>Location: <strong style={{ color: '#cbd5e1' }}>{selected.geo.locationStr}</strong></span>}
+                      {selected.productContext && <span>Viewing: <strong style={{ color: '#f5d77b' }}>{selected.productContext}</strong></span>}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {selected.visitorPhone && (
+                      <button
+                        type="button"
+                        className="sa-btn"
+                        onClick={() => triggerAdminIPCall({ phone: selected.visitorPhone, name: selected.visitorName, ip: selected.ip, geo: selected.geo, address: selected.geo?.locationStr })}
+                        style={{ background: 'rgba(16,185,129,0.16)', borderColor: 'rgba(16,185,129,0.4)', color: '#6ee7b7', fontSize: 12 }}
+                      >
+                        Call Now
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={'sa-btn' + (selected.humanTakeover ? '' : ' primary')}
+                      onClick={() => toggleTakeover(!selected.humanTakeover)}
+                      style={{ fontSize: 12 }}
+                    >
+                      {selected.humanTakeover
+                        ? t('Hand Back to Saika AI', 'সাইকা AI চালু করুন')
+                        : t('Take Over Chat', 'নিজে রিপ্লাই দিন (Take Over)')}
+                    </button>
+                    <button
+                      type="button"
+                      className="sa-btn ghost"
+                      onClick={() => deleteSession(selected.sessionId)}
+                      style={{ fontSize: 12, color: '#fca5a5' }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+
+                {/* Messages */}
+                <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {(selected.messages || []).map((m: any) => (
+                    <div
+                      key={m.id}
+                      style={{
+                        alignSelf: m.role === 'user' ? 'flex-start' : m.role === 'sys' ? 'center' : 'flex-end',
+                        maxWidth: '78%',
+                        padding: m.role === 'sys' ? '4px 12px' : '10px 13px',
+                        borderRadius: 12,
+                        background: m.role === 'user'
+                          ? 'rgba(255,255,255,0.07)'
+                          : m.role === 'agent'
+                          ? 'rgba(16, 185, 129, 0.2)'
+                          : m.role === 'sys'
+                          ? 'rgba(255,255,255,0.05)'
+                          : 'rgba(139, 92, 246, 0.2)',
+                        border: m.role === 'agent'
+                          ? '1px solid rgba(16, 185, 129, 0.4)'
+                          : m.role === 'ai'
+                          ? '1px solid rgba(139, 92, 246, 0.4)'
+                          : '1px solid rgba(255,255,255,0.1)',
+                        color: '#f8fafc',
+                        fontSize: 13,
+                        lineHeight: 1.5
+                      }}
+                    >
+                      {m.role !== 'sys' && (
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: m.role === 'agent' ? '#6ee7b7' : m.role === 'ai' ? '#c4b5fd' : '#38bdf8', marginBottom: 3 }}>
+                          {m.role === 'user' ? (selected.visitorName || 'Visitor') : m.role === 'agent' ? (m.agentName || 'Agent') : 'Saika AI'}
+                        </div>
+                      )}
+                      {m.imagePreview && (
+                        <img src={m.imagePreview} alt="Visitor attachment" style={{ maxWidth: 220, borderRadius: 8, marginBottom: 6, display: 'block' }} />
+                      )}
+                      <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>
+                    </div>
+                  ))}
+                  <div ref={threadEndRef} />
+                </div>
+
+                {/* Live Agent Reply Input */}
+                <div style={{ padding: 12, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', gap: 8 }}>
+                  <input
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') sendReply(); }}
+                    placeholder={t('Type a live reply to this visitor (automatically enables Human Takeover)…', 'কাস্টমারকে সরাসরি উত্তর লিখুন (পাঠালেই হিউম্যান টেকওভার চালু হবে)…')}
+                    style={{ flex: 1, padding: '10px 13px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.14)', background: '#0e0c18', color: '#fff', fontSize: 13, outline: 'none' }}
+                  />
+                  <button type="button" className="sa-btn primary" disabled={sending} onClick={sendReply}>
+                    {sending ? 'Sending…' : t('Send Reply', 'পাঠান')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="dim" style={{ margin: 'auto', padding: 30, textAlign: 'center', fontSize: 13 }}>
+                {t('Select a visitor conversation on the left to view or take over.', 'বাম পাশ থেকে যেকোনো ভিজিটরের চ্যাট সিলেক্ট করুন।')}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* Instant Callback Requests Queue */
+        <div className="sa-card" style={{ padding: 16 }}>
+          {callbacks.length === 0 ? (
+            <div className="dim" style={{ padding: 28, textAlign: 'center', fontSize: 13 }}>
+              {t('No callback requests yet.', 'এখনও কোনো কলব্যাক রিকোয়েস্ট আসেনি।')}
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="sa-table">
+                <thead>
+                  <tr>
+                    <th>{t('Customer', 'কাস্টমার')}</th>
+                    <th>{t('Phone', 'মোবাইল নম্বর')}</th>
+                    <th>{t('Topic & Product', 'বিষয় ও পণ্য')}</th>
+                    <th>{t('IP & Location', 'IP ও লোকেশন')}</th>
+                    <th>{t('Status', 'অবস্থা')}</th>
+                    <th>{t('Action', 'অ্যাকশন')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {callbacks.map((cb) => (
+                    <tr key={cb.id}>
+                      <td style={{ fontWeight: 700, color: '#fff' }}>{cb.name}</td>
+                      <td style={{ fontFamily: 'monospace', color: '#38bdf8', fontWeight: 700 }}>{cb.phone}</td>
+                      <td>
+                        <div style={{ fontWeight: 600, color: '#e2e8f0' }}>{cb.topic}</div>
+                        {cb.productName && <div style={{ fontSize: 11, color: '#f5d77b' }}>{cb.productName}</div>}
+                      </td>
+                      <td style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                        <div>{cb.ip}</div>
+                        <div>{cb.geo?.locationStr || 'Bangladesh'} {cb.geo?.isp ? `· ${cb.geo.isp}` : ''}</div>
+                      </td>
+                      <td>
+                        <span className="sa-badge" style={{ background: cb.status === 'done' ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.18)', color: cb.status === 'done' ? '#6ee7b7' : '#fcd34d' }}>
+                          {cb.status === 'done' ? 'Called' : 'Pending'}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="sa-btn primary sa-mini"
+                            onClick={() => triggerAdminIPCall({ phone: cb.phone, name: cb.name, ip: cb.ip, geo: cb.geo, address: cb.geo?.locationStr, note: `Callback Request · ${cb.topic}` })}
+                          >
+                            Call Now
+                          </button>
+                          {cb.status !== 'done' && (
+                            <button type="button" className="sa-btn sa-mini" onClick={() => markCallbackDone(cb.id)}>
+                              Mark Done
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

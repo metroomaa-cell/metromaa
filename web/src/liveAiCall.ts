@@ -181,47 +181,146 @@ export class LiveAiCallClient {
       this.micStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
       this.micStream = null;
     }
+    if (this.outputAudioEl) {
+      try { this.outputAudioEl.pause(); this.outputAudioEl.srcObject = null; this.outputAudioEl.remove(); } catch (_) {}
+      this.outputAudioEl = null;
+    }
+    this.outputStreamDest = null;
+    this.voiceFilter = null;
     if (this.playCtx) { try { this.playCtx.close(); } catch (_) {} this.playCtx = null; this.outputGain = null; }
+    try {
+      const navAny = navigator as any;
+      if (navAny?.audioSession) navAny.audioSession.type = 'auto';
+    } catch (_) {}
     const ws = this.ws;
     this.ws = null;
     if (ws && ws.readyState < WebSocket.CLOSING) { try { ws.close(); } catch (_) {} }
   }
 
   private outputGain: GainNode | null = null;
+  private voiceFilter: BiquadFilterNode | null = null;
+  private outputStreamDest: MediaStreamAudioDestinationNode | null = null;
+  private outputAudioEl: HTMLAudioElement | null = null;
   private audioMode: 'speaker' | 'earpiece' = 'speaker';
 
-  async setAudioOutputMode(mode: 'speaker' | 'earpiece') {
-    this.audioMode = mode;
-    if (this.outputGain && this.playCtx) {
-      this.outputGain.gain.setTargetAtTime(mode === 'earpiece' ? 0.32 : 1.0, this.playCtx.currentTime, 0.05);
-    }
+  private ensureOutputPipeline() {
     try {
-      const ctxAny = this.playCtx as any;
-      if (ctxAny && typeof ctxAny.setSinkId === 'function' && navigator.mediaDevices?.enumerateDevices) {
+      const navAny = navigator as any;
+      if (navAny?.audioSession) {
+        navAny.audioSession.type = 'play-and-record';
+      }
+    } catch (_) {}
+
+    if (!this.playCtx) {
+      const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+      this.playCtx = new Ctx({ sampleRate: 24000 });
+    }
+    if (this.playCtx.state === 'suspended') {
+      this.playCtx.resume().catch(() => {});
+    }
+    if (!this.outputGain) {
+      this.outputGain = this.playCtx.createGain();
+      this.outputGain.gain.value = this.audioMode === 'earpiece' ? 0.42 : 1.0;
+
+      this.voiceFilter = this.playCtx.createBiquadFilter();
+      this.voiceFilter.type = this.audioMode === 'earpiece' ? 'bandpass' : 'allpass';
+      this.voiceFilter.frequency.value = 1450;
+      this.voiceFilter.Q.value = 0.75;
+
+      this.outputGain.connect(this.voiceFilter);
+
+      // Route through MediaStreamAudioDestinationNode -> <audio> element for proper call-stream & setSinkId support
+      if (typeof this.playCtx.createMediaStreamDestination === 'function') {
+        try {
+          this.outputStreamDest = this.playCtx.createMediaStreamDestination();
+          this.voiceFilter.connect(this.outputStreamDest);
+
+          const audioEl = document.createElement('audio');
+          audioEl.setAttribute('playsinline', '');
+          audioEl.autoplay = true;
+          audioEl.muted = false;
+          audioEl.volume = 1.0;
+          audioEl.srcObject = this.outputStreamDest.stream;
+          audioEl.style.display = 'none';
+          document.body.appendChild(audioEl);
+          audioEl.play().catch(() => {
+            // Fallback to direct destination if autoplay on dynamic audio element is blocked
+            try { this.voiceFilter?.connect(this.playCtx!.destination); } catch (_) {}
+          });
+          this.outputAudioEl = audioEl;
+        } catch (_) {
+          this.voiceFilter.connect(this.playCtx.destination);
+        }
+      } else {
+        this.voiceFilter.connect(this.playCtx.destination);
+      }
+    }
+  }
+
+  async setAudioOutputMode(mode: 'speaker' | 'earpiece'): Promise<{ hardwareSwitched: boolean; deviceLabel?: string }> {
+    this.audioMode = mode;
+    let hardwareSwitched = false;
+    let deviceLabel = '';
+
+    try {
+      const navAny = navigator as any;
+      if (navAny?.audioSession) {
+        // iOS Safari 17+: play-and-record routes voice calls cleanly to earpiece/headset without dropping mic
+        navAny.audioSession.type = 'play-and-record';
+      }
+    } catch (_) {}
+
+    if (this.voiceFilter && this.playCtx) {
+      try {
+        this.voiceFilter.type = mode === 'earpiece' ? 'bandpass' : 'allpass';
+      } catch (_) {}
+    }
+    if (this.outputGain && this.playCtx) {
+      this.outputGain.gain.setTargetAtTime(mode === 'earpiece' ? 0.42 : 1.0, this.playCtx.currentTime, 0.05);
+    }
+
+    try {
+      if (navigator.mediaDevices?.enumerateDevices) {
         const devs = await navigator.mediaDevices.enumerateDevices();
         const outs = devs.filter((d) => d.kind === 'audiooutput');
         const target = mode === 'earpiece'
-          ? outs.find((d) => /earpiece|communications|handset|receiver/i.test(d.label))
-          : outs.find((d) => /speaker|default/i.test(d.label));
-        if (target?.deviceId) await ctxAny.setSinkId(target.deviceId);
+          ? (outs.find((d) => /earpiece|handset|receiver/i.test(d.label))
+            || outs.find((d) => /communications|headset|headphone|bluetooth|airpods|buds|earphone/i.test(d.label))
+            || outs.find((d) => d.deviceId === 'communications'))
+          : (outs.find((d) => /speaker/i.test(d.label))
+            || outs.find((d) => d.deviceId === 'default'));
+
+        if (target?.deviceId) {
+          const elAny = this.outputAudioEl as any;
+          const ctxAny = this.playCtx as any;
+          if (elAny && typeof elAny.setSinkId === 'function') {
+            await elAny.setSinkId(target.deviceId);
+            hardwareSwitched = true;
+            deviceLabel = target.label || target.deviceId;
+          } else if (ctxAny && typeof ctxAny.setSinkId === 'function') {
+            await ctxAny.setSinkId(target.deviceId);
+            hardwareSwitched = true;
+            deviceLabel = target.label || target.deviceId;
+          }
+          // If hardware earpiece/headset was switched cleanly, keep volume comfortable (0.85)
+          if (hardwareSwitched && mode === 'earpiece' && this.outputGain && this.playCtx) {
+            this.outputGain.gain.setTargetAtTime(0.85, this.playCtx.currentTime, 0.05);
+          }
+        }
       }
     } catch (_) {}
+
+    if (this.outputAudioEl && this.outputAudioEl.paused) {
+      this.outputAudioEl.play().catch(() => {});
+    }
+
+    return { hardwareSwitched, deviceLabel };
   }
 
   private enqueuePcm24k(base64: string) {
     try {
-      if (!this.playCtx) {
-        const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-        this.playCtx = new Ctx({ sampleRate: 24000 });
-      }
-      if (!this.outputGain) {
-        this.outputGain = this.playCtx.createGain();
-        this.outputGain.gain.value = this.audioMode === 'earpiece' ? 0.32 : 1.0;
-        this.outputGain.connect(this.playCtx.destination);
-      }
-      if (this.playCtx.state === 'suspended') {
-        this.playCtx.resume().catch(() => {});
-      }
+      this.ensureOutputPipeline();
+      if (!this.playCtx) return;
       const bin = atob(base64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -272,18 +371,7 @@ export class LiveAiCallClient {
 
   public unlockAudio() {
     try {
-      const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-      if (Ctx && !this.playCtx) {
-        this.playCtx = new Ctx({ sampleRate: 24000 });
-      }
-      if (this.playCtx && this.playCtx.state === 'suspended') {
-        this.playCtx.resume().catch(() => {});
-      }
-      if (this.playCtx && !this.outputGain) {
-        this.outputGain = this.playCtx.createGain();
-        this.outputGain.gain.value = this.audioMode === 'earpiece' ? 0.32 : 1.0;
-        this.outputGain.connect(this.playCtx.destination);
-      }
+      this.ensureOutputPipeline();
     } catch (_) {}
   }
 
