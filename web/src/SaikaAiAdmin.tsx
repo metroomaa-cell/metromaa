@@ -197,6 +197,8 @@ export function SaikaAiAdmin({
   const [sendingDirective, setSendingDirective] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const sampleSeqRef = useRef<number>(0);
+  const sampleAbortRef = useRef<AbortController | null>(null);
   const recRef = useRef<any>(null);
 
   // API Key Setup State
@@ -382,11 +384,21 @@ export function SaikaAiAdmin({
   };
 
   const playVoiceSample = async (textToSpeak: string, voiceOverride?: string) => {
+    const mySeq = ++sampleSeqRef.current;
+    try {
+      sampleAbortRef.current?.abort();
+    } catch {}
+    const ctrl = new AbortController();
+    sampleAbortRef.current = ctrl;
     try {
       if (audioRef.current) {
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
         audioRef.current.pause();
         audioRef.current.currentTime = 0;
+        audioRef.current = null;
       }
+      window.speechSynthesis?.cancel();
     } catch {}
     setSpeakingSample(true);
     try {
@@ -400,18 +412,26 @@ export function SaikaAiAdmin({
           text: textToSpeak,
           voice: voiceOverride || config.ttsVoiceName,
         }),
+        signal: ctrl.signal,
       });
+      if (mySeq !== sampleSeqRef.current) return;
       if (resp.ok) {
         const blob = await resp.blob();
+        if (mySeq !== sampleSeqRef.current) return;
         if (blob.size > 200) {
+          if (audioRef.current) {
+            try { audioRef.current.pause(); audioRef.current.currentTime = 0; } catch {}
+          }
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
           audioRef.current = audio;
           audio.onended = () => {
+            if (audioRef.current === audio) audioRef.current = null;
             setSpeakingSample(false);
             URL.revokeObjectURL(url);
           };
           audio.onerror = () => {
+            if (audioRef.current === audio) audioRef.current = null;
             setSpeakingSample(false);
             URL.revokeObjectURL(url);
           };
@@ -419,10 +439,14 @@ export function SaikaAiAdmin({
           return;
         }
       }
-      showNotice('ভয়েস অডিও প্লে করা যায়নি।', 'err');
-      setSpeakingSample(false);
-    } catch {
-      setSpeakingSample(false);
+      if (mySeq === sampleSeqRef.current) {
+        showNotice('ভয়েস অডিও প্লে করা যায়নি।', 'err');
+        setSpeakingSample(false);
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError' && mySeq === sampleSeqRef.current) {
+        setSpeakingSample(false);
+      }
     }
   };
 

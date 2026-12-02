@@ -286,9 +286,15 @@ export function SecrateAiAssistant() {
   const [liveToast, setLiveToast] = useState<string | null>(null);
 
   const prevOrderCountRef = useRef<number | null>(null);
+  const prevNewestOrderIdRef = useRef<string | null>(null);
   const prevProblemCountRef = useRef<number | null>(null);
+  const prevTopProblemRef = useRef<string | null>(null);
   const recognitionRef = useRef<any>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const speakSeqRef = useRef<number>(0);
+  const speakAbortRef = useRef<AbortController | null>(null);
+  const briefingInFlightRef = useRef<boolean>(false);
+  const tabIdRef = useRef<string>(`tab_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const greetedRef = useRef(false);
   const autoSpokenOnOpenRef = useRef(false);
@@ -413,10 +419,21 @@ export function SecrateAiAssistant() {
   };
 
   const stopSpeaking = useCallback(() => {
+    speakSeqRef.current += 1;
+    try {
+      if (speakAbortRef.current) {
+        speakAbortRef.current.abort();
+        speakAbortRef.current = null;
+      }
+    } catch {}
     try {
       if (audioPlayerRef.current) {
+        audioPlayerRef.current.onplay = null;
+        audioPlayerRef.current.onended = null;
+        audioPlayerRef.current.onerror = null;
         audioPlayerRef.current.pause();
         audioPlayerRef.current.currentTime = 0;
+        audioPlayerRef.current = null;
       }
       window.speechSynthesis?.cancel();
     } catch {}
@@ -524,6 +541,28 @@ export function SecrateAiAssistant() {
     }
   }, [open, startLiveAssistant, stopLiveAssistant]);
 
+  // Cross-tab deduplication so multiple open admin tabs never speak the same alert twice
+  const claimCrossTabAlert = useCallback((alertKey: string): boolean => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const storageKey = `saika_spoken_lock_${window.location.hostname}`;
+      const now = Date.now();
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.key === alertKey && (now - Number(parsed.at || 0)) < 20000) {
+          return false;
+        }
+      }
+      localStorage.setItem(storageKey, JSON.stringify({ key: alertKey, at: now, tab: tabIdRef.current }));
+      // Verify our tab still holds the lock after a synchronous write
+      const check = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      return check.tab === tabIdRef.current;
+    } catch {
+      return true;
+    }
+  }, []);
+
   // Ultra-Realistic Human Neural Female Voice Synthesizer (Fallback only when Live is not active)
   const speakText = useCallback(async (text: string) => {
     if (voiceMuted || isLiveConnectedRef.current || liveConnectingRef.current || typeof window === 'undefined') return;
@@ -536,8 +575,12 @@ export function SecrateAiAssistant() {
     if (!clean) return;
 
     stopSpeaking();
+    const mySeq = ++speakSeqRef.current;
+    const abortCtrl = new AbortController();
+    speakAbortRef.current = abortCtrl;
     setSpeechLoading(true);
 
+    let shouldFallbackBrowserTts = false;
     try {
       const resp = await fetch('/api/admin/ai-copilot/tts', {
         method: 'POST',
@@ -545,38 +588,75 @@ export function SecrateAiAssistant() {
           'Content-Type': 'application/json',
           'x-admin-token': getAdminToken()
         },
-        body: JSON.stringify({ text: clean, voice: selectedVoice })
+        body: JSON.stringify({ text: clean, voice: selectedVoice }),
+        signal: abortCtrl.signal
       });
+
+      // Discard stale audio if another speakText() or stopSpeaking() happened while fetching
+      if (mySeq !== speakSeqRef.current || isLiveConnectedRef.current || liveConnectingRef.current) return;
 
       if (resp.ok) {
         const blob = await resp.blob();
+        if (mySeq !== speakSeqRef.current || isLiveConnectedRef.current || liveConnectingRef.current) return;
         if (blob.size > 200) {
+          // Stop any existing audio right before starting the new player
+          if (audioPlayerRef.current) {
+            try { audioPlayerRef.current.pause(); audioPlayerRef.current.currentTime = 0; } catch {}
+          }
+          try { window.speechSynthesis?.cancel(); } catch {}
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
           audio.playbackRate = 1.0;
           audioPlayerRef.current = audio;
           audio.onplay = () => {
+            if (mySeq !== speakSeqRef.current) {
+              try { audio.pause(); } catch {}
+              URL.revokeObjectURL(url);
+              return;
+            }
             setSpeechLoading(false);
             setIsSpeaking(true);
           };
           audio.onended = () => {
+            if (audioPlayerRef.current === audio) audioPlayerRef.current = null;
             setIsSpeaking(false);
             URL.revokeObjectURL(url);
           };
           audio.onerror = () => {
+            if (audioPlayerRef.current === audio) audioPlayerRef.current = null;
             setIsSpeaking(false);
             setSpeechLoading(false);
             URL.revokeObjectURL(url);
           };
-          await audio.play();
+          try {
+            await audio.play();
+          } catch {
+            // Autoplay blocked or interrupted — do NOT double-speak with speechSynthesis
+            if (audioPlayerRef.current === audio) audioPlayerRef.current = null;
+            setIsSpeaking(false);
+            setSpeechLoading(false);
+            URL.revokeObjectURL(url);
+          }
           return;
         }
+        shouldFallbackBrowserTts = true;
+      } else {
+        shouldFallbackBrowserTts = true;
       }
-    } catch {}
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || mySeq !== speakSeqRef.current) return;
+      shouldFallbackBrowserTts = true;
+    }
 
-    // Fallback to browser SpeechSynthesis if server audio stream is temporarily busy
+    if (!shouldFallbackBrowserTts || mySeq !== speakSeqRef.current || isLiveConnectedRef.current || liveConnectingRef.current) {
+      setSpeechLoading(false);
+      return;
+    }
+
+    // Fallback to browser SpeechSynthesis ONLY if server TTS failed
     try {
       if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
         setSpeechLoading(false);
         setIsSpeaking(true);
         const utter = new SpeechSynthesisUtterance(clean);
@@ -603,40 +683,61 @@ export function SecrateAiAssistant() {
     }
   }, [voiceMuted, selectedVoice, stopSpeaking]);
 
+  const speakTextRef = useRef(speakText);
+  useEffect(() => { speakTextRef.current = speakText; }, [speakText]);
+  const proactiveVoiceAlertRef = useRef(proactiveVoiceAlert);
+  useEffect(() => { proactiveVoiceAlertRef.current = proactiveVoiceAlert; }, [proactiveVoiceAlert]);
+
   // Load 360 Store Briefing & Telemetry
   const fetchBriefing = useCallback(async (isInitial = false) => {
+    if (briefingInFlightRef.current) return;
+    briefingInFlightRef.current = true;
     if (isInitial) setLoadingBriefing(true);
     try {
       const data: AiBriefing = await aiFetch('/admin/ai-copilot/briefing');
       if (data && data.ok) {
         setBriefing(data);
 
-        // Proactive Voice Alert when a new order arrives
+        // Determine if an order OR special problem alert should be spoken (NEVER trigger two concurrent speakText calls!)
         const currentTotal = data.summary.totalOrdersCount;
-        if (prevOrderCountRef.current !== null && currentTotal > prevOrderCountRef.current) {
-          const newest = data.recentOrders?.[0];
+        const newest = data.recentOrders?.[0];
+        const newestId = newest?.id || `${currentTotal}`;
+        const hasNewOrder =
+          prevOrderCountRef.current !== null &&
+          currentTotal > prevOrderCountRef.current &&
+          newestId !== prevNewestOrderIdRef.current;
+
+        const probCount = data.problems.length;
+        const topProbTitle = data.problems[0]?.title || '';
+        const hasNewProblem =
+          prevProblemCountRef.current !== null &&
+          probCount > prevProblemCountRef.current &&
+          !!topProbTitle &&
+          topProbTitle !== prevTopProblemRef.current;
+
+        // Update refs immediately BEFORE speaking so no concurrent cycle can fire twice
+        prevOrderCountRef.current = currentTotal;
+        prevNewestOrderIdRef.current = newestId;
+        prevProblemCountRef.current = probCount;
+        prevTopProblemRef.current = topProbTitle;
+
+        if (hasNewOrder) {
           const alertMsg = newest
             ? `বস, আমি সাইকা। এইমাত্র একটি নতুন অর্ডার এসেছে! কাস্টমার ${newest.name}, মোট মূল্য ${newest.total} টাকা।`
             : `বস, আমি সাইকা বলছি। আপনার স্টোরে নতুন একটি অর্ডার এসেছে!`;
           setLiveToast(`🎉 ${alertMsg}`);
           setTimeout(() => setLiveToast(null), 9500);
-          if (proactiveVoiceAlert) {
-            speakText(alertMsg);
+          if (proactiveVoiceAlertRef.current && claimCrossTabAlert(`order:${newestId}`)) {
+            speakTextRef.current(alertMsg);
           }
-        }
-        prevOrderCountRef.current = currentTotal;
-
-        // Proactive Voice Alert if a critical problem occurs
-        const probCount = data.problems.length;
-        if (prevProblemCountRef.current !== null && probCount > prevProblemCountRef.current && data.problems[0]) {
-          const pMsg = `বস, আমি সাইকা। একটি জরুরি বিষয় লক্ষ্য করেছি: ${data.problems[0].title}`;
+        } else if (hasNewProblem) {
+          const pMsg = `বস, আমি সাইকা। একটি জরুরি বিষয় লক্ষ্য করেছি: ${topProbTitle}`;
           setLiveToast(`⚠️ ${pMsg}`);
           setTimeout(() => setLiveToast(null), 9500);
-          if (proactiveVoiceAlert) {
-            speakText(pMsg);
+          if (proactiveVoiceAlertRef.current && claimCrossTabAlert(`problem:${topProbTitle}`)) {
+            speakTextRef.current(pMsg);
           }
         }
-        prevProblemCountRef.current = probCount;
 
         // Populate initial greeting message in chat
         if (!greetedRef.current && data.voiceGreeting) {
@@ -652,9 +753,10 @@ export function SecrateAiAssistant() {
         }
       }
     } catch {} finally {
+      briefingInFlightRef.current = false;
       if (isInitial) setLoadingBriefing(false);
     }
-  }, [proactiveVoiceAlert, speakText]);
+  }, [claimCrossTabAlert]);
 
   useEffect(() => {
     fetchBriefing(true);
