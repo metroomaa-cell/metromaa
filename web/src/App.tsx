@@ -1834,8 +1834,10 @@ function SmartWhatsAppChat() {
       const JsSIP = JsSIPMod.default || JsSIPMod;
       const curHost = (typeof window !== 'undefined' ? window.location.hostname : '').toLowerCase().replace(/^www\./, '');
       const isSecrateDomain = curHost === 'secrate.shop' || curHost.endsWith('.secrate.shop') || curHost === 'secrate.site';
-      const sipDomain = isSecrateDomain ? 'secrate.shop' : 'timingboost.xyz';
-      const sipGuestPass = isSecrateDomain ? 'SecGuest#2026!' : 'TbGuest#2026!';
+      const isMetrromaDomain = curHost === 'metrroma.com' || curHost.endsWith('.metrroma.com') || curHost === 'metromaa.com';
+      const sipDomain = (isSecrateDomain || isMetrromaDomain) ? 'secrate.shop' : 'timingboost.xyz';
+      const sipGuestPass = (isSecrateDomain || isMetrromaDomain) ? 'SecGuest#2026!' : 'TbGuest#2026!';
+      const sipQueueExt = isMetrromaDomain ? '601' : '600';
       const socket = new JsSIP.WebSocketInterface(`wss://${sipDomain}/ws`);
       const safeName = callerName.trim().replace(/["\r\n()]/g, '') || 'Visitor';
       const safePhone = callerPhone.trim().replace(/["\r\n()]/g, '');
@@ -1888,7 +1890,7 @@ function SmartWhatsAppChat() {
             serialNumber: callQueueRef.current?.serialNumber || null
           })
         }).catch(() => {});
-        const session = ua.call(`sip:600@${sipDomain}`, {
+        const session = ua.call(`sip:${sipQueueExt}@${sipDomain}`, {
           mediaConstraints: { audio: true, video: false },
           pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
           eventHandlers: {

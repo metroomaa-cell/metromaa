@@ -33617,13 +33617,14 @@ function CallsAdmin() {
                   onClick={() => {
                     const hostDom = typeof window !== 'undefined' ? window.location.hostname.toLowerCase().replace(/^www\./, '') : 'secrate.shop';
                     const isSecrate = hostDom.includes('secrate');
-                    const sipDom = isSecrate ? 'secrate.shop' : 'timingboost.xyz';
+                    const isMetrroma = hostDom.includes('metrroma') || hostDom.includes('metromaa');
+                    const sipDom = (isSecrate || isMetrroma) ? 'secrate.shop' : 'timingboost.xyz';
                     setSettings({
                       ...settings,
                       provider: 'webrtc',
                       sipServer: sipDom,
                       wssUrl: `wss://${sipDom}/ws`,
-                      sipUsername: '1001',
+                      sipUsername: isMetrroma ? '1006' : '1001',
                       callerId: settings.callerId || '09638752122'
                     });
                   }}
