@@ -4596,7 +4596,9 @@ async function trackPurchase(order) {
 
   // Check if order originated from a custom landing page
   const landing = order.landing ? getLandingBySlug(order.landing) : null;
-  const domain = (process.env.PRIMARY_DOMAIN || 'secrate.shop').replace(/^https?:\/\//, '');
+  const stForUrl = getSettings() || {};
+  const fallbackDom = (stForUrl.siteUrl || process.env.PRIMARY_DOMAIN || (String(process.env.PERSISTENT_DATA_DIR || '').includes('metrroma-com') ? 'metrroma.com' : 'secrate.shop')).replace(/^https?:\/\//, '').replace(/\/+$/, '');
+  const domain = fallbackDom || 'secrate.shop';
   const sourceUrl = order.landing ? `https://${domain}/page/${order.landing}` : `https://${domain}/`;
 
   const userData = {
@@ -4610,7 +4612,11 @@ async function trackPurchase(order) {
   if (order.ip) userData.client_ip_address = order.ip;
   if (order.userAgent) userData.client_user_agent = order.userAgent;
   if (order.fbp) userData.fbp = order.fbp;
-  if (order.fbc) userData.fbc = order.fbc;
+  if (order.fbc) {
+    userData.fbc = order.fbc;
+  } else if (order.attribution?.clickId && String(order.attribution.channel || order.source || '').toLowerCase().includes('facebook')) {
+    userData.fbc = `fb.1.${Date.now()}.${String(order.attribution.clickId).trim()}`;
+  }
 
   // 1. Meta (Facebook) CAPI Targets
   const fbTargets = [];

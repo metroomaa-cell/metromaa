@@ -168,7 +168,8 @@ export const go = (path: string) => {
   };
   const curLandSlug = getLandingSlug(currentPath);
   const tarLandSlug = getLandingSlug(targetPath);
-  const isSameLandingFunnel = isCurrentLanding && isTargetLanding && curLandSlug && curLandSlug === tarLandSlug;
+  const isTargetThankYou = targetPath.includes('/thankyou');
+  const isSameLandingFunnel = isCurrentLanding && isTargetLanding && curLandSlug && (curLandSlug === tarLandSlug || isTargetThankYou);
 
   // Hard reload across security & tracking boundaries: Admin <-> Storefront <-> Different Landing Page
   // When moving inside the SAME landing funnel (/page/slug -> /page/slug/thankyou), keep the live pixel session intact!

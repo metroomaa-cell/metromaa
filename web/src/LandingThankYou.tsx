@@ -117,6 +117,9 @@ export function LandingThankYou({ slug }: { slug: string }) {
       .then((s) => {
         if (s.whatsapp) setStoreWa((prev) => prev || String(s.whatsapp).replace(/[^0-9]/g, ''));
         if (s.phone) setStorePhone((prev) => prev || s.phone);
+        if (s.fbPixelId && !(window as any).__LANDING_TRACKING__?.hasCustomTracking) {
+          initFB(String(s.fbPixelId).trim());
+        }
         const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
         if (host.includes('secrate')) setStoreBrand('Secrate');
         else if (host.includes('metrroma') || host.includes('metromaa')) setStoreBrand('Metrroma');
