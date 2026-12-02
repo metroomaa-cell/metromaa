@@ -2788,14 +2788,34 @@ function getMediaUsageMap() {
   return map;
 }
 
+function isAudioOrRecordingFilename(name) {
+  const f = String(name || '');
+  return /\.(mp3|wav|ogg|m4a|opus|aac|amr|flac)$/i.test(f) || /^(ai_rec_|rec_|voice_|call_|audio_|wa_audio|ptt_)/i.test(f);
+}
+
+function isMailOrDocAttachmentFilename(name) {
+  const f = String(name || '');
+  return /^att_/i.test(f) || /\.(pdf|doc|docx|xls|xlsx|csv|txt|zip|rar|eml|msg)$/i.test(f);
+}
+
+function isVisualMediaFilename(name) {
+  const f = String(name || '');
+  if (!f || f.startsWith('.')) return false;
+  if (isAudioOrRecordingFilename(f) || isMailOrDocAttachmentFilename(f)) return false;
+  return /\.(jpg|jpeg|png|webp|gif|svg|avif|ico|bmp|mp4|mov|m4v|webm)$/i.test(f);
+}
+
 app.get('/api/admin/media', adminAuth, requireRole('owner', 'manager'), (_q, res) => {
   try {
     const usageMap = getMediaUsageMap();
     const hashGroups = new Map();
-    const all = readdirSync(UPLOADS).filter((f) => !f.startsWith('.'));
-    const files = all.map((f) => {
+    const all = readdirSync(UPLOADS).filter((f) => isVisualMediaFilename(f));
+    const files = [];
+    for (const f of all) {
       const full = join(UPLOADS, f);
-      const st = statSync(full);
+      let st;
+      try { st = statSync(full); } catch { continue; }
+      if (!st.isFile()) continue;
       const url = '/uploads/' + f;
       const rawUsage = usageMap.get(url) || usageMap.get(f) || [];
       const usedIn = [];
@@ -2821,7 +2841,7 @@ app.get('/api/admin/media', adminAuth, requireRole('owner', 'manager'), (_q, res
         } catch {}
       }
 
-      return {
+      files.push({
         name: f,
         url,
         size: st.size,
@@ -2832,10 +2852,154 @@ app.get('/api/admin/media', adminAuth, requireRole('owner', 'manager'), (_q, res
         usedCount: usedIn.length,
         usedIn,
         isBroken: st.size === 0,
-      };
-    }).sort((a, b) => b.at - a.at);
+      });
+    }
+    files.sort((a, b) => b.at - a.at);
     res.json(files);
   } catch { res.json([]); }
+});
+
+// Dedicated Voice & Call Recordings Library (strictly separated from Visual Media Library)
+app.get('/api/admin/media/recordings', adminAuth, requireRole('owner', 'manager'), (_q, res) => {
+  try {
+    const callsList = getCalls() || [];
+    const callByFile = new Map();
+    for (const c of callsList) {
+      const rUrl = String(c.recordingUrl || '').trim();
+      if (!rUrl) continue;
+      const base = rUrl.split('/').pop();
+      if (base) callByFile.set(base, c);
+    }
+
+    const items = [];
+    const pushFromDir = (dirPath, urlPrefix, folderTag) => {
+      if (!existsSync(dirPath)) return;
+      for (const f of readdirSync(dirPath)) {
+        if (f.startsWith('.')) continue;
+        const full = join(dirPath, f);
+        let st;
+        try { st = statSync(full); } catch { continue; }
+        if (!st.isFile()) continue;
+        if (folderTag === 'root' && !isAudioOrRecordingFilename(f)) continue;
+        if (folderTag === 'wa-inbox' && !/\.(mp3|wav|ogg|m4a|opus|aac|amr|flac)$/i.test(f)) continue;
+        const linkedCall = callByFile.get(f) || null;
+        const isAi = /^ai_rec_/i.test(f) || Boolean(linkedCall?.isAiCall || linkedCall?.agentName === 'Saika AI');
+        items.push({
+          name: f,
+          folder: folderTag,
+          url: urlPrefix + f,
+          size: st.size,
+          at: st.mtimeMs,
+          isAi,
+          callId: linkedCall?.id || '',
+          customerName: linkedCall?.customerName || linkedCall?.visitorName || '',
+          customerPhone: linkedCall?.phone || linkedCall?.customerPhone || '',
+          duration: linkedCall?.duration || 0,
+          direction: linkedCall?.direction || (isAi ? 'ai_call' : 'call'),
+        });
+      }
+    };
+
+    pushFromDir(join(UPLOADS, 'recordings'), '/uploads/recordings/', 'recordings');
+    pushFromDir(UPLOADS, '/uploads/', 'root');
+    pushFromDir(join(UPLOADS, 'wa-inbox'), '/uploads/wa-inbox/', 'wa-inbox');
+
+    items.sort((a, b) => b.at - a.at);
+    res.json(items);
+  } catch { res.json([]); }
+});
+
+function deleteRecordingFile(name, folder = 'recordings') {
+  const clean = String(name || '').trim();
+  if (!/^[\w.\-]+$/.test(clean) || clean.includes('..')) return false;
+  const targets = folder === 'wa-inbox'
+    ? [join(UPLOADS, 'wa-inbox', clean)]
+    : folder === 'root'
+      ? [join(UPLOADS, clean)]
+      : [join(UPLOADS, 'recordings', clean), join(UPLOADS, clean)];
+  for (const p of targets) {
+    if (existsSync(p)) {
+      try { unlinkSync(p); return true; } catch {}
+    }
+  }
+  return false;
+}
+
+app.delete('/api/admin/media/recordings/:name', adminAuth, requireRole('owner', 'manager'), (req, res) => {
+  const folder = String(req.query.folder || 'recordings');
+  if (deleteRecordingFile(req.params.name, folder)) res.json({ ok: true });
+  else res.status(404).json({ error: 'not found' });
+});
+
+app.post('/api/admin/media/recordings/bulk-delete', adminAuth, requireRole('owner', 'manager'), (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  let deleted = 0;
+  for (const it of items) {
+    const name = typeof it === 'string' ? it : it?.name;
+    const folder = typeof it === 'string' ? 'recordings' : (it?.folder || 'recordings');
+    if (deleteRecordingFile(name, folder)) deleted++;
+  }
+  res.json({ ok: true, deleted });
+});
+
+// Dedicated Email & Other Attachments Library (keeps att_* & non-image files out of Media Library)
+app.get('/api/admin/media/attachments', adminAuth, requireRole('owner', 'manager'), (_q, res) => {
+  try {
+    const items = [];
+    const scan = (dirPath, urlPrefix, folderTag, onlyMatching) => {
+      if (!existsSync(dirPath)) return;
+      for (const f of readdirSync(dirPath)) {
+        if (f.startsWith('.')) continue;
+        const full = join(dirPath, f);
+        let st;
+        try { st = statSync(full); } catch { continue; }
+        if (!st.isFile()) continue;
+        if (onlyMatching && (isVisualMediaFilename(f) || isAudioOrRecordingFilename(f))) continue;
+        items.push({
+          name: f,
+          folder: folderTag,
+          url: urlPrefix + f,
+          size: st.size,
+          at: st.mtimeMs,
+        });
+      }
+    };
+    scan(join(UPLOADS, 'mail_attachments'), '/uploads/mail_attachments/', 'mail_attachments', false);
+    scan(UPLOADS, '/uploads/', 'root', true);
+    items.sort((a, b) => b.at - a.at);
+    res.json(items);
+  } catch { res.json([]); }
+});
+
+function deleteAttachmentFile(name, folder = 'mail_attachments') {
+  const clean = String(name || '').trim();
+  if (!/^[\w.\-]+$/.test(clean) || clean.includes('..')) return false;
+  const targets = folder === 'root'
+    ? [join(UPLOADS, clean)]
+    : [join(UPLOADS, 'mail_attachments', clean), join(UPLOADS, clean)];
+  for (const p of targets) {
+    if (existsSync(p)) {
+      try { unlinkSync(p); return true; } catch {}
+    }
+  }
+  return false;
+}
+
+app.delete('/api/admin/media/attachments/:name', adminAuth, requireRole('owner', 'manager'), (req, res) => {
+  const folder = String(req.query.folder || 'mail_attachments');
+  if (deleteAttachmentFile(req.params.name, folder)) res.json({ ok: true });
+  else res.status(404).json({ error: 'not found' });
+});
+
+app.post('/api/admin/media/attachments/bulk-delete', adminAuth, requireRole('owner', 'manager'), (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  let deleted = 0;
+  for (const it of items) {
+    const name = typeof it === 'string' ? it : it?.name;
+    const folder = typeof it === 'string' ? 'mail_attachments' : (it?.folder || 'mail_attachments');
+    if (deleteAttachmentFile(name, folder)) deleted++;
+  }
+  res.json({ ok: true, deleted });
 });
 
 app.delete('/api/admin/media/:name', adminAuth, requireRole('owner', 'manager'), (req, res) => {
@@ -2860,9 +3024,12 @@ app.post('/api/admin/media/clean-duplicates', adminAuth, requireRole('owner', 'm
   try {
     const usageMap = getMediaUsageMap();
     const hashGroups = new Map();
-    const all = readdirSync(UPLOADS).filter((f) => !f.startsWith('.'));
+    const all = readdirSync(UPLOADS).filter((f) => isVisualMediaFilename(f));
     let deleted = 0;
-    const sorted = all.map((f) => ({ f, st: statSync(join(UPLOADS, f)) })).sort((a, b) => a.st.mtimeMs - b.st.mtimeMs);
+    const sorted = all
+      .map((f) => { try { const st = statSync(join(UPLOADS, f)); return st.isFile() ? { f, st } : null; } catch { return null; } })
+      .filter(Boolean)
+      .sort((a, b) => a.st.mtimeMs - b.st.mtimeMs);
     for (const { f, st } of sorted) {
       if (st.size === 0) continue;
       try {
@@ -2885,12 +3052,12 @@ app.post('/api/admin/media/clean-duplicates', adminAuth, requireRole('owner', 'm
 
 app.post('/api/admin/media/clean-broken', adminAuth, requireRole('owner', 'manager'), (_q, res) => {
   try {
-    const all = readdirSync(UPLOADS).filter((f) => !f.startsWith('.'));
+    const all = readdirSync(UPLOADS).filter((f) => isVisualMediaFilename(f));
     let deleted = 0;
     for (const f of all) {
       try {
         const st = statSync(join(UPLOADS, f));
-        if (st.size === 0) { removeUploadedFile(f); deleted++; }
+        if (st.isFile() && st.size === 0) { removeUploadedFile(f); deleted++; }
       } catch {}
     }
     res.json({ ok: true, deleted });

@@ -34022,11 +34022,16 @@ function CallsAdmin() {
 
 
 function MediaAdmin() {
+  const [section, setSection] = useState<'media' | 'recordings' | 'attachments'>('media');
   const [list, setList] = useState<any[]>([]);
+  const [recordings, setRecordings] = useState<any[]>([]);
+  const [attachments, setAttachments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'used' | 'unused' | 'duplicate' | 'broken'>('all');
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [recSelected, setRecSelected] = useState<Record<string, boolean>>({});
+  const [attSelected, setAttSelected] = useState<Record<string, boolean>>({});
   const [inspecting, setInspecting] = useState<any | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState('');
@@ -34036,10 +34041,15 @@ function MediaAdmin() {
 
   const load = () => {
     setLoading(true);
-    return aFetch('/admin/media')
-      .then((r) => r.json())
-      .then((d) => {
-        setList(Array.isArray(d) ? d : []);
+    return Promise.all([
+      aFetch('/admin/media').then((r) => r.json()).catch(() => []),
+      aFetch('/admin/media/recordings').then((r) => r.json()).catch(() => []),
+      aFetch('/admin/media/attachments').then((r) => r.json()).catch(() => []),
+    ])
+      .then(([m, rec, att]) => {
+        setList(Array.isArray(m) ? m : []);
+        setRecordings(Array.isArray(rec) ? rec : []);
+        setAttachments(Array.isArray(att) ? att : []);
         setLoading(false);
       })
       .catch(() => setLoading(false));
@@ -34120,8 +34130,48 @@ function MediaAdmin() {
     setTimeout(() => setMsg(''), 2500);
   };
 
+  const delRecording = async (rec: any) => {
+    if (!confirm(`Delete recording "${rec.name}" permanently?`)) return;
+    await aFetch('/admin/media/recordings/' + encodeURIComponent(rec.name) + '?folder=' + encodeURIComponent(rec.folder || 'recordings'), { method: 'DELETE' });
+    load();
+    setMsg('Recording deleted ✓');
+    setTimeout(() => setMsg(''), 2200);
+  };
+
+  const deleteSelectedRecordings = async () => {
+    const items = recordings.filter((r) => recSelected[`${r.folder}:${r.name}`]).map((r) => ({ name: r.name, folder: r.folder }));
+    if (!items.length) return;
+    if (!confirm(`Permanently delete ${items.length} selected voice/call recordings?`)) return;
+    await aFetch('/admin/media/recordings/bulk-delete', { method: 'POST', body: JSON.stringify({ items }) });
+    setRecSelected({});
+    load();
+    setMsg(`Deleted ${items.length} recordings ✓`);
+    setTimeout(() => setMsg(''), 2500);
+  };
+
+  const delAttachment = async (att: any) => {
+    if (!confirm(`Delete file "${att.name}" permanently?`)) return;
+    await aFetch('/admin/media/attachments/' + encodeURIComponent(att.name) + '?folder=' + encodeURIComponent(att.folder || 'mail_attachments'), { method: 'DELETE' });
+    load();
+    setMsg('File deleted ✓');
+    setTimeout(() => setMsg(''), 2200);
+  };
+
+  const deleteSelectedAttachments = async () => {
+    const items = attachments.filter((a) => attSelected[`${a.folder}:${a.name}`]).map((a) => ({ name: a.name, folder: a.folder }));
+    if (!items.length) return;
+    if (!confirm(`Permanently delete ${items.length} selected mail/other files?`)) return;
+    await aFetch('/admin/media/attachments/bulk-delete', { method: 'POST', body: JSON.stringify({ items }) });
+    setAttSelected({});
+    load();
+    setMsg(`Deleted ${items.length} files ✓`);
+    setTimeout(() => setMsg(''), 2500);
+  };
+
   // Stats calculation
   const totalBytes = useMemo(() => list.reduce((s, m) => s + (m.size || 0), 0), [list]);
+  const recBytes = useMemo(() => recordings.reduce((s, m) => s + (m.size || 0), 0), [recordings]);
+  const attBytes = useMemo(() => attachments.reduce((s, m) => s + (m.size || 0), 0), [attachments]);
   const usedCount = useMemo(() => list.filter((m) => m.usedCount > 0).length, [list]);
   const unusedCount = useMemo(() => list.filter((m) => !m.usedCount && !m.isBroken).length, [list]);
   const dupCount = useMemo(() => list.filter((m) => m.isDuplicate).length, [list]);
@@ -34144,6 +34194,22 @@ function MediaAdmin() {
     });
   }, [list, filter, q]);
 
+  const shownRecordings = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    if (!query) return recordings;
+    return recordings.filter((r) =>
+      String(r.name || '').toLowerCase().includes(query) ||
+      String(r.customerName || '').toLowerCase().includes(query) ||
+      String(r.customerPhone || '').toLowerCase().includes(query)
+    );
+  }, [recordings, q]);
+
+  const shownAttachments = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    if (!query) return attachments;
+    return attachments.filter((a) => String(a.name || '').toLowerCase().includes(query));
+  }, [attachments, q]);
+
   const selectedCount = Object.keys(selected).filter((k) => selected[k]).length;
   const allChecked = shown.length > 0 && shown.every((m) => selected[m.name]);
   const toggleAll = () => {
@@ -34153,6 +34219,24 @@ function MediaAdmin() {
     setSelected(next);
   };
 
+  const recSelectedCount = Object.keys(recSelected).filter((k) => recSelected[k]).length;
+  const allRecChecked = shownRecordings.length > 0 && shownRecordings.every((r) => recSelected[`${r.folder}:${r.name}`]);
+  const toggleAllRec = () => {
+    const next = { ...recSelected };
+    if (allRecChecked) shownRecordings.forEach((r) => delete next[`${r.folder}:${r.name}`]);
+    else shownRecordings.forEach((r) => { next[`${r.folder}:${r.name}`] = true; });
+    setRecSelected(next);
+  };
+
+  const attSelectedCount = Object.keys(attSelected).filter((k) => attSelected[k]).length;
+  const allAttChecked = shownAttachments.length > 0 && shownAttachments.every((a) => attSelected[`${a.folder}:${a.name}`]);
+  const toggleAllAtt = () => {
+    const next = { ...attSelected };
+    if (allAttChecked) shownAttachments.forEach((a) => delete next[`${a.folder}:${a.name}`]);
+    else shownAttachments.forEach((a) => { next[`${a.folder}:${a.name}`] = true; });
+    setAttSelected(next);
+  };
+
   return (
     <>
       <div className="sa-top">
@@ -34160,22 +34244,60 @@ function MediaAdmin() {
         <div className="sa-toprow">
           <input
             className="sa-search"
-            placeholder="Search filenames or used products…"
+            placeholder={
+              section === 'recordings'
+                ? t('Search voice/call recordings, phone, customer…', 'ভয়েস/কল রেকর্ড, ফোন বা কাস্টমার খুঁজুন…')
+                : section === 'attachments'
+                  ? t('Search email & other files…', 'ইমেইল বা অন্যান্য ফাইল খুঁজুন…')
+                  : t('Search filenames or used products…', 'ছবির নাম বা প্রোডাক্ট খুঁজুন…')
+            }
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
-          <button className="sa-btn" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-            {uploading ? t('Uploading…', 'আপলোড হচ্ছে…') : t('Upload Images', 'ছবি আপলোড করুন')}
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            hidden
-            onChange={(e) => { if (e.target.files) handleFiles(e.target.files); }}
-          />
+          {section === 'media' && (
+            <>
+              <button className="sa-btn" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                {uploading ? t('Uploading…', 'আপলোড হচ্ছে…') : t('Upload Images', 'ছবি আপলোড করুন')}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => { if (e.target.files) handleFiles(e.target.files); }}
+              />
+            </>
+          )}
         </div>
+      </div>
+
+      {/* Dedicated Folder Switcher: Clean Store Media vs Voice/Call Recordings vs Mail Attachments */}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+        <button
+          className={section === 'media' ? 'sa-btn' : 'sa-btn ghost'}
+          onClick={() => setSection('media')}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+        >
+          <span>🖼️ {t('Store Media & Images', 'স্টোর ছবি ও মিডিয়া')}</span>
+          <span style={{ fontSize: 11, opacity: 0.85, padding: '1px 7px', borderRadius: 999, background: 'rgba(255,255,255,0.14)' }}>{list.length}</span>
+        </button>
+        <button
+          className={section === 'recordings' ? 'sa-btn' : 'sa-btn ghost'}
+          onClick={() => setSection('recordings')}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+        >
+          <span>🎙️ {t('Voice & Call Recordings', 'ভয়েস ও কল রেকর্ড')}</span>
+          <span style={{ fontSize: 11, opacity: 0.85, padding: '1px 7px', borderRadius: 999, background: 'rgba(139,92,246,0.28)' }}>{recordings.length}</span>
+        </button>
+        <button
+          className={section === 'attachments' ? 'sa-btn' : 'sa-btn ghost'}
+          onClick={() => setSection('attachments')}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+        >
+          <span>📎 {t('Mail & Other Files', 'ইমেইল ও অন্যান্য ফাইল')}</span>
+          <span style={{ fontSize: 11, opacity: 0.85, padding: '1px 7px', borderRadius: 999, background: 'rgba(245,158,11,0.24)' }}>{attachments.length}</span>
+        </button>
       </div>
 
       {msg && (
@@ -34183,6 +34305,158 @@ function MediaAdmin() {
           {msg}
         </div>
       )}
+
+      {section === 'recordings' ? (
+        <div>
+          <div className="media-top-stats" style={{ marginBottom: 14 }}>
+            <span className="media-stat-chip">🎙️ {t('Total Recordings', 'মোট রেকর্ড')} <b>{recordings.length}</b></span>
+            <span className="media-stat-chip">💾 {t('Storage Used', 'জায়গা নিয়েছে')} <b>{kb(recBytes)}</b></span>
+            <span className="media-stat-chip">📁 {t('Folder', 'ফোল্ডার')} <b>/uploads/recordings/</b></span>
+          </div>
+
+          <div className="sa-toolbar" style={{ marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <button className="sa-btn ghost sa-mini" onClick={toggleAllRec}>
+                {allRecChecked ? t('Unselect All', 'সব আনসিলেক্ট') : t('Select All', 'সব সিলেক্ট করুন')} ({shownRecordings.length})
+              </button>
+            </div>
+            {recSelectedCount > 0 && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <span className="dim small">{recSelectedCount} selected</span>
+                <button className="sa-btn ghost sa-mini danger" onClick={deleteSelectedRecordings}>
+                  🗑️ {t('Delete Selected', 'সিলেক্টেড ডিলিট')}
+                </button>
+                <button className="sa-btn ghost sa-mini" onClick={() => setRecSelected({})}>{adminTranslate("Clear")}</button>
+              </div>
+            )}
+          </div>
+
+          {loading ? (
+            <div className="sa-empty">{t('Loading recordings…', 'কল ও ভয়েস রেকর্ড লোড হচ্ছে…')}</div>
+          ) : shownRecordings.length === 0 ? (
+            <div className="sa-card"><div className="sa-empty">{t('No voice or call recordings found.', 'কোনো ভয়েস বা কল রেকর্ড পাওয়া যায়নি।')}</div></div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {shownRecordings.map((r) => {
+                const k = `${r.folder}:${r.name}`;
+                const isSel = !!recSelected[k];
+                return (
+                  <div
+                    key={k}
+                    className="sa-card"
+                    style={{
+                      padding: '12px 16px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 14,
+                      flexWrap: 'wrap',
+                      borderColor: isSel ? 'rgba(139,92,246,0.6)' : undefined,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSel}
+                      onChange={(e) => setRecSelected((prev) => ({ ...prev, [k]: e.target.checked }))}
+                    />
+                    <div style={{ minWidth: 210, flex: '1 1 220px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: r.isAi ? 'rgba(139,92,246,0.22)' : 'rgba(16,185,129,0.2)', color: r.isAi ? '#c4b5fd' : '#6ee7b7' }}>
+                          {r.isAi ? '🤖 AI Call' : (r.folder === 'wa-inbox' ? '💬 WA Voice' : '📞 Human Call')}
+                        </span>
+                        {r.customerName && <strong style={{ fontSize: 13.5 }}>{r.customerName}</strong>}
+                        {r.customerPhone && <span className="dim small">{r.customerPhone}</span>}
+                      </div>
+                      <div className="mono dim" style={{ fontSize: 11.5, marginTop: 4, wordBreak: 'break-all' }}>{r.name}</div>
+                      <div className="dim" style={{ fontSize: 11.5, marginTop: 2 }}>
+                        {kb(r.size)} · {new Date(r.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
+                      </div>
+                    </div>
+                    <audio controls preload="none" src={r.url} style={{ height: 36, minWidth: 250, flex: '1 1 260px' }} />
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                      <a href={r.url} download={r.name} className="sa-link" style={{ textDecoration: 'none' }}>{t('Download', 'ডাউনলোড')}</a>
+                      <button className="sa-link" onClick={() => copy(r.url)}>{adminTranslate("Copy")}</button>
+                      <button className="sa-link danger" onClick={() => delRecording(r)}>{adminTranslate("Delete")}</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : section === 'attachments' ? (
+        <div>
+          <div className="media-top-stats" style={{ marginBottom: 14 }}>
+            <span className="media-stat-chip">📎 {t('Mail & Other Files', 'ইমেইল ও অন্যান্য ফাইল')} <b>{attachments.length}</b></span>
+            <span className="media-stat-chip">💾 {t('Storage Used', 'জায়গা নিয়েছে')} <b>{kb(attBytes)}</b></span>
+            <span className="media-stat-chip">📁 {t('Separated from Store Images', 'স্টোর ছবি থেকে সম্পূর্ণ আলাদা')}</span>
+          </div>
+
+          <div className="sa-toolbar" style={{ marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <button className="sa-btn ghost sa-mini" onClick={toggleAllAtt}>
+                {allAttChecked ? t('Unselect All', 'সব আনসিলেক্ট') : t('Select All', 'সব সিলেক্ট করুন')} ({shownAttachments.length})
+              </button>
+            </div>
+            {attSelectedCount > 0 && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <span className="dim small">{attSelectedCount} selected</span>
+                <button className="sa-btn ghost sa-mini danger" onClick={deleteSelectedAttachments}>
+                  🗑️ {t('Delete Selected', 'সিলেক্টেড ডিলিট')}
+                </button>
+                <button className="sa-btn ghost sa-mini" onClick={() => setAttSelected({})}>{adminTranslate("Clear")}</button>
+              </div>
+            )}
+          </div>
+
+          {loading ? (
+            <div className="sa-empty">{t('Loading files…', 'ফাইল লোড হচ্ছে…')}</div>
+          ) : shownAttachments.length === 0 ? (
+            <div className="sa-card"><div className="sa-empty">{t('No mail or system attachment files found.', 'কোনো ইমেইল বা অতিরিক্ত ফাইল নেই।')}</div></div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {shownAttachments.map((a) => {
+                const k = `${a.folder}:${a.name}`;
+                const isSel = !!attSelected[k];
+                return (
+                  <div
+                    key={k}
+                    className="sa-card"
+                    style={{
+                      padding: '10px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                      borderColor: isSel ? 'rgba(245,158,11,0.55)' : undefined,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 220, flex: 1 }}>
+                      <input
+                        type="checkbox"
+                        checked={isSel}
+                        onChange={(e) => setAttSelected((prev) => ({ ...prev, [k]: e.target.checked }))}
+                      />
+                      <div>
+                        <div className="mono" style={{ fontSize: 12.5, wordBreak: 'break-all' }}>📎 {a.name}</div>
+                        <div className="dim" style={{ fontSize: 11.5 }}>
+                          {kb(a.size)} · {a.folder === 'mail_attachments' ? '/uploads/mail_attachments/' : '/uploads/'} · {new Date(a.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                      <a href={a.url} download={a.name} className="sa-link" style={{ textDecoration: 'none' }}>{t('Download', 'ডাউনলোড')}</a>
+                      <button className="sa-link" onClick={() => copy(a.url)}>{adminTranslate("Copy")}</button>
+                      <button className="sa-link danger" onClick={() => delAttachment(a)}>{adminTranslate("Delete")}</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* Top summary stats & bulk clean buttons */}
       <div className="media-top-stats">
@@ -34404,6 +34678,8 @@ function MediaAdmin() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </>
   );

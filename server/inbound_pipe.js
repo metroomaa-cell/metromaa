@@ -34,16 +34,17 @@ async function main() {
     const attachments = [];
     if (Array.isArray(parsed.attachments)) {
       try {
-        if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        const MAIL_ATT_DIR = path.join(UPLOADS_DIR, 'mail_attachments');
+        if (!fs.existsSync(MAIL_ATT_DIR)) fs.mkdirSync(MAIL_ATT_DIR, { recursive: true });
         for (const att of parsed.attachments) {
           const safeName = 'att_' + Date.now() + '_' + (att.filename || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
-          const diskPath = path.join(UPLOADS_DIR, safeName);
+          const diskPath = path.join(MAIL_ATT_DIR, safeName);
           fs.writeFileSync(diskPath, att.content);
           attachments.push({
             name: att.filename || safeName,
             filename: att.filename || safeName,
             path: diskPath,
-            url: '/uploads/' + safeName,
+            url: '/uploads/mail_attachments/' + safeName,
             size: att.size || att.content.length,
             contentType: att.contentType
           });
