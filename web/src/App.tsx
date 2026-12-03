@@ -939,7 +939,7 @@ function SmartWhatsAppChat() {
   const route = useRoute();
   const cartCtx = useCart();
   const language = useStoreLanguage();
-  const [num, setNum] = useState('');
+  const [num, setNum] = useState(() => getCachedSettings()?.whatsapp || getCachedSettings()?.phone || '');
   const [brand, setBrand] = useState(() => resolveBrandName(getCachedSettings()?.storeName));
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
@@ -971,6 +971,10 @@ function SmartWhatsAppChat() {
 
   // Unified Luxury Concierge Hub State (AI Chat + Voice Call + Order Tracker + Callback)
   const [conciergeLang, setConciergeLang] = useState<'bn' | 'en'>('bn');
+  const isBn = conciergeLang === 'bn';
+  const clean = num.replace(/[^0-9]/g, '');
+  const startAiVisitorCallRef = useRef<(() => void) | null>(null);
+  const startLiveCallRef = useRef<((isTransfer?: any) => void) | null>(null);
   const [hubTab, setHubTab] = useState<'chat' | 'call' | 'track' | 'whatsapp'>('chat');
   const [showMiniHint, setShowMiniHint] = useState(false);
   const [visitorId] = useState(() => {
@@ -1295,7 +1299,7 @@ function SmartWhatsAppChat() {
           } else {
             setCallErr(isBn ? '⚠️ AI সংযোগ পাওয়া যায়নি — সরাসরি অ্যাডমিন প্যানেলে কল করা হচ্ছে...' : '⚠️ AI unavailable — connecting directly to Admin Panel...');
             setTimeout(() => {
-              startLiveCall();
+              startLiveCallRef.current?.();
             }, 600);
           }
         } else if (st === 'ended') {
@@ -1331,7 +1335,7 @@ function SmartWhatsAppChat() {
         setTimeout(() => {
           setCallState('connecting');
           stopAiVisitorCall();
-          startLiveCall(true);
+          startLiveCallRef.current?.(true);
         }, 900);
       },
       onVolume: (lvl) => setAiVol(lvl)
@@ -1355,14 +1359,14 @@ function SmartWhatsAppChat() {
           try { client.hangup(); } catch (_) {}
           aiLiveRef.current = null;
           setAiCallStatus('idle');
-          startLiveCall();
+          startLiveCallRef.current?.();
           return;
         }
       } else if (!canUseAiCall) {
         try { client.hangup(); } catch (_) {}
         aiLiveRef.current = null;
         setAiCallStatus('idle');
-        startLiveCall();
+        startLiveCallRef.current?.();
         return;
       }
     } catch (_) {
@@ -1370,7 +1374,7 @@ function SmartWhatsAppChat() {
         try { client.hangup(); } catch (_) {}
         aiLiveRef.current = null;
         setAiCallStatus('idle');
-        startLiveCall();
+        startLiveCallRef.current?.();
         return;
       }
     }
@@ -1397,6 +1401,7 @@ function SmartWhatsAppChat() {
       ...pageCtx
     });
   };
+  startAiVisitorCallRef.current = startAiVisitorCall;
 
   const sendAiVisitorTurn = () => {
     const txt = aiTextInput.trim();
@@ -1700,7 +1705,7 @@ function SmartWhatsAppChat() {
       setCallErr('');
       setShowTooltip(false);
       setChatyOpen(false);
-      startAiVisitorCall();
+      startAiVisitorCallRef.current?.();
     };
     window.addEventListener('open-saika-ai-call', onOpenSaika);
     const onGlobalTelClick = (e: MouseEvent) => {
@@ -1987,6 +1992,7 @@ function SmartWhatsAppChat() {
       setCallState('error');
     }
   };
+  startLiveCallRef.current = startLiveCall;
 
   useEffect(() => {
     getSettings().then((s) => {
@@ -2010,9 +2016,7 @@ function SmartWhatsAppChat() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [open]);
 
-  if (!num) return null;
-  const clean = num.replace(/[^0-9]/g, '');
-  const isBn = conciergeLang === 'bn';
+  if (!num && !open) return null;
 
   const defaultMsg = isBn 
     ? `আসসালামু আলাইকুম ${brand}, আমার একটি জিজ্ঞাসা আছে।`
