@@ -2508,6 +2508,12 @@ export function ProductPage({ slug }: { slug: string }) {
     return () => removeEventListener('scroll', h);
   }, [slug]);
 
+  useEffect(() => {
+    const active = Boolean(showBar && p && !p.soldOut);
+    document.body.classList.toggle('has-pdp-sticky-bar', active);
+    return () => { document.body.classList.remove('has-pdp-sticky-bar'); };
+  }, [showBar, p?.soldOut]);
+
   if (err) return <div className="page"><div className="wrap"><p className="empty">Product not found.</p></div></div>;
   if (!p) return (
     <div className="page">
