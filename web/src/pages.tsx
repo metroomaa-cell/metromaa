@@ -7,6 +7,7 @@ import { BD_GEO } from './bd-geo';
 import { ecView, ecBeginCheckout, ecPurchase, dl, pushUserData } from './analytics';
 import { WhatsAppIcon } from './icons';
 import { tr, useStoreLanguage } from './language';
+import { ExpressOrderSheet } from './ExpressOrderSheet';
 
 function getStoreBrand(): string {
   if (typeof window !== 'undefined') {
@@ -2370,6 +2371,9 @@ export function ProductPage({ slug }: { slug: string }) {
   };
   const [activeAcc, setActiveAcc] = useState<string>('');
   const [pdpTab, setPdpTab] = useState<'desc' | 'specs' | 'size' | 'delivery' | 'care'>('desc');
+  const [openAcc, setOpenAcc] = useState<'desc' | 'delivery' | 'guarantee' | 'size' | null>('desc');
+  const [expressOpen, setExpressOpen] = useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
   const [galleryTouchStart, setGalleryTouchStart] = useState<number | null>(null);
   const [waNum, setWaNum] = useState('');
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -2397,8 +2401,11 @@ export function ProductPage({ slug }: { slug: string }) {
 
   const scrollToTab = (tab: 'desc' | 'specs' | 'size' | 'delivery' | 'care') => {
     setPdpTab(tab);
+    if (tab === 'size') setOpenAcc('size');
+    else if (tab === 'delivery') setOpenAcc('delivery');
+    else setOpenAcc('desc');
     if (detailsSectionRef.current) {
-      detailsSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      detailsSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   };
 
@@ -2603,6 +2610,7 @@ export function ProductPage({ slug }: { slug: string }) {
           <div>
             <div
               className="pimg"
+              onClick={() => setZoomOpen(true)}
               onTouchStart={(e) => setGalleryTouchStart(e.touches[0].clientX)}
               onTouchEnd={(e) => {
                 if (galleryTouchStart === null || gallery.length <= 1) return;
@@ -2614,11 +2622,11 @@ export function ProductPage({ slug }: { slug: string }) {
                 }
                 setGalleryTouchStart(null);
               }}
-              style={{ overflow: 'hidden', border: '1px solid rgba(180, 142, 76, 0.22)', background: 'radial-gradient(circle at center, #FFFFFF 65%, #F8F5EE 100%)', borderRadius: 16, position: 'relative', touchAction: 'pan-y', boxShadow: 'inset 0 0 28px rgba(180, 142, 76, 0.03)' }}
+              style={{ overflow: 'hidden', border: '1px solid rgba(180, 142, 76, 0.22)', background: 'radial-gradient(circle at center, #FFFFFF 65%, #F8F5EE 100%)', borderRadius: 16, position: 'relative', touchAction: 'pan-y', cursor: 'zoom-in', boxShadow: 'inset 0 0 28px rgba(180, 142, 76, 0.03)' }}
             >
               <img ref={pimgRef} key={gi} className="pdimg-fade" src={gallery[gi] || p.image} alt={p.name} onError={(e: any) => { e.currentTarget.style.display = 'none'; e.currentTarget.parentElement?.classList.add('image-unavailable'); }} />
 
-              {/* Overlaid Badges on Image */}
+              {/* Clean Sale Badge (Top-Left) */}
               {onSale && (
                 <div
                   style={{
@@ -2637,33 +2645,42 @@ export function ProductPage({ slug }: { slug: string }) {
                     zIndex: 4,
                   }}
                 >
-                  -{salePercent}% OFF
+                  -{salePercent}%
                 </div>
               )}
 
-              <div
+              {/* Minimal Floating Heart Wishlist Icon (Top-Right of Photo — zero clutter in CTA row!) */}
+              <button
+                type="button"
+                aria-label={isSaved(p.id) ? 'Remove from Wishlist' : 'Save to Wishlist'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleWishlist(p);
+                }}
                 style={{
                   position: 'absolute',
-                  top: 14,
-                  right: 14,
+                  top: 12,
+                  right: 12,
+                  width: 38,
+                  height: 38,
+                  borderRadius: '50%',
                   background: 'rgba(255, 255, 255, 0.92)',
                   backdropFilter: 'blur(8px)',
-                  border: '1px solid rgba(180, 142, 76, 0.35)',
-                  color: '#9A7030',
-                  fontSize: 10,
-                  fontWeight: 700,
-                  letterSpacing: '0.08em',
-                  padding: '4px 11px',
-                  borderRadius: 20,
-                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.06)',
-                  zIndex: 4,
+                  border: isSaved(p.id) ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid rgba(180, 142, 76, 0.3)',
+                  color: isSaved(p.id) ? '#ef4444' : '#1f3147',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 5,
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 14px rgba(0, 0, 0, 0.09)',
+                  zIndex: 5,
+                  transition: 'transform 0.18s ease',
                 }}
               >
-                <span>✦</span> 100% ORIGINAL
-              </div>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill={isSaved(p.id) ? '#ef4444' : 'none'} stroke={isSaved(p.id) ? '#ef4444' : 'currentColor'} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+                </svg>
+              </button>
 
               {/* Prev / Next Floating Arrows on Main Image */}
               {gallery.length > 1 && (
@@ -2809,91 +2826,66 @@ export function ProductPage({ slug }: { slug: string }) {
             )}
           </div>
 
-          {/* Right: Info, Price, Actions & Guarantees */}
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-              <span className="pc-eyebrow" style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '2.5px', color: '#9a7030', textTransform: 'uppercase' }}>
-                {p.category ? p.category.replace(/-/g, ' ').toUpperCase() : (getStoreBrand() + ' LUXURY')}
+          {/* Right: Clean Minimal Luxury Info, Price, 2-Step Actions & 3-Line Accordion */}
+          <div className="pdp-clean-right">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+              <span className="pc-eyebrow" style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '2.2px', color: '#9a7030', textTransform: 'uppercase' }}>
+                {p.category ? p.category.replace(/-/g, ' ').toUpperCase() : getStoreBrand()}
               </span>
-              <span style={{ fontSize: 10, color: '#9a7030', fontWeight: 700, background: 'rgba(180, 142, 76, 0.1)', border: '1px solid rgba(180, 142, 76, 0.28)', padding: '2px 8px', borderRadius: 12, letterSpacing: '0.06em' }}>
-                ✓ DIRECT IMPORT
+              <span style={{ color: p.soldOut ? '#dc2626' : '#15803d', fontSize: 11, fontWeight: 700, letterSpacing: '0.03em' }}>
+                {p.soldOut
+                  ? (language === 'bn' ? '● স্টক শেষ' : '● Sold Out')
+                  : (language === 'bn' ? '● স্টকে আছে' : '● In Stock')}
               </span>
             </div>
 
-            <h1 className="serif" style={{ fontSize: 'clamp(24px, 2.8vw, 36px)', fontWeight: 600, color: '#111A24', margin: '4px 0 12px', lineHeight: 1.25 }}>
+            <h1 className="serif" style={{ fontSize: 'clamp(22px, 2.7vw, 34px)', fontWeight: 600, color: '#111A24', margin: '0 0 10px', lineHeight: 1.24 }}>
               {p.name}
             </h1>
 
-            {/* Social Proof Reviews & Live Stock Status */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ color: '#c59b27', fontSize: 13, letterSpacing: '1px' }}>★★★★★</span>
-                <span style={{ fontSize: 13, fontWeight: 700, color: '#1f3147' }}>
-                  {revData.avg > 0 ? revData.avg.toFixed(1) : '4.9'}
-                </span>
-                <span style={{ fontSize: 12, color: '#6b645c' }}>
-                  ({revData.count > 0 ? revData.count : '38'} {tr('Customer Reviews', language)})
-                </span>
-              </div>
-              <span style={{ color: '#d1d5db' }}>|</span>
-              <span style={{ color: p.soldOut ? '#dc2626' : '#15803d', fontSize: 11, fontWeight: 700, background: p.soldOut ? 'rgba(220,38,38,0.08)' : 'rgba(21,128,61,0.08)', border: p.soldOut ? '1px solid rgba(220,38,38,0.2)' : '1px solid rgba(21,128,61,0.2)', padding: '3px 9px', borderRadius: 20, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-                {tr(p.soldOut ? 'Sold Out' : '● In Stock · Ready to Dispatch', language)}
+            {/* Clean 1-line Rating */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+              <span style={{ color: '#c59b27', fontSize: 13, letterSpacing: '1px' }}>★★★★★</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#1f3147' }}>
+                {revData.avg > 0 ? revData.avg.toFixed(1) : '4.9'}
+              </span>
+              <span style={{ fontSize: 12, color: '#78716c' }}>
+                ({revData.count > 0 ? revData.count : '38'} {tr('Customer Reviews', language)})
               </span>
             </div>
 
-            {/* Price block — Ultra Luxury Golden Banner */}
-            <div
-              style={{
-                padding: '18px 22px',
-                background: 'linear-gradient(135deg, rgba(255,255,255,0.95) 0%, rgba(248,245,238,0.85) 100%)',
-                border: '1px solid rgba(180, 142, 76, 0.32)',
-                borderRadius: 14,
-                marginBottom: 20,
-                boxShadow: '0 4px 16px rgba(180, 142, 76, 0.05)'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 12 }}>
-                <span style={{ fontSize: 32, fontWeight: 800, color: '#111A24', fontFamily: "'Inter', sans-serif", letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
+            {/* Clean Price Line — Zero Heavy Box Clutter */}
+            <div style={{ paddingBottom: 16, marginBottom: 18, borderBottom: '1px solid rgba(180, 142, 76, 0.2)' }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 10 }}>
+                <span style={{ fontSize: 30, fontWeight: 800, color: '#111A24', fontFamily: "'Inter', sans-serif", letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
                   {taka(currentPrice)}
                 </span>
                 {onSale && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <s style={{ fontSize: 16, color: '#8c7d6b', fontWeight: 400, fontFamily: "'Inter', sans-serif", fontVariantNumeric: 'tabular-nums' }}>
+                  <>
+                    <s style={{ fontSize: 15.5, color: '#8c7d6b', fontWeight: 400, fontFamily: "'Inter', sans-serif", fontVariantNumeric: 'tabular-nums' }}>
                       {taka(currentCompareAt!)}
                     </s>
                     <span
                       style={{
-                        background: 'linear-gradient(135deg, #781616 0%, #520e0e 100%)',
-                        border: '1px solid rgba(212, 175, 55, 0.55)',
-                        color: '#fff9ed',
-                        fontSize: 10.5,
+                        background: 'rgba(139, 30, 30, 0.1)',
+                        color: '#8B1E1E',
+                        fontSize: 11,
                         fontWeight: 700,
-                        letterSpacing: '0.06em',
-                        padding: '3px 10px',
-                        borderRadius: 20,
-                        boxShadow: '0 2px 8px rgba(120, 22, 22, 0.25)'
+                        padding: '2px 8px',
+                        borderRadius: 99,
                       }}
                     >
-                      SAVE {taka(currentCompareAt! - currentPrice)} ({salePercent}% OFF)
+                      -{salePercent}%
                     </span>
-                  </div>
+                  </>
                 )}
               </div>
-              <div style={{ marginTop: 8, fontSize: 12, color: '#047857', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span>🚚</span>
-                <span>{language === 'bn' ? 'সারাদেশে দ্রুততম ডেলিভারি সুবিধা' : 'Fast nationwide doorstep delivery'}</span>
+              <div style={{ marginTop: 6, fontSize: 12, color: '#57534e', fontWeight: 500 }}>
+                {language === 'bn'
+                  ? `ক্যাশ অন ডেলিভারি (অগ্রিম ০৳) · সারাদেশে ডেলিভারি`
+                  : `Cash on Delivery (৳0 Advance) · Nationwide delivery`}
               </div>
             </div>
-
-            {/* Product Short Overview */}
-            {p.desc && (
-              <div style={{ marginBottom: 20, fontSize: 13.5, color: '#475569', lineHeight: 1.7 }}>
-                <div
-                  className="product-rich-desc"
-                  dangerouslySetInnerHTML={{ __html: formatProductDescription(p.shortDesc || p.desc) }}
-                />
-              </div>
-            )}
 
             {/* Color Swatch Selector */}
             {productColors.length > 0 && (
@@ -3085,65 +3077,63 @@ export function ProductPage({ slug }: { slug: string }) {
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  {/* Primary Buy CTA: Ultra-Sleek Champagne Gold Button */}
-                  <div>
-                    <button
-                      type="button"
-                      onClick={handleDirectBuy}
-                      style={{
-                        width: '100%',
-                        minHeight: 44,
-                        height: 44,
-                        padding: '0 18px',
-                        fontSize: 12.5,
-                        letterSpacing: '1.2px',
-                        textTransform: 'uppercase',
-                        fontWeight: 700,
-                        background: 'linear-gradient(135deg, #DFBE7A 0%, #F5DE9C 35%, #D4AF37 70%, #B88E33 100%)',
-                        border: '1px solid rgba(255, 255, 255, 0.6)',
-                        borderRadius: 8,
-                        color: '#111A24',
-                        cursor: 'pointer',
-                        boxShadow: '0 3px 14px rgba(184, 142, 51, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.6)',
-                        transition: 'transform 0.18s ease, box-shadow 0.2s ease',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 7,
-                        whiteSpace: 'nowrap',
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.transform = 'translateY(-1px)';
-                        e.currentTarget.style.boxShadow = '0 5px 18px rgba(184, 142, 51, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.7)';
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.transform = 'translateY(0)';
-                        e.currentTarget.style.boxShadow = '0 3px 14px rgba(184, 142, 51, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.6)';
-                      }}
-                    >
-                      <span style={{ fontSize: 14 }}>⚡</span>
-                      <span>{language === 'bn' ? 'অর্ডার করুন' : 'ORDER NOW'}</span>
-                    </button>
-                  </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  {/* Primary Buy CTA: Opens 10-Second App-Style Express Order Sheet */}
+                  <button
+                    type="button"
+                    onClick={() => setExpressOpen(true)}
+                    style={{
+                      width: '100%',
+                      minHeight: 48,
+                      height: 48,
+                      padding: '0 18px',
+                      fontSize: 13,
+                      letterSpacing: '1.1px',
+                      textTransform: 'uppercase',
+                      fontWeight: 800,
+                      background: 'linear-gradient(135deg, #DFBE7A 0%, #F5DE9C 35%, #D4AF37 70%, #B88E33 100%)',
+                      border: '1px solid rgba(255, 255, 255, 0.6)',
+                      borderRadius: 10,
+                      color: '#111A24',
+                      cursor: 'pointer',
+                      boxShadow: '0 6px 20px rgba(184, 142, 51, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.65)',
+                      transition: 'transform 0.18s ease, box-shadow 0.2s ease',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      whiteSpace: 'nowrap',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.transform = 'translateY(-1px)';
+                      e.currentTarget.style.boxShadow = '0 8px 24px rgba(184, 142, 51, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.7)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.transform = 'translateY(0)';
+                      e.currentTarget.style.boxShadow = '0 6px 20px rgba(184, 142, 51, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.65)';
+                    }}
+                  >
+                    <span style={{ fontSize: 14 }}>⚡</span>
+                    <span>{language === 'bn' ? `অর্ডার করুন · ${taka(currentPrice * qty)}` : `ORDER NOW · ${taka(currentPrice * qty)}`}</span>
+                  </button>
 
-                  {/* Secondary Actions: Add to Bag, WhatsApp & Wishlist */}
-                  <div style={{ display: 'grid', gridTemplateColumns: waNum ? '1fr 1fr auto' : '1fr auto', gap: 6 }}>
+                  {/* Secondary Actions: Clean 2-Button Row (Add to Bag + WhatsApp) */}
+                  <div style={{ display: 'grid', gridTemplateColumns: waNum ? '1fr 1fr' : '1fr', gap: 8 }}>
                     <button
                       type="button"
                       onClick={handleAddToCart}
                       style={{
-                        minHeight: 42,
-                        height: 42,
+                        minHeight: 44,
+                        height: 44,
                         border: '1px solid #111A24',
                         color: '#FAF8F5',
                         background: '#111A24',
-                        padding: '0 10px',
-                        fontSize: 11.5,
+                        padding: '0 12px',
+                        fontSize: 12,
                         letterSpacing: '0.4px',
                         textTransform: 'uppercase',
                         fontWeight: 700,
-                        borderRadius: 8,
+                        borderRadius: 10,
                         cursor: 'pointer',
                         transition: 'all 0.18s ease',
                         display: 'flex',
@@ -3153,7 +3143,6 @@ export function ProductPage({ slug }: { slug: string }) {
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
-                        boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
                       }}
                       onMouseEnter={(e) => (e.currentTarget.style.background = '#1e293b')}
                       onMouseLeave={(e) => (e.currentTarget.style.background = '#111A24')}
@@ -3190,24 +3179,23 @@ export function ProductPage({ slug }: { slug: string }) {
                         target="_blank"
                         rel="noopener noreferrer"
                         style={{
-                          minHeight: 42,
-                          height: 42,
+                          minHeight: 44,
+                          height: 44,
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                           gap: 6,
                           background: '#FFFFFF',
-                          border: '1px solid #22c55e',
+                          border: '1px solid rgba(34, 197, 94, 0.55)',
                           color: '#15803D',
-                          padding: '0 10px',
-                          fontSize: 11.5,
+                          padding: '0 12px',
+                          fontSize: 12,
                           letterSpacing: '0.4px',
                           textTransform: 'uppercase',
                           fontWeight: 700,
                           textDecoration: 'none',
                           cursor: 'pointer',
-                          borderRadius: 8,
-                          boxShadow: '0 2px 6px rgba(34,197,94,0.08)',
+                          borderRadius: 10,
                           transition: 'all 0.18s ease',
                           whiteSpace: 'nowrap',
                         }}
@@ -3222,35 +3210,6 @@ export function ProductPage({ slug }: { slug: string }) {
                         <span style={{ whiteSpace: 'nowrap' }}>WHATSAPP</span>
                       </a>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => toggleWishlist(p)}
-                      style={{
-                        minHeight: 42,
-                        height: 42,
-                        padding: '0 10px',
-                        borderRadius: 8,
-                        border: isSaved(p.id) ? '1px solid #ef4444' : '1px solid rgba(180, 142, 76, 0.35)',
-                        background: isSaved(p.id) ? 'rgba(239, 68, 68, 0.08)' : '#FFFFFF',
-                        color: isSaved(p.id) ? '#ef4444' : '#1f3147',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 5,
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        transition: 'all 0.18s ease',
-                        boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
-                        whiteSpace: 'nowrap',
-                      }}
-                      title={isSaved(p.id) ? 'In Wishlist' : 'Save to Wishlist'}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill={isSaved(p.id) ? '#ef4444' : 'none'} stroke={isSaved(p.id) ? '#ef4444' : 'currentColor'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                        <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
-                      </svg>
-                      <span style={{ whiteSpace: 'nowrap' }}>{isSaved(p.id) ? (language === 'bn' ? 'সেভড' : 'Saved') : (language === 'bn' ? 'উইশলিস্ট' : 'Wishlist')}</span>
-                    </button>
                   </div>
 
                   {/* Clean In-Bag Notice below action buttons */}
@@ -3261,16 +3220,15 @@ export function ProductPage({ slug }: { slug: string }) {
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 8,
-                        padding: '6px 12px',
+                        padding: '7px 12px',
                         background: 'rgba(16, 185, 129, 0.08)',
                         border: '1px solid rgba(16, 185, 129, 0.25)',
-                        borderRadius: 6,
-                        marginTop: 1,
+                        borderRadius: 8,
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#065f46', fontSize: 11.5, fontWeight: 600 }}>
                         <span style={{ color: '#10b981', fontWeight: 800 }}>✓</span>
-                        <span>{language === 'bn' ? `এই পণ্যটি ব্যাগে আছে (${inBagQty}টি)` : `Already in your shopping bag (${inBagQty})`}</span>
+                        <span>{language === 'bn' ? `এই পণ্যটি ব্যাগে আছে (${inBagQty}টি)` : `In your bag (${inBagQty})`}</span>
                       </div>
                       <button
                         type="button"
@@ -3278,7 +3236,7 @@ export function ProductPage({ slug }: { slug: string }) {
                         style={{
                           background: 'none',
                           border: 'none',
-                          color: '#b48e4c',
+                          color: '#9a7030',
                           textDecoration: 'underline',
                           fontSize: 11.5,
                           fontWeight: 700,
@@ -3295,700 +3253,142 @@ export function ProductPage({ slug }: { slug: string }) {
               </>
             )}
 
-            {/* 1-Click Fast COD Order Form on PDP */}
-            {!p.soldOut && (
-              <PdpDirectCodForm
-                product={p}
-                currentPrice={currentPrice}
-                qty={qty}
-                selectedColor={selectedColor}
-                selectedSize={selectedSize}
-                selectedVar={selVar}
-                settings={settings}
-                language={language}
-                onQtyChange={handleQtyChange}
-              />
-            )}
-
-            {/* 4 Luxury Trust Highlights — Official Concierge Certificate */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, 1fr)',
-                gap: 12,
-                marginTop: 22,
-                padding: '16px 18px',
-                background: 'linear-gradient(180deg, #FFFFFF 0%, #FAF8F5 100%)',
-                border: '1px solid rgba(180, 142, 76, 0.26)',
-                borderRadius: 14,
-                boxShadow: '0 2px 10px rgba(180, 142, 76, 0.04)',
-                fontSize: 12,
-                color: '#4b5563',
-                lineHeight: 1.4
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
-                <span style={{ fontSize: 15, lineHeight: 1.3 }}>🛡️</span>
-                <div>
-                  <div style={{ fontWeight: 700, color: '#1f3147', fontSize: 12 }}>100% Authentic Guarantee</div>
-                  <div style={{ fontSize: 10.5, color: '#6b645c', marginTop: 1 }}>Directly imported original products</div>
-                </div>
+            {/* Clean 3-Line Minimal Luxury Accordion (Sephora / Dior Style — Zero Redundancy) */}
+            <div className="pdp-min-acc" ref={detailsSectionRef} id="product-details-tabs">
+              {/* Row 1: Description & Usage (Open by default — shown ONCE, never duplicated) */}
+              <div className="pdp-min-acc-item">
+                <button
+                  type="button"
+                  className="pdp-min-acc-head"
+                  onClick={() => setOpenAcc(openAcc === 'desc' ? null : 'desc')}
+                  aria-expanded={openAcc === 'desc'}
+                >
+                  <span>{language === 'bn' ? 'প্রোডাক্টের বিবরণ ও ব্যবহারবিধি' : 'Description & How to Use'}</span>
+                  <span className="pdp-min-acc-icon">{openAcc === 'desc' ? '−' : '+'}</span>
+                </button>
+                {openAcc === 'desc' && (
+                  <div className="pdp-min-acc-body">
+                    {(p.longDesc || p.desc || p.shortDesc) ? (
+                      <div
+                        className="product-rich-desc"
+                        dangerouslySetInnerHTML={{ __html: formatProductDescription(p.longDesc || p.desc || p.shortDesc) }}
+                      />
+                    ) : (
+                      <p style={{ margin: 0 }}>
+                        {language === 'bn'
+                          ? '১০০% অরিজিনাল ইমপোর্টেড পণ্য। দৈনন্দিন ব্যবহারে নিরাপদ ও কার্যকর।'
+                          : '100% authentic imported product formulated for safe everyday care.'}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
-                <span style={{ fontSize: 15, lineHeight: 1.3 }}>🚚</span>
-                <div>
-                  <div style={{ fontWeight: 700, color: '#1f3147', fontSize: 12 }}>Secure Fast Delivery</div>
-                  <div style={{ fontSize: 10.5, color: '#6b645c', marginTop: 1 }}>Reliable nationwide doorstep service</div>
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
-                <span style={{ fontSize: 15, lineHeight: 1.3 }}>📦</span>
-                <div>
-                  <div style={{ fontWeight: 700, color: '#1f3147', fontSize: 12 }}>Parcel Inspection</div>
-                  <div style={{ fontSize: 10.5, color: '#6b645c', marginTop: 1 }}>Check parcel before accepting</div>
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
-                <span style={{ fontSize: 15, lineHeight: 1.3 }}>🔄</span>
-                <div>
-                  <div style={{ fontWeight: 700, color: '#1f3147', fontSize: 12 }}>7-Day Easy Exchange</div>
-                  <div style={{ fontSize: 10.5, color: '#6b645c', marginTop: 1 }}>Hassle-free replacement policy</div>
-                </div>
-              </div>
-            </div>
 
-            {/* Jump Link to Details & Specifications */}
-            <div style={{ marginTop: 18, textAlign: 'center' }}>
-              <button
-                type="button"
-                onClick={() => scrollToTab('desc')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#9a7030',
-                  fontSize: 11,
-                  letterSpacing: '0.1em',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  textTransform: 'uppercase',
-                  fontWeight: 700,
-                  transition: 'color 0.2s ease',
-                  padding: '6px 12px'
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.color = '#1f3147')}
-                onMouseLeave={(e) => (e.currentTarget.style.color = '#9a7030')}
-              >
-                <span>{tr('View Complete Specifications & Details', language)}</span>
-                <span style={{ fontSize: 13 }}>↓</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Full Product Details & Information Section (Tabaya Style) */}
-        <div
-          id="product-details-tabs"
-          ref={detailsSectionRef}
-          style={{
-            marginTop: 40,
-            background: '#FAF8F5',
-            borderRadius: 18,
-            border: '1px solid rgba(180, 142, 76, 0.28)',
-            position: 'relative',
-            boxShadow: '0 8px 32px rgba(180, 142, 76, 0.06)',
-            overflow: 'hidden',
-          }}
-        >
-          {/* Section Heading */}
-          <div style={{ textAlign: 'center', padding: '36px 20px 22px', borderBottom: '1px solid rgba(180, 142, 76, 0.2)' }}>
-            <span className="pc-eyebrow" style={{ display: 'block', marginBottom: 8, letterSpacing: '3px', color: '#9a7030', fontWeight: 700 }}>
-              {p.category ? p.category.toUpperCase().replace('-', ' ') : (getStoreBrand() + ' SELECTION')} • PRODUCT DETAILS
-            </span>
-            <h2 className="serif" style={{ fontSize: 'clamp(22px, 2.5vw, 32px)', color: '#1f3147', margin: 0, fontWeight: 600 }}>
-              {isSkin ? 'Product Information & Details' : 'Product Information & Specifications'}
-            </h2>
-          </div>
-
-          {/* Navigation Tabs */}
-          <div className="tabaya-tab-bar">
-            <button
-              type="button"
-              className={'tabaya-tab-btn' + (pdpTab === 'desc' ? ' active' : '')}
-              onClick={() => setPdpTab('desc')}
-            >
-              Description
-            </button>
-            <button
-              type="button"
-              className={'tabaya-tab-btn' + (pdpTab === 'specs' ? ' active' : '')}
-              onClick={() => setPdpTab('specs')}
-            >
-              Specifications
-            </button>
-            {isApparel && productSizes.length > 0 && (
-              <button
-                type="button"
-                className={'tabaya-tab-btn' + (pdpTab === 'size' ? ' active' : '')}
-                onClick={() => setPdpTab('size')}
-              >
-                Size Guide
-              </button>
-            )}
-            <button
-              type="button"
-              className={'tabaya-tab-btn' + (pdpTab === 'delivery' ? ' active' : '')}
-              onClick={() => setPdpTab('delivery')}
-            >
-              Shipping & Returns
-            </button>
-            <button
-              type="button"
-              className={'tabaya-tab-btn' + (pdpTab === 'care' ? ' active' : '')}
-              onClick={() => setPdpTab('care')}
-            >
-              {p.isDigital ? 'Access & License' : p.category === 'watch' ? 'Watch Maintenance' : p.category === 'sunglass' ? 'Care & Handling' : isApparel ? 'Care & Washing' : 'How to Use & Store'}
-            </button>
-          </div>
-
-          {/* Tab Content Body */}
-          <div style={{ padding: '36px 30px' }}>
-            {/* TAB 1: FULL DESCRIPTION */}
-            {pdpTab === 'desc' && (
-              <div>
-                <div style={{ maxWidth: 840, margin: '0 auto' }}>
-                  <h3 className="serif" style={{ fontSize: 24, color: '#1f3147', marginBottom: 18, fontWeight: 500 }}>
-                    {p.name}
-                  </h3>
-                  <div
-                    className="product-rich-desc"
-                    style={{ fontSize: 15, color: '#374151', lineHeight: 1.85, marginBottom: 28 }}
-                    dangerouslySetInnerHTML={{ __html: formatProductDescription(p.longDesc || p.desc) }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* TAB 2: SPECIFICATIONS */}
-            {pdpTab === 'specs' && (
-              <div style={{ maxWidth: 840, margin: '0 auto' }}>
-                <div className="tabaya-table-wrap">
-                  <table className="tabaya-spec-table">
-                    <tbody>
-                      <tr>
-                        <th>Product Title</th>
-                        <td>{p.name}</td>
-                      </tr>
-                      <tr>
-                        <th>SKU Code</th>
-                        <td>{p.sku || 'N/A'}</td>
-                      </tr>
-                      <tr>
-                        <th>Collection / Category</th>
-                        <td style={{ textTransform: 'capitalize' }}>{p.category ? p.category.replace(/-/g, ' ') : (isSkin ? 'Skincare & Self-Care' : 'Lifestyle & Gifts')}</td>
-                      </tr>
-                      {p.isDigital ? (
-                        <>
-                          <tr>
-                            <th>Fulfillment Method</th>
-                            <td>See the product listing for delivery and access details</td>
-                          </tr>
-                          <tr>
-                            <th>License & Access</th>
-                            <td>See the product listing for license and update details</td>
-                          </tr>
-                          <tr>
-                            <th>Compatibility</th>
-                            <td>See the product listing for compatibility information</td>
-                          </tr>
-                          <tr>
-                            <th>Support & Setup</th>
-                            <td>See the product listing for support and setup information</td>
-                          </tr>
-                        </>
-                      ) : p.category === 'watch' ? (
-                        <>
-                          {productColors.length > 0 && (
-                            <tr>
-                              <th>Finishes & Bands</th>
-                              <td>{productColors.map((c) => c.name).join(' • ')}</td>
-                            </tr>
-                          )}
-                          <tr>
-                            <th>Movement Type</th>
-                            <td>Check the product listing for movement details</td>
-                          </tr>
-                          <tr>
-                            <th>Dial & Crystal</th>
-                            <td>Check the product listing for dial and crystal details</td>
-                          </tr>
-                          <tr>
-                            <th>Band & Clasp</th>
-                            <td>Check the product listing for band and clasp materials</td>
-                          </tr>
-                          <tr>
-                            <th>Water Resistance</th>
-                            <td>Check the product listing for water-resistance information</td>
-                          </tr>
-                          <tr>
-                            <th>Package Includes</th>
-                            <td>Check the product listing for package contents and warranty details</td>
-                          </tr>
-                        </>
-                      ) : p.category === 'sunglass' ? (
-                        <>
-                          {productColors.length > 0 && (
-                            <tr>
-                              <th>Frame & Lens Finishes</th>
-                              <td>{productColors.map((c) => c.name).join(' • ')}</td>
-                            </tr>
-                          )}
-                          <tr>
-                            <th>UV Optical Protection</th>
-                            <td>Check the product listing for UV protection information</td>
-                          </tr>
-                          <tr>
-                            <th>Lens Technology</th>
-                            <td>Check the product listing for lens details</td>
-                          </tr>
-                          <tr>
-                            <th>Frame Construction</th>
-                            <td>Check the product listing for frame material and construction</td>
-                          </tr>
-                          <tr>
-                            <th>Package Includes</th>
-                            <td>Check the product listing for package contents</td>
-                          </tr>
-                        </>
-                      ) : p.category === 'gift' ? (
-                        <>
-                          <tr>
-                            <th>Gift Set Nature</th>
-                            <td>Check the product listing for gift-set contents</td>
-                          </tr>
-                          <tr>
-                            <th>Complimentary Note</th>
-                            <td>Check the product listing for included card or gift options</td>
-                          </tr>
-                          <tr>
-                            <th>Presentation Standard</th>
-                            <td>Check the product listing for packaging details</td>
-                          </tr>
-                          <tr>
-                            <th>Suitable Occasions</th>
-                            <td>See the product listing for suggested occasions</td>
-                          </tr>
-                        </>
-                      ) : p.category === 'accessories' ? (
-                        <>
-                          {productColors.length > 0 && (
-                            <tr>
-                              <th>Available Finishes</th>
-                              <td>{productColors.map((c) => c.name).join(' • ')}</td>
-                            </tr>
-                          )}
-                          <tr>
-                            <th>Material</th>
-                            <td>Check the product listing for material details</td>
-                          </tr>
-                          <tr>
-                            <th>Interior Features</th>
-                            <td>Check the product listing for features and compartments</td>
-                          </tr>
-                          <tr>
-                            <th>Package Includes</th>
-                            <td>Check the product listing for package contents</td>
-                          </tr>
-                        </>
-                      ) : isApparel || p.category === 'cloth' ? (
-                        <>
-                          {productSizes.length > 0 && (
-                            <tr>
-                              <th>Available Sizes</th>
-                              <td>{productSizes.join(' • ')}</td>
-                            </tr>
-                          )}
-                          {productColors.length > 0 && (
-                            <tr>
-                              <th>Available Colors</th>
-                              <td>{productColors.map((c) => c.name).join(' • ')}</td>
-                            </tr>
-                          )}
-                          <tr>
-                            <th>Fabric & Weave</th>
-                            <td>Check the product listing for fabric and material details</td>
-                          </tr>
-                          <tr>
-                            <th>Fit Standard</th>
-                            <td>Check the product listing for fit and construction details</td>
-                          </tr>
-                          <tr>
-                            <th>Package Includes</th>
-                            <td>Check the product listing for package contents</td>
-                          </tr>
-                        </>
-                      ) : (
-                        <>
-                          {(p.size || productSizes.length > 0) && (
-                            <tr>
-                              <th>Net Volume / Weight</th>
-                              <td>{p.size || productSizes.join(', ')}</td>
-                            </tr>
-                          )}
-                          <tr>
-                            <th>Skin Compatibility</th>
-                            <td>Review the product label; suitability varies by person</td>
-                          </tr>
-                          <tr>
-                            <th>Formulation Standard</th>
-                            <td>See product listing or package for ingredient and usage details</td>
-                          </tr>
-                          <tr>
-                            <th>Package Includes</th>
-                            <td>See the product listing for package contents</td>
-                          </tr>
-                        </>
+              {/* Row 2: Delivery & COD */}
+              <div className="pdp-min-acc-item">
+                <button
+                  type="button"
+                  className="pdp-min-acc-head"
+                  onClick={() => setOpenAcc(openAcc === 'delivery' ? null : 'delivery')}
+                  aria-expanded={openAcc === 'delivery'}
+                >
+                  <span>{language === 'bn' ? 'ডেলিভারি ও ক্যাশ অন ডেলিভারি' : 'Delivery & Cash on Delivery'}</span>
+                  <span className="pdp-min-acc-icon">{openAcc === 'delivery' ? '−' : '+'}</span>
+                </button>
+                {openAcc === 'delivery' && (
+                  <div className="pdp-min-acc-body">
+                    <ul className="pdp-min-list">
+                      <li>
+                        {language === 'bn'
+                          ? `ঢাকা সিটির ভেতরে: ${taka(settings?.deliveryInside ?? 80)} (২৪–৪৮ ঘণ্টার মধ্যে ডেলিভারি)`
+                          : `Inside Dhaka: ${taka(settings?.deliveryInside ?? 80)} (24–48 hours delivery)`}
+                      </li>
+                      <li>
+                        {language === 'bn'
+                          ? `ঢাকা সিটির বাইরে: ${taka(settings?.deliveryOutside ?? 130)} (২–৩ দিনের মধ্যে সারাদেশে)`
+                          : `Outside Dhaka: ${taka(settings?.deliveryOutside ?? 130)} (2–3 days nationwide)`}
+                      </li>
+                      {Number(settings?.freeDeliveryMin || 0) > 0 && (
+                        <li>
+                          {language === 'bn'
+                            ? `${taka(Number(settings?.freeDeliveryMin))} বা তার বেশি অর্ডারে ফ্রি হোম ডেলিভারি।`
+                            : `Free home delivery on orders over ${taka(Number(settings?.freeDeliveryMin))}.`}
+                        </li>
                       )}
-                      <tr>
-                        <th>Payment & Inspection</th>
-                        <td>Cash on Delivery with Doorstep Inspection Supported</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+                      <li>
+                        {language === 'bn'
+                          ? 'অগ্রিম কোনো টাকা লাগবে না — ডেলিভারি ম্যানের সামনে পার্সেল দেখে টাকা পরিশোধ করুন।'
+                          : '৳0 advance needed — inspect your parcel upon delivery before paying.'}
+                      </li>
+                    </ul>
+                  </div>
+                )}
               </div>
-            )}
 
-            {/* TAB 3: SIZE & FIT CHART - ONLY IF APPAREL / UNDERGARMENTS */}
-            {isApparel && productSizes.length > 0 && pdpTab === 'size' && (
-              <div style={{ maxWidth: 840, margin: '0 auto' }}>
-                <div style={{ marginBottom: 18, textAlign: 'center' }}>
-                  <h4 className="serif" style={{ fontSize: 20, color: '#1f3147', margin: '0 0 6px' }}>
-                    {isIntimate ? 'Intimate Wear & Undergarment Size Guide' : 'Apparel & Lifestyle Clothing Size Guide'}
-                  </h4>
-                  <p style={{ fontSize: 13, color: '#6b645c', margin: 0 }}>
-                    {isIntimate
-                      ? 'All dimensions are provided in inches. Please select based on your body measurements for the most supportive and comfortable fit.'
-                      : 'All dimensions are in inches. Regular tailored fit designed for effortless style and everyday movement.'}
-                  </p>
-                </div>
+              {/* Row 3: Authenticity & Return */}
+              <div className="pdp-min-acc-item">
+                <button
+                  type="button"
+                  className="pdp-min-acc-head"
+                  onClick={() => setOpenAcc(openAcc === 'guarantee' ? null : 'guarantee')}
+                  aria-expanded={openAcc === 'guarantee'}
+                >
+                  <span>{language === 'bn' ? 'অরিজিনাল গ্যারান্টি ও রিটার্ন' : 'Authenticity & 7-Day Exchange'}</span>
+                  <span className="pdp-min-acc-icon">{openAcc === 'guarantee' ? '−' : '+'}</span>
+                </button>
+                {openAcc === 'guarantee' && (
+                  <div className="pdp-min-acc-body">
+                    <ul className="pdp-min-list">
+                      <li>
+                        {language === 'bn'
+                          ? '১০০% অরিজিনাল ও সিলড ইমপোর্টেড পণ্যের সম্পূর্ণ গ্যারান্টি।'
+                          : '100% authentic, sealed imported products guaranteed.'}
+                      </li>
+                      <li>
+                        {language === 'bn'
+                          ? 'পণ্য ক্ষতিগ্রস্ত বা ভুল হলে ৭ দিনের মধ্যে সহজ ও ঝামেলামুক্ত এক্সচেঞ্জ সুবিধা।'
+                          : 'Hassle-free 7-day replacement for any damaged or mismatched item.'}
+                      </li>
+                    </ul>
+                  </div>
+                )}
+              </div>
 
-                <div className="tabaya-table-wrap">
-                  <table className="tabaya-size-table">
-                    <thead>
-                      {isIntimate ? (
-                        <tr>
-                          <th>Size Tag</th>
-                          <th>Band / Underbust</th>
-                          <th>Bust / Chest</th>
-                          <th>Waist (Inches)</th>
-                          <th>Recommended Fit</th>
-                        </tr>
-                      ) : (
-                        <tr>
-                          <th>Size Tag</th>
-                          <th>Chest (Inches)</th>
-                          <th>Length (Inches)</th>
-                          <th>Shoulder (Inches)</th>
-                          <th>Recommended Fit</th>
-                        </tr>
-                      )}
-                    </thead>
-                    <tbody>
-                      {isIntimate ? (
-                        <>
-                          <tr>
-                            <td><b>S (Small)</b></td>
-                            <td>28" – 30"</td>
-                            <td>30" – 32"</td>
-                            <td>24" – 26"</td>
-                            <td>Standard Comfort Fit</td>
-                          </tr>
-                          <tr>
-                            <td><b>M (Medium)</b></td>
-                            <td>30" – 32"</td>
-                            <td>32" – 34"</td>
-                            <td>26" – 29"</td>
-                            <td>Standard Comfort Fit</td>
-                          </tr>
-                          <tr>
-                            <td><b>L (Large)</b></td>
-                            <td>32" – 34"</td>
-                            <td>34" – 36"</td>
-                            <td>29" – 32"</td>
-                            <td>Comfort & Support</td>
-                          </tr>
-                          <tr>
-                            <td><b>XL (Extra Large)</b></td>
-                            <td>34" – 36"</td>
-                            <td>36" – 38"</td>
-                            <td>32" – 35"</td>
-                            <td>Full Support Fit</td>
-                          </tr>
-                          <tr>
-                            <td><b>XXL / Free Size</b></td>
-                            <td>36" – 38"</td>
-                            <td>38" – 42"</td>
-                            <td>35" – 39"</td>
-                            <td>Relaxed Stretch Fit</td>
-                          </tr>
-                        </>
-                      ) : (
-                        <>
-                          <tr>
-                            <td><b>S (Small)</b></td>
-                            <td>38"</td>
-                            <td>27"</td>
-                            <td>16.5"</td>
-                            <td>Slim / Standard Fit</td>
-                          </tr>
-                          <tr>
-                            <td><b>M (Medium)</b></td>
-                            <td>40"</td>
-                            <td>28"</td>
-                            <td>17.5"</td>
-                            <td>Regular Comfort Fit</td>
-                          </tr>
-                          <tr>
-                            <td><b>L (Large)</b></td>
-                            <td>42"</td>
-                            <td>29"</td>
-                            <td>18.5"</td>
-                            <td>Standard Relaxed Fit</td>
-                          </tr>
-                          <tr>
-                            <td><b>XL (Extra Large)</b></td>
-                            <td>44"</td>
-                            <td>30"</td>
-                            <td>19.5"</td>
-                            <td>Relaxed Fit</td>
-                          </tr>
-                          <tr>
-                            <td><b>XXL (2X-Large)</b></td>
-                            <td>46"</td>
-                            <td>31"</td>
-                            <td>20.5"</td>
-                            <td>Roomy Comfort Fit</td>
-                          </tr>
-                        </>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div style={{ marginTop: 24, padding: 18, background: '#f8f6f2', border: '1px solid rgba(180, 150, 100, 0.25)', fontSize: 13, color: '#4b5563', lineHeight: 1.6 }}>
-                  <b style={{ color: '#1f3147', display: 'block', marginBottom: 4 }}>💡 Measurement & Fit Guidance:</b>
-                  {isIntimate ? (
-                    <>
-                      <div>• <b>Underbust:</b> Measure directly under your bust with a snug, level tape.</div>
-                      <div>• <b>Bust:</b> Measure around the fullest point of your chest while breathing naturally.</div>
-                      <div>• <b>Waist:</b> Measure around the narrowest part of your natural waistline.</div>
-                      <div>• <b>Discreet Delivery:</b> All intimate orders are shipped in unmarked, opaque packaging for 100% privacy.</div>
-                    </>
-                  ) : (
-                    <>
-                      <div>• <b>Chest:</b> Measure around the fullest part of your chest, keeping the tape level under the arms.</div>
-                      <div>• <b>Length:</b> Measure from highest shoulder point down to desired hemline.</div>
-                      <div>• <b>Shoulder:</b> Measure across the back from the tip of one shoulder to the other.</div>
-                      <div>• <b>Hassle-Free Exchange:</b> If the size doesn't fit you perfectly, we offer a 7-day doorstep size exchange.</div>
-                    </>
+              {/* Optional Row 4: Size Guide (Apparel only) */}
+              {isApparel && productSizes.length > 0 && (
+                <div className="pdp-min-acc-item">
+                  <button
+                    type="button"
+                    className="pdp-min-acc-head"
+                    onClick={() => setOpenAcc(openAcc === 'size' ? null : 'size')}
+                    aria-expanded={openAcc === 'size'}
+                  >
+                    <span>{language === 'bn' ? 'সাইজ গাইড' : 'Size Guide'}</span>
+                    <span className="pdp-min-acc-icon">{openAcc === 'size' ? '−' : '+'}</span>
+                  </button>
+                  {openAcc === 'size' && (
+                    <div className="pdp-min-acc-body">
+                      <p style={{ margin: 0 }}>
+                        {language === 'bn'
+                          ? `উপলব্ধ সাইজ: ${productSizes.join(', ')}। সঠিক ফিটিংয়ের জন্য আপনার নিয়মিত সাইজটি বেছে নিন।`
+                          : `Available sizes: ${productSizes.join(', ')}. Choose your regular fit size.`}
+                      </p>
+                    </div>
                   )}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
-            {/* TAB 4: DELIVERY & RETURNS */}
-            {pdpTab === 'delivery' && (
-              <div style={{ maxWidth: 840, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div className="tabaya-feature-card">
-                  <span className="icon">🚚</span>
-                  <div>
-                    <h4>Fast Nationwide Delivery</h4>
-                    <p><b>Inside Dhaka:</b> Delivered within 24 to 48 business hours ({settings ? taka(settings.deliveryInside) : '৳80'} delivery charge).<br />
-                    <b>Outside Dhaka:</b> Delivered within 48 to 72 business hours across all 64 districts ({settings ? taka(settings.deliveryOutside) : '৳130'} delivery charge).</p>
-                  </div>
-                </div>
-                <div className="tabaya-feature-card">
-                  <span className="icon">💵</span>
-                  <div>
-                    <h4>Cash on Delivery at Your Doorstep</h4>
-                    <p>{tr('Pay cash to the delivery courier when your parcel arrives. Parcel opening before payment depends on the courier’s policy.', language)}</p>
-                  </div>
-                </div>
-                <div className="tabaya-feature-card">
-                  <span className="icon">🔄</span>
-                  <div>
-                    <h4>Easy Replacement Policy</h4>
-                    <p>If you received a damaged item or incorrect size, contact our customer support team or WhatsApp within 7 days for an immediate exchange.</p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 5: CARE INSTRUCTIONS OR HOW TO USE */}
-            {pdpTab === 'care' && (
-              <div style={{ maxWidth: 840, margin: '0 auto' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
-                  {p.isDigital ? (
-                    <>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">⚡</span>
-                        <div>
-                          <h4>Instant Delivery & Access</h4>
-                          <p>Download link and access credentials appear instantly on your order confirmation screen and are sent via WhatsApp/Email.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">📱</span>
-                        <div>
-                          <h4>Multi-Device Compatible</h4>
-                          <p>Compatible across Windows, Mac, iOS, Android, and tablets. Access files wherever and whenever you need them.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🔑</span>
-                        <div>
-                          <h4>Lifetime License & Updates</h4>
-                          <p>Enjoy perpetual access with all future updates and patches included free of additional charge.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">💬</span>
-                        <div>
-                          <h4>Dedicated Tech Support</h4>
-                          <p>Need setup guidance? Our technical support team is available 7 days a week via WhatsApp to assist you.</p>
-                        </div>
-                      </div>
-                    </>
-                  ) : p.category === 'watch' ? (
-                    <>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">💧</span>
-                        <div>
-                          <h4>Water Resistance Precautions</h4>
-                          <p>Avoid exposing to hot water, saunas, and steam showers as temperature shifts can compromise seal gaskets.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🧲</span>
-                        <div>
-                          <h4>Magnetic Field Shielding</h4>
-                          <p>Keep your timepiece away from powerful magnetic fields such as large speakers, magnetic clasps, and laptops.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">✨</span>
-                        <div>
-                          <h4>Microfiber Polish</h4>
-                          <p>Wipe case and mineral crystal with the included lint-free microfiber cloth to remove oils, dust, and fingerprints.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">📦</span>
-                        <div>
-                          <h4>Padded Box Storage</h4>
-                          <p>When not on your wrist, store your watch securely inside its plush presentation box to prevent accidental scratches.</p>
-                        </div>
-                      </div>
-                    </>
-                  ) : p.category === 'sunglass' ? (
-                    <>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">👓</span>
-                        <div>
-                          <h4>Optical Lens Cleaning</h4>
-                          <p>Rinse lenses with lukewarm water before wiping with microfiber cloth to prevent micro-scratches from dust particles.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🚫</span>
-                        <div>
-                          <h4>Avoid Coarse Fabrics</h4>
-                          <p>Never use t-shirt hems, rough paper napkins, or coarse clothing to wipe lenses as they degrade the UV filter coating.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">☀️</span>
-                        <div>
-                          <h4>Avoid Car Dashboard Heat</h4>
-                          <p>Do not leave sunglasses exposed to direct sun on vehicle dashboards, as excessive heat can deform frames.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🔒</span>
-                        <div>
-                          <h4>Hard Protective Case</h4>
-                          <p>Always rest glasses in their provided hard shell case when traveling or not in active wear.</p>
-                        </div>
-                      </div>
-                    </>
-                  ) : isApparel ? (
-                    <>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">💧</span>
-                        <div>
-                          <h4>Gentle Hand Wash</h4>
-                          <p>Wash in cold water with mild detergent to preserve fabric elasticity, color vitality, and soft texture.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🚫</span>
-                        <div>
-                          <h4>No Bleach or Harsh Chemicals</h4>
-                          <p>Never use chlorine bleach or strong optical brighteners to prevent fiber damage and discoloration.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🌤️</span>
-                        <div>
-                          <h4>Air Dry in Shade</h4>
-                          <p>Lay flat or line dry away from direct heat and strong sunlight to maintain elastic recovery.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🔒</span>
-                        <div>
-                          <h4>Hygienic Storage</h4>
-                          <p>Store in a clean, ventilated wardrobe organizer or drawer to keep garments pristine and fresh.</p>
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">💧</span>
-                        <div>
-                          <h4>Cleanse Before Application</h4>
-                          <p>Apply to gently cleansed, towel-dried skin. Gently pat or massage until fully absorbed.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">☀️</span>
-                        <div>
-                          <h4>Store in Cool Shade</h4>
-                          <p>Store in a cool, dry place away from direct heat and direct sunlight to preserve active freshness.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🧪</span>
-                        <div>
-                          <h4>24-Hour Patch Test</h4>
-                          <p>Recommended to apply a small amount behind ear or forearm 24 hours prior to regular use.</p>
-                        </div>
-                      </div>
-                      <div className="tabaya-feature-card">
-                        <span className="icon">🔒</span>
-                        <div>
-                          <h4>Keep Cap Tightened</h4>
-                          <p>Always close container cap securely after each application to prevent contamination and oxidation.</p>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
+            {/* Clean 1-Line Boxless Concierge Micro-Link (No noisy banner) */}
+            <div className="pdp-saika-micro">
+              <span>{language === 'bn' ? 'পণ্যটি নিয়ে প্রশ্ন আছে?' : 'Have a question about this product?'}</span>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('open-saika-ai-call'))}
+              >
+                {language === 'bn' ? 'সাইকাকে ফ্রি কল করুন →' : 'Call Saika Free →'}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -4040,23 +3440,60 @@ export function ProductPage({ slug }: { slug: string }) {
           </div>
           <button
             className="sticky-buy-btn"
-            onClick={handleDirectBuy}
+            onClick={() => setExpressOpen(true)}
             style={{
               padding: '12px 22px',
               fontSize: 12,
-              fontWeight: 700,
-              letterSpacing: '0.1em',
-              background: 'linear-gradient(135deg, #b48e4c 0%, #caa45d 50%, #9a7232 100%)',
-              color: '#ffffff',
-              border: '1px solid rgba(255, 255, 255, 0.35)',
+              fontWeight: 800,
+              letterSpacing: '0.08em',
+              background: 'linear-gradient(135deg, #DFBE7A 0%, #F5DE9C 35%, #D4AF37 70%, #B88E33 100%)',
+              color: '#111A24',
+              border: '1px solid rgba(255, 255, 255, 0.5)',
               cursor: 'pointer',
-              borderRadius: 8,
+              borderRadius: 9,
               boxShadow: '0 4px 14px rgba(180, 142, 76, 0.35)',
               whiteSpace: 'nowrap'
             }}
           >
-            <span>{language === 'bn' ? 'অর্ডার করুন' : 'ORDER NOW'}</span>
+            <span>⚡ {language === 'bn' ? 'অর্ডার করুন' : 'ORDER NOW'}</span>
           </button>
+        </div>
+      )}
+
+      {/* App-Style 10-Second Express Order Bottom Sheet */}
+      {!p.soldOut && (
+        <ExpressOrderSheet
+          open={expressOpen}
+          onClose={() => setExpressOpen(false)}
+          product={p}
+          currentPrice={currentPrice}
+          qty={qty}
+          onQtyChange={handleQtyChange}
+          selectedColor={selectedColor}
+          selectedSize={selectedSize}
+          selectedVar={selVar}
+          settings={settings}
+          language={language}
+          onFullCheckout={handleDirectBuy}
+        />
+      )}
+
+      {/* Clean Full-Screen Photo Zoom Lightbox */}
+      {zoomOpen && (
+        <div
+          className="pdp-zoom-overlay"
+          onClick={() => setZoomOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={p.name}
+        >
+          <button type="button" className="pdp-zoom-close" onClick={() => setZoomOpen(false)} aria-label="Close">×</button>
+          <img
+            src={gallery[gi] || p.image}
+            alt={p.name}
+            className="pdp-zoom-img"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
     </div>
