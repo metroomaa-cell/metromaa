@@ -3620,7 +3620,7 @@ select.field:disabled{opacity:.5;cursor:not-allowed}
   #product-details-tabs {
     margin-top: 24px !important;
   }
-  #product-details-tabs > div:last-child {
+  #product-details-tabs:not(.pdp-min-acc) > div:last-child {
     padding: 22px 14px !important;
   }
   .tabaya-tab-btn {
@@ -7824,7 +7824,7 @@ select.field:disabled{opacity:.5;cursor:not-allowed}
   border-bottom: 1px solid rgba(180, 142, 76, 0.22);
   width: 100%;
   margin: 0;
-  padding: 0;
+  padding: 0 !important;
   box-sizing: border-box;
 }
 .pdp-min-acc-head {
