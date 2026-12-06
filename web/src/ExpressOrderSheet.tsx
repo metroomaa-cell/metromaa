@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { placeOrder, getSource, taka, type Product, type Settings } from './api';
 import { go } from './cart';
 import { ecBeginCheckout, ecPurchase, pushUserData } from './analytics';
@@ -204,7 +205,7 @@ export function ExpressOrderSheet({
     }
   };
 
-  return (
+  return createPortal(
     <div className="eos-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label={isBn ? 'দ্রুত অর্ডার' : 'Express Order'}>
       <div className="eos-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="eos-handle" />
@@ -292,7 +293,7 @@ export function ExpressOrderSheet({
                   onClick={() => { setArea('inside'); setManualZone(true); }}
                 >
                   <span className="eos-zone-name">{isBn ? 'ঢাকা সিটি' : 'Inside Dhaka'}</span>
-                  <span className="eos-zone-fee">{freeShip ? (isBn ? 'ফ্রি' : 'FREE') : taka(insideFee)}</span>
+                  <span className="eos-zone-fee">{(freeShip || insideFee <= 0) ? (isBn ? 'ফ্রি' : 'FREE') : taka(insideFee)}</span>
                 </button>
                 <button
                   type="button"
@@ -300,7 +301,7 @@ export function ExpressOrderSheet({
                   onClick={() => { setArea('outside'); setManualZone(true); }}
                 >
                   <span className="eos-zone-name">{isBn ? 'ঢাকার বাইরে' : 'Outside Dhaka'}</span>
-                  <span className="eos-zone-fee">{freeShip ? (isBn ? 'ফ্রি' : 'FREE') : taka(outsideFee)}</span>
+                  <span className="eos-zone-fee">{(freeShip || outsideFee <= 0) ? (isBn ? 'ফ্রি' : 'FREE') : taka(outsideFee)}</span>
                 </button>
               </div>
             </>
@@ -332,6 +333,7 @@ export function ExpressOrderSheet({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

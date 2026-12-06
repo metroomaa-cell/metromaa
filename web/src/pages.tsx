@@ -3300,13 +3300,13 @@ export function ProductPage({ slug }: { slug: string }) {
                     <ul className="pdp-min-list">
                       <li>
                         {language === 'bn'
-                          ? `ঢাকা সিটির ভেতরে: ${taka(settings?.deliveryInside ?? 80)} (২৪–৪৮ ঘণ্টার মধ্যে ডেলিভারি)`
-                          : `Inside Dhaka: ${taka(settings?.deliveryInside ?? 80)} (24–48 hours delivery)`}
+                          ? `ঢাকা সিটির ভেতরে: ${(settings?.deliveryInside ?? 80) <= 0 ? 'ফ্রি ডেলিভারি' : taka(settings?.deliveryInside ?? 80)} (২৪–৪৮ ঘণ্টার মধ্যে ডেলিভারি)`
+                          : `Inside Dhaka: ${(settings?.deliveryInside ?? 80) <= 0 ? 'FREE' : taka(settings?.deliveryInside ?? 80)} (24–48 hours delivery)`}
                       </li>
                       <li>
                         {language === 'bn'
-                          ? `ঢাকা সিটির বাইরে: ${taka(settings?.deliveryOutside ?? 130)} (২–৩ দিনের মধ্যে সারাদেশে)`
-                          : `Outside Dhaka: ${taka(settings?.deliveryOutside ?? 130)} (2–3 days nationwide)`}
+                          ? `ঢাকা সিটির বাইরে: ${(settings?.deliveryOutside ?? 130) <= 0 ? 'ফ্রি ডেলিভারি' : taka(settings?.deliveryOutside ?? 130)} (২–৩ দিনের মধ্যে সারাদেশে)`
+                          : `Outside Dhaka: ${(settings?.deliveryOutside ?? 130) <= 0 ? 'FREE' : taka(settings?.deliveryOutside ?? 130)} (2–3 days nationwide)`}
                       </li>
                       {Number(settings?.freeDeliveryMin || 0) > 0 && (
                         <li>
