@@ -4362,7 +4362,7 @@ app.post(['/api/calls/:id/ai-analyze', '/api/calls/:id/ai-audit'], adminAuth, as
       return res.status(400).json({ error: 'Audio recording exceeds 20MB limit' });
     }
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
     const prompt = `You are Saika Call Copilot, an expert AI listening to an e-commerce customer support phone call in Bangladesh.
 Customer Name: "${call.customerName || 'Customer'}", Phone: "${call.customerPhone || 'N/A'}", Product: "${call.productName || 'N/A'}", Order ID: "${call.orderId || 'N/A'}".
 Listen to the attached audio recording carefully.
@@ -15099,7 +15099,7 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
     }));
     const activeTools = withNonBlocking(mode === 'saika_assistant' ? assistantLiveTools : liveTools);
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
     let latestResumeHandle = '';
     let isResumingSession = false;
     let initialReadySent = false;
