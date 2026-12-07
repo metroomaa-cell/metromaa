@@ -2360,6 +2360,71 @@ function SmartWhatsAppChat() {
 
   return (
     <div className="secrate-smart-wa-wrap">
+      <style>{`
+        @keyframes concLivePing {
+          0%, 100% { transform: scale(1); opacity: 0.75; }
+          50% { transform: scale(1.85); opacity: 0; }
+        }
+        @keyframes concSheen {
+          0% { transform: translateX(-140%) skewX(-22deg); }
+          100% { transform: translateX(260%) skewX(-22deg); }
+        }
+        .conc-saika-btn {
+          position: relative;
+          overflow: hidden;
+          transition: transform 0.22s cubic-bezier(.22,1,.36,1), box-shadow 0.22s ease, border-color 0.22s ease !important;
+        }
+        .conc-saika-btn::after {
+          content: '';
+          position: absolute;
+          top: 0;
+          left: 0;
+          width: 44%;
+          height: 100%;
+          background: linear-gradient(90deg, transparent, rgba(249,228,168,0.16), transparent);
+          transform: translateX(-140%) skewX(-22deg);
+          pointer-events: none;
+        }
+        .conc-saika-btn:hover {
+          transform: translateY(-1.5px);
+          border-color: rgba(246, 220, 147, 0.72) !important;
+          box-shadow: 0 18px 38px rgba(0, 0, 0, 0.56), 0 0 34px rgba(212, 175, 55, 0.22), inset 0 1px 0 rgba(255, 238, 186, 0.36) !important;
+        }
+        .conc-saika-btn:hover::after {
+          animation: concSheen 0.9s ease forwards;
+        }
+        .conc-saika-btn:active { transform: translateY(0px) scale(0.99); }
+        .conc-human-btn {
+          transition: transform 0.22s cubic-bezier(.22,1,.36,1), box-shadow 0.22s ease, border-color 0.22s ease !important;
+        }
+        .conc-human-btn:hover {
+          transform: translateY(-1.5px);
+          border-color: rgba(52, 211, 153, 0.5) !important;
+          box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 24px rgba(16, 185, 129, 0.16), inset 0 1px 0 rgba(110, 231, 183, 0.24) !important;
+        }
+        .conc-human-btn:active { transform: translateY(0px) scale(0.99); }
+        .conc-util-btn {
+          transition: background 0.18s ease, color 0.18s ease !important;
+        }
+        .conc-util-btn:hover {
+          background: rgba(255, 255, 255, 0.055) !important;
+          color: #f8fafc !important;
+        }
+        .conc-seg-tab {
+          transition: all 0.2s cubic-bezier(.22,1,.36,1) !important;
+        }
+        .conc-seg-tab:hover {
+          color: #f6dc93 !important;
+        }
+        .conc-icon-tile {
+          transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease !important;
+        }
+        .conc-icon-tile:hover {
+          background: rgba(255, 255, 255, 0.09) !important;
+          border-color: rgba(232, 197, 104, 0.32) !important;
+          transform: translateY(-1px);
+        }
+      `}</style>
       <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
       <input ref={chatFileRef} type="file" accept="image/*" onChange={handleChatImageSelect} style={{ display: 'none' }} />
 
@@ -2375,27 +2440,30 @@ function SmartWhatsAppChat() {
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            padding: '7px 10px 7px 12px',
+            padding: '7px 10px 7px 13px',
             borderRadius: 999,
-            background: 'linear-gradient(135deg, rgba(11,13,22,0.96), rgba(22,20,38,0.96))',
-            backdropFilter: 'blur(18px)',
-            WebkitBackdropFilter: 'blur(18px)',
-            border: '1px solid rgba(212,175,55,0.48)',
-            boxShadow: '0 12px 32px rgba(0,0,0,0.55), 0 0 18px rgba(16,185,129,0.28)',
+            background: 'linear-gradient(135deg, rgba(8,10,16,0.96), rgba(16,17,28,0.96))',
+            backdropFilter: 'blur(22px)',
+            WebkitBackdropFilter: 'blur(22px)',
+            border: '1px solid rgba(232,197,104,0.42)',
+            boxShadow: '0 16px 40px rgba(0,0,0,0.65), 0 0 22px rgba(212,175,55,0.16), inset 0 1px 0 rgba(255,235,175,0.2)',
             color: '#fff',
             maxWidth: 'calc(100vw - 20px)'
           }}
         >
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 8px #10b981', flexShrink: 0 }} />
+          <span style={{ position: 'relative', width: 8, height: 8, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+            <span style={{ position: 'absolute', inset: -2, borderRadius: '50%', background: '#34d399', animation: 'concLivePing 1.8s ease-in-out infinite' }} />
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#34d399', boxShadow: '0 0 8px #34d399' }} />
+          </span>
           <button
             type="button"
             onClick={() => { setOpen(true); setHubTab('call'); }}
             style={{ background: 'transparent', border: 'none', color: '#fff', display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', padding: 0 }}
           >
-            <span style={{ fontSize: 12, fontWeight: 800, color: '#f5d77b' }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: '#f6dc93', letterSpacing: '0.01em' }}>
               {aiCallStatus !== 'idle' ? (isBn ? 'সাইকা কল' : 'Saika Live') : (isBn ? 'প্রতিনিধি কল' : 'Live Agent')}
             </span>
-            <span style={{ fontSize: 12, fontWeight: 800, fontFamily: 'monospace', color: '#34d399' }}>
+            <span style={{ fontSize: 12, fontWeight: 700, fontFamily: 'ui-monospace, SFMono-Regular, monospace', color: '#6ee7b7' }}>
               {aiCallStatus !== 'idle'
                 ? `${String(Math.floor(aiSeconds / 60)).padStart(2, '0')}:${String(aiSeconds % 60).padStart(2, '0')}`
                 : callState === 'connected'
@@ -2415,13 +2483,13 @@ function SmartWhatsAppChat() {
               }
             }}
             style={{
-              padding: '4px 9px',
+              padding: '4px 10px',
               borderRadius: 999,
-              border: '1px solid rgba(255,255,255,0.16)',
-              background: (aiCallStatus !== 'idle' ? aiMuted : callMuted) ? 'rgba(245,158,11,0.28)' : 'rgba(255,255,255,0.08)',
-              color: '#fff',
+              border: '1px solid rgba(255,255,255,0.14)',
+              background: (aiCallStatus !== 'idle' ? aiMuted : callMuted) ? 'rgba(245,158,11,0.24)' : 'rgba(255,255,255,0.06)',
+              color: '#f1f5f9',
               fontSize: 10.5,
-              fontWeight: 700,
+              fontWeight: 600,
               cursor: 'pointer'
             }}
           >
@@ -2430,7 +2498,7 @@ function SmartWhatsAppChat() {
           <button
             type="button"
             onClick={() => { setOpen(true); setHubTab('call'); }}
-            style={{ padding: '4px 9px', borderRadius: 999, border: 'none', background: 'rgba(212,175,55,0.24)', color: '#f5d77b', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+            style={{ padding: '4px 10px', borderRadius: 999, border: '1px solid rgba(232,197,104,0.34)', background: 'rgba(232,197,104,0.14)', color: '#f6dc93', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}
           >
             {isBn ? 'খুলুন' : 'Open'}
           </button>
@@ -2440,7 +2508,7 @@ function SmartWhatsAppChat() {
               if (aiCallStatus !== 'idle') stopAiVisitorCall();
               else stopLiveCall();
             }}
-            style={{ padding: '4px 9px', borderRadius: 999, border: 'none', background: '#ef4444', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+            style={{ padding: '4px 10px', borderRadius: 999, border: 'none', background: 'linear-gradient(135deg, #ef4444, #dc2626)', color: '#fff', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}
           >
             {isBn ? 'কাটুন' : 'End'}
           </button>
@@ -2529,7 +2597,7 @@ function SmartWhatsAppChat() {
         </div>
       )}
 
-      {/* Unified Luxury Obsidian Glass + Champagne Gold Concierge Hub */}
+      {/* Unified Ultra-Luxury Obsidian Glass + Brushed Champagne Gold Concierge Hub */}
       {open && (
         <div
           ref={cardRef}
@@ -2537,51 +2605,69 @@ function SmartWhatsAppChat() {
           role="dialog"
           aria-modal="true"
           style={{
-            width: 374,
+            width: 382,
             maxWidth: 'calc(100vw - 24px)',
-            borderRadius: 22,
+            borderRadius: 24,
             overflow: 'hidden',
-            background: 'linear-gradient(168deg, rgba(11, 13, 22, 0.97) 0%, rgba(18, 16, 30, 0.98) 100%)',
-            backdropFilter: 'blur(24px)',
-            WebkitBackdropFilter: 'blur(24px)',
-            border: '1px solid rgba(212, 175, 55, 0.34)',
-            boxShadow: '0 26px 70px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.04) inset',
+            background: 'linear-gradient(170deg, rgba(8, 10, 16, 0.985) 0%, rgba(13, 14, 24, 0.99) 55%, rgba(9, 10, 16, 0.99) 100%)',
+            backdropFilter: 'blur(28px)',
+            WebkitBackdropFilter: 'blur(28px)',
+            border: '1px solid rgba(232, 197, 104, 0.28)',
+            boxShadow: '0 32px 84px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255,255,255,0.035) inset, inset 0 1px 0 rgba(246, 222, 152, 0.28)',
             color: '#f8fafc',
             display: 'flex',
             flexDirection: 'column',
-            maxHeight: 'min(620px, calc(100vh - 96px))'
+            maxHeight: 'min(640px, calc(100vh - 96px))'
           }}
         >
-          {/* Luxury Header */}
+          {/* Editorial Luxury Header */}
           <div style={{
-            padding: '13px 15px 11px',
-            background: 'linear-gradient(135deg, rgba(212, 175, 55, 0.14) 0%, rgba(16, 185, 129, 0.06) 55%, rgba(11, 13, 22, 0.6) 100%)',
-            borderBottom: '1px solid rgba(212, 175, 55, 0.18)',
+            padding: '15px 16px 13px',
+            background: 'radial-gradient(ellipse 88% 125% at 10% 0%, rgba(232, 197, 104, 0.15) 0%, rgba(16, 185, 129, 0.045) 48%, rgba(8, 10, 16, 0.2) 82%)',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.065)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 10
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <div style={{ position: 'relative', width: 40, height: 40, borderRadius: '50%', flexShrink: 0, padding: 2, background: 'linear-gradient(135deg, #e5c158, #8b5cf6, #10b981)', boxShadow: '0 0 18px rgba(212, 175, 55, 0.32)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+              <div style={{
+                position: 'relative',
+                width: 42,
+                height: 42,
+                borderRadius: '50%',
+                flexShrink: 0,
+                padding: 1.5,
+                background: 'linear-gradient(135deg, rgba(246,220,147,0.9), rgba(167,139,250,0.45), rgba(52,211,153,0.65))',
+                boxShadow: '0 0 22px rgba(232, 197, 104, 0.28)'
+              }}>
                 <img
                   src="/saika-crystal-orb.png"
                   alt="Saika Concierge"
-                  style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block', background: '#0b0d16' }}
+                  style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block', background: '#080a10' }}
                   onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
                 />
-                <span style={{ position: 'absolute', bottom: 0, right: 0, width: 10, height: 10, borderRadius: '50%', background: '#10b981', border: '2px solid #0b0d16', boxShadow: '0 0 8px #10b981' }} />
+                <span style={{ position: 'absolute', bottom: 0, right: 0, width: 10, height: 10, borderRadius: '50%', background: '#10b981', border: '2px solid #080a10', boxShadow: '0 0 10px rgba(16,185,129,0.85)' }} />
               </div>
               <div style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 14.5, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14.5, fontWeight: 700, color: '#fafaf9', letterSpacing: '0.015em' }}>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{brand} Concierge</span>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0 }}>
-                    <circle cx="12" cy="12" r="10" fill="#d4af37" />
-                    <path d="M8 12.2l2.6 2.6L16.4 9" stroke="#0b0d16" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0 }}>
+                    <defs>
+                      <linearGradient id="concVerifyGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="#f8e3a3" />
+                        <stop offset="100%" stopColor="#c99b2e" />
+                      </linearGradient>
+                    </defs>
+                    <circle cx="12" cy="12" r="10" fill="url(#concVerifyGold)" />
+                    <path d="M8.2 12.2l2.5 2.5L16.2 9.2" stroke="#080a10" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#cbd5e1', marginTop: 1 }}>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', flexShrink: 0 }} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#a8b3c7', marginTop: 2.5, fontWeight: 500 }}>
+                  <span style={{ position: 'relative', width: 6, height: 6, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <span style={{ position: 'absolute', inset: -2, borderRadius: '50%', background: '#34d399', animation: 'concLivePing 2.2s ease-in-out infinite' }} />
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#34d399' }} />
+                  </span>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {aiCfg.adminOnline
                       ? (isBn ? 'প্রতিনিধি ও সাইকা অনলাইনে · তাৎক্ষণিক উত্তর' : 'Live Agents & Saika Online')
@@ -2596,15 +2682,16 @@ function SmartWhatsAppChat() {
                 onClick={() => setConciergeLang((l) => (l === 'bn' ? 'en' : 'bn'))}
                 title="Switch Language (বাংলা / English)"
                 style={{
-                  padding: '4px 8px',
+                  padding: '5px 10px',
                   borderRadius: 999,
-                  border: '1px solid rgba(212, 175, 55, 0.42)',
-                  background: 'rgba(212, 175, 55, 0.14)',
-                  color: '#f5d77b',
+                  border: '1px solid rgba(232, 197, 104, 0.34)',
+                  background: 'rgba(232, 197, 104, 0.09)',
+                  color: '#f6dc93',
                   fontSize: 10.5,
-                  fontWeight: 800,
+                  fontWeight: 700,
                   cursor: 'pointer',
-                  letterSpacing: '0.02em'
+                  letterSpacing: '0.02em',
+                  boxShadow: 'inset 0 1px 0 rgba(255,235,175,0.16)'
                 }}
               >
                 {isBn ? 'বাংলা' : 'EN'}
@@ -2617,9 +2704,9 @@ function SmartWhatsAppChat() {
                   width: 30,
                   height: 30,
                   borderRadius: '50%',
-                  border: '1px solid rgba(255,255,255,0.12)',
-                  background: 'rgba(255,255,255,0.06)',
-                  color: '#cbd5e1',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  background: 'rgba(255,255,255,0.045)',
+                  color: '#94a3b8',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -2627,7 +2714,7 @@ function SmartWhatsAppChat() {
                   flexShrink: 0
                 }}
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
                   <line x1="18" y1="6" x2="6" y2="18" />
                   <line x1="6" y1="6" x2="18" y2="18" />
                 </svg>
@@ -2635,84 +2722,94 @@ function SmartWhatsAppChat() {
             </div>
           </div>
 
-          {/* 4-Tab Luxury Navigation Bar (hidden only while actively connected on a voice call) */}
+          {/* Sleek Apple/iOS-Style Recessed Segmented Pill Navigation Bar */}
           {!isCallInProgress && (
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(4, 1fr)',
-              gap: 4,
-              padding: '8px 10px',
-              background: 'rgba(255,255,255,0.025)',
-              borderBottom: '1px solid rgba(255,255,255,0.07)'
-            }}>
-              {[
-                {
-                  id: 'chat' as const,
-                  label: isBn ? 'AI চ্যাট' : 'AI Chat',
-                  icon: (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-                    </svg>
-                  )
-                },
-                {
-                  id: 'call' as const,
-                  label: isBn ? 'ফ্রি কল' : 'Free Call',
-                  icon: (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                    </svg>
-                  )
-                },
-                {
-                  id: 'track' as const,
-                  label: isBn ? 'ট্র্যাক' : 'Track',
-                  icon: (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="1" y="3" width="15" height="13" rx="2" />
-                      <polygon points="16 8 20 8 23 11 23 16 16 16 16 8" />
-                      <circle cx="5.5" cy="18.5" r="2.5" />
-                      <circle cx="18.5" cy="18.5" r="2.5" />
-                    </svg>
-                  )
-                },
-                {
-                  id: 'whatsapp' as const,
-                  label: 'WhatsApp',
-                  icon: <WhatsAppIcon size={14} variant="official" />
-                }
-              ].map((tb) => {
-                const active = hubTab === tb.id;
-                return (
-                  <button
-                    key={tb.id}
-                    type="button"
-                    onClick={() => {
-                      setHubTab(tb.id);
-                      setCallMode(tb.id === 'call');
-                    }}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 3,
-                      padding: '7px 4px',
-                      borderRadius: 12,
-                      border: active ? '1px solid rgba(212, 175, 55, 0.5)' : '1px solid transparent',
-                      background: active ? 'linear-gradient(135deg, rgba(212, 175, 55, 0.2), rgba(212, 175, 55, 0.06))' : 'transparent',
-                      color: active ? '#f5d77b' : '#94a3b8',
-                      fontSize: 10.5,
-                      fontWeight: active ? 800 : 600,
-                      cursor: 'pointer',
-                      transition: 'all 0.18s ease'
-                    }}
-                  >
-                    {tb.icon}
-                    <span>{tb.label}</span>
-                  </button>
-                );
-              })}
+            <div style={{ padding: '10px 14px 4px' }}>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, 1fr)',
+                gap: 4,
+                padding: 4,
+                borderRadius: 15,
+                background: 'rgba(255, 255, 255, 0.028)',
+                border: '1px solid rgba(255, 255, 255, 0.065)',
+                boxShadow: 'inset 0 2px 5px rgba(0, 0, 0, 0.42)'
+              }}>
+                {[
+                  {
+                    id: 'chat' as const,
+                    label: isBn ? 'AI চ্যাট' : 'AI Chat',
+                    icon: (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                      </svg>
+                    )
+                  },
+                  {
+                    id: 'call' as const,
+                    label: isBn ? 'ফ্রি কল' : 'Free Call',
+                    icon: (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                      </svg>
+                    )
+                  },
+                  {
+                    id: 'track' as const,
+                    label: isBn ? 'ট্র্যাক' : 'Track',
+                    icon: (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="1" y="3" width="15" height="13" rx="2" />
+                        <polygon points="16 8 20 8 23 11 23 16 16 16 16 8" />
+                        <circle cx="5.5" cy="18.5" r="2.5" />
+                        <circle cx="18.5" cy="18.5" r="2.5" />
+                      </svg>
+                    )
+                  },
+                  {
+                    id: 'whatsapp' as const,
+                    label: 'WhatsApp',
+                    icon: <WhatsAppIcon size={14} variant="official" />
+                  }
+                ].map((tb) => {
+                  const active = hubTab === tb.id;
+                  return (
+                    <button
+                      key={tb.id}
+                      type="button"
+                      className="conc-seg-tab"
+                      onClick={() => {
+                        setHubTab(tb.id);
+                        setCallMode(tb.id === 'call');
+                      }}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 3.5,
+                        padding: '8px 4px',
+                        borderRadius: 11,
+                        border: active ? '1px solid rgba(232, 197, 104, 0.38)' : '1px solid transparent',
+                        background: active
+                          ? 'linear-gradient(180deg, rgba(232, 197, 104, 0.19) 0%, rgba(212, 175, 55, 0.06) 100%)'
+                          : 'transparent',
+                        boxShadow: active
+                          ? '0 4px 14px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 236, 178, 0.24)'
+                          : 'none',
+                        color: active ? '#f6dc93' : '#8b97ad',
+                        fontSize: 10.5,
+                        fontWeight: active ? 700 : 500,
+                        letterSpacing: '0.01em',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {tb.icon}
+                      <span>{tb.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -3195,31 +3292,31 @@ function SmartWhatsAppChat() {
                   )}
 
                   {/* Crisp SVG Control Grid */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
-                    <button type="button" onClick={toggleAiVisitorMute} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(255,255,255,0.12)', background: aiMuted ? 'rgba(245,158,11,0.24)' : 'rgba(255,255,255,0.05)', color: '#fff', cursor: 'pointer' }}>
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 7 }}>
+                    <button type="button" className="conc-icon-tile" onClick={toggleAiVisitorMute} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, padding: '10px 4px', borderRadius: 14, border: '1px solid rgba(255,255,255,0.1)', background: aiMuted ? 'rgba(245,158,11,0.22)' : 'rgba(255,255,255,0.04)', color: '#f8fafc', cursor: 'pointer' }}>
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                         {aiMuted ? (<><line x1="1" y1="1" x2="23" y2="23" /><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" /><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" /></>) : (<><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /></>)}
                       </svg>
-                      <span style={{ fontSize: 10, fontWeight: 700 }}>{aiMuted ? (isBn ? 'আনমিউট' : 'Unmute') : (isBn ? 'মিউট' : 'Mute')}</span>
+                      <span style={{ fontSize: 10, fontWeight: 600 }}>{aiMuted ? (isBn ? 'আনমিউট' : 'Unmute') : (isBn ? 'মিউট' : 'Mute')}</span>
                     </button>
-                    <button type="button" onClick={toggleAiAudioMode} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: aiAudioMode === 'earpiece' ? '1px solid rgba(212,175,55,0.55)' : '1px solid rgba(255,255,255,0.12)', background: aiAudioMode === 'earpiece' ? 'rgba(212,175,55,0.2)' : 'rgba(255,255,255,0.05)', color: aiAudioMode === 'earpiece' ? '#f5d77b' : '#fff', cursor: 'pointer' }}>
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <button type="button" className="conc-icon-tile" onClick={toggleAiAudioMode} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, padding: '10px 4px', borderRadius: 14, border: aiAudioMode === 'earpiece' ? '1px solid rgba(232,197,104,0.5)' : '1px solid rgba(255,255,255,0.1)', background: aiAudioMode === 'earpiece' ? 'rgba(232,197,104,0.16)' : 'rgba(255,255,255,0.04)', color: aiAudioMode === 'earpiece' ? '#f6dc93' : '#f8fafc', cursor: 'pointer' }}>
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                         {aiAudioMode === 'speaker' ? (<><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /></>) : (<><path d="M3 18v-6a9 9 0 0 1 18 0v6" /><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" /></>)}
                       </svg>
-                      <span style={{ fontSize: 10, fontWeight: 700 }}>{aiAudioMode === 'speaker' ? (isBn ? 'স্পিকার' : 'Speaker') : (isBn ? 'ইয়ারপিস' : 'Earpiece')}</span>
+                      <span style={{ fontSize: 10, fontWeight: 600 }}>{aiAudioMode === 'speaker' ? (isBn ? 'স্পিকার' : 'Speaker') : (isBn ? 'ইয়ারপিস' : 'Earpiece')}</span>
                     </button>
-                    <button type="button" onClick={() => setAiShowKeypad((v) => !v)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(255,255,255,0.12)', background: aiShowKeypad ? 'rgba(212,175,55,0.2)' : 'rgba(255,255,255,0.05)', color: '#fff', cursor: 'pointer' }}>
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <button type="button" className="conc-icon-tile" onClick={() => setAiShowKeypad((v) => !v)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, padding: '10px 4px', borderRadius: 14, border: '1px solid rgba(255,255,255,0.1)', background: aiShowKeypad ? 'rgba(232,197,104,0.16)' : 'rgba(255,255,255,0.04)', color: '#f8fafc', cursor: 'pointer' }}>
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                       </svg>
-                      <span style={{ fontSize: 10, fontWeight: 700 }}>{isBn ? 'লিখুন' : 'Text'}</span>
+                      <span style={{ fontSize: 10, fontWeight: 600 }}>{isBn ? 'লিখুন' : 'Text'}</span>
                     </button>
-                    <button type="button" onClick={() => { setCallState('connecting'); stopAiVisitorCall(true); setTimeout(() => startLiveCall(true), 240); }} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(16,185,129,0.42)', background: 'rgba(16,185,129,0.15)', color: '#34d399', cursor: 'pointer' }}>
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <button type="button" className="conc-icon-tile" onClick={() => { setCallState('connecting'); stopAiVisitorCall(true); setTimeout(() => startLiveCall(true), 240); }} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, padding: '10px 4px', borderRadius: 14, border: '1px solid rgba(52,211,153,0.36)', background: 'rgba(16,185,129,0.12)', color: '#6ee7b7', cursor: 'pointer' }}>
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                         <circle cx="12" cy="7" r="4" />
                       </svg>
-                      <span style={{ fontSize: 10, fontWeight: 700 }}>{isBn ? 'প্রতিনিধি' : 'Agent'}</span>
+                      <span style={{ fontSize: 10, fontWeight: 600 }}>{isBn ? 'প্রতিনিধি' : 'Agent'}</span>
                     </button>
                   </div>
 
@@ -3303,136 +3400,280 @@ function SmartWhatsAppChat() {
 
                   {/* Ultra-Clean 1-Tap Luxury Call Launcher (Zero Form Friction!) */}
                   {currentProdCtx.productName && (
-                    <div style={{ padding: '7px 11px', borderRadius: 11, background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.28)', fontSize: 11, color: '#fde68a', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span>🛍️</span>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <div style={{
+                      padding: '8px 12px',
+                      borderRadius: 12,
+                      background: 'linear-gradient(135deg, rgba(232,197,104,0.09), rgba(255,255,255,0.02))',
+                      border: '1px solid rgba(232,197,104,0.24)',
+                      fontSize: 11,
+                      color: '#f6dc93',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7
+                    }}>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.9 }}>
+                        <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+                        <line x1="3" y1="6" x2="21" y2="6" />
+                        <path d="M16 10a4 4 0 0 1-8 0" />
+                      </svg>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>
                         {isBn ? `আপনি দেখছেন: ${currentProdCtx.productName}` : `Viewing: ${currentProdCtx.productName}`}
                       </span>
                     </div>
                   )}
 
                   {incomingAiCall && (
-                    <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(212,175,55,0.12)', border: '1px solid rgba(212,175,55,0.3)', color: '#fde68a', fontSize: 11.5 }}>
+                    <div style={{ padding: '8px 11px', borderRadius: 11, background: 'rgba(232,197,104,0.1)', border: '1px solid rgba(232,197,104,0.3)', color: '#f6dc93', fontSize: 11.5 }}>
                       {isBn ? 'আপনার AI কল প্রস্তুত। কল ধরতে নিচের বাটনে চাপুন।' : 'Your AI call is ready. Tap below to answer.'}
                     </div>
                   )}
 
                   {callErr && (
-                    <div style={{ padding: '9px 11px', borderRadius: 11, background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.32)', color: '#fca5a5', fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    <div style={{ padding: '9px 11px', borderRadius: 12, background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', color: '#fca5a5', fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 7 }}>
                       <span>{callErr}</span>
                       {(aiCfg.supportPhone || num) && (
                         <a
                           data-direct-tel="1"
                           href={`tel:${String(aiCfg.supportPhone || num).replace(/[^\d+]/g, '').replace(/^880/, '+880')}`}
-                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px 11px', borderRadius: 9, background: '#10b981', color: '#fff', fontWeight: 800, fontSize: 12, textDecoration: 'none' }}
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px 11px', borderRadius: 10, background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff', fontWeight: 700, fontSize: 12, textDecoration: 'none' }}
                         >
-                          📞 {isBn ? 'সরাসরি ফোনে কল করুন' : 'Call Phone Directly'} ({aiCfg.supportPhone || num})
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                          </svg>
+                          <span>{isBn ? 'সরাসরি ফোনে কল করুন' : 'Call Phone Directly'} ({aiCfg.supportPhone || num})</span>
                         </a>
                       )}
                     </div>
                   )}
 
-                  {/* 1-Tap Card 1: Saika AI 24/7 Free Voice */}
+                  {/* 1-Tap Card 1: Saika AI — Obsidian Velvet + Brushed Champagne Gold Luxury */}
                   {canUseAiCall && (
                     <button
                       type="button"
+                      className="conc-saika-btn"
                       onClick={startAiVisitorCall}
                       disabled={aiCallStatus === 'connecting'}
                       style={{
                         width: '100%',
-                        padding: '13px 14px',
-                        borderRadius: 16,
-                        border: 'none',
-                        background: 'linear-gradient(135deg, #f3d274 0%, #d4af37 55%, #b88b1e 100%)',
-                        color: '#0b0d16',
+                        padding: '14px 14px',
+                        borderRadius: 18,
+                        border: '1px solid rgba(232, 197, 104, 0.48)',
+                        background: 'linear-gradient(135deg, #1d180f 0%, #10121c 48%, #1c160b 100%)',
+                        color: '#fefce8',
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: 11,
+                        gap: 12,
                         textAlign: 'left',
-                        boxShadow: '0 10px 26px rgba(212, 175, 55, 0.34)'
+                        boxShadow: '0 14px 34px rgba(0, 0, 0, 0.48), 0 0 26px rgba(212, 175, 55, 0.13), inset 0 1px 0 rgba(255, 234, 173, 0.28)'
                       }}
                     >
-                      <div style={{ width: 42, height: 42, borderRadius: '50%', padding: 2, background: '#0b0d16', flexShrink: 0 }}>
-                        <img src="/saika-crystal-orb.png" alt="Saika" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }} />
+                      <div style={{
+                        width: 46,
+                        height: 46,
+                        borderRadius: '50%',
+                        padding: 1.5,
+                        background: 'linear-gradient(135deg, #f8e2a1 0%, #a98127 52%, #f4d685 100%)',
+                        boxShadow: '0 0 20px rgba(232, 197, 104, 0.34)',
+                        flexShrink: 0
+                      }}>
+                        <img
+                          src="/saika-crystal-orb.png"
+                          alt="Saika"
+                          style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block', background: '#090b12' }}
+                        />
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 13.5, fontWeight: 900, lineHeight: 1.2 }}>
-                          {aiCallStatus === 'connecting'
-                            ? (isBn ? 'সাইকার সাথে যুক্ত হচ্ছে…' : 'Connecting Saika…')
-                            : incomingAiCall
-                            ? (isBn ? 'সাইকা AI কল ধরুন' : 'Answer Saika AI Call')
-                            : (isBn ? 'সাইকা AI-কে ফ্রি কল করুন' : 'Call Saika AI (Free)')}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+                          <span style={{ fontSize: 14, fontWeight: 800, lineHeight: 1.2, color: '#fefce8', letterSpacing: '0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {aiCallStatus === 'connecting'
+                              ? (isBn ? 'সাইকার সাথে যুক্ত হচ্ছে…' : 'Connecting Saika…')
+                              : incomingAiCall
+                              ? (isBn ? 'সাইকা AI কল ধরুন' : 'Answer Saika AI')
+                              : (isBn ? 'সাইকা AI-কে কল করুন' : 'Call Saika AI')}
+                          </span>
+                          <span style={{
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            background: 'rgba(232, 197, 104, 0.15)',
+                            border: '1px solid rgba(232, 197, 104, 0.38)',
+                            color: '#f6dc93',
+                            letterSpacing: '0.02em',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0
+                          }}>
+                            {isBn ? '২৪/৭ ফ্রি' : '24/7 FREE'}
+                          </span>
                         </div>
-                        <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.85, marginTop: 2 }}>
-                          {isBn ? '✨ ২৪/৭ ফ্রি HD ভয়েস · সাথে সাথে রিসিভ ও অর্ডার' : '✨ 24/7 Free HD Voice · Instant Answer & Order'}
+                        <div style={{
+                          fontSize: 11,
+                          fontWeight: 500,
+                          color: 'rgba(241, 232, 208, 0.74)',
+                          marginTop: 4,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis'
+                        }}>
+                          {isBn ? 'ফ্রি HD ভয়েস · সাথে সাথে উত্তর ও অর্ডার' : 'Free HD Voice · Instant Answer & Order'}
                         </div>
                       </div>
-                      <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'rgba(11,13,22,0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <div style={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: '50%',
+                        background: 'linear-gradient(135deg, #f9e4a8 0%, #d9b243 52%, #b0851d 100%)',
+                        color: '#090b12',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                        boxShadow: '0 6px 18px rgba(212, 175, 55, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.55)'
+                      }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
                         </svg>
                       </div>
                     </button>
                   )}
 
-                  {/* 1-Tap Card 2: Direct Human Representative Free Voice */}
+                  {/* 1-Tap Card 2: Direct Human Representative — Smoked Emerald-Obsidian Luxury Glass */}
                   <button
                     type="button"
+                    className="conc-human-btn"
                     onClick={startLiveCall}
                     style={{
                       width: '100%',
-                      padding: '12px 14px',
-                      borderRadius: 15,
-                      border: '1px solid rgba(16,185,129,0.42)',
-                      background: 'linear-gradient(135deg, rgba(16,185,129,0.16), rgba(5,150,105,0.08))',
+                      padding: '13px 14px',
+                      borderRadius: 18,
+                      border: '1px solid rgba(52, 211, 153, 0.28)',
+                      background: 'linear-gradient(135deg, rgba(11, 33, 28, 0.78) 0%, rgba(10, 14, 21, 0.94) 55%, rgba(9, 26, 23, 0.82) 100%)',
                       color: '#fff',
                       cursor: 'pointer',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 11,
-                      textAlign: 'left'
+                      gap: 12,
+                      textAlign: 'left',
+                      boxShadow: '0 12px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(110, 231, 183, 0.16)'
                     }}
                   >
-                    <div style={{ width: 40, height: 40, borderRadius: '50%', background: 'rgba(16,185,129,0.22)', border: '1px solid rgba(16,185,129,0.45)', color: '#34d399', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <div style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      background: 'radial-gradient(circle at 30% 25%, rgba(52,211,153,0.22), rgba(16,185,129,0.06))',
+                      border: '1px solid rgba(52,211,153,0.36)',
+                      color: '#6ee7b7',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      boxShadow: '0 0 18px rgba(16,185,129,0.18)'
+                    }}>
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
                         <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
                       </svg>
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 800, color: '#ecfdf5', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span>{isBn ? 'সরাসরি প্রতিনিধির সাথে ফ্রি কল' : 'Call Human Agent (Free)'}</span>
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#f1f5f9', letterSpacing: '0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {isBn ? 'সরাসরি প্রতিনিধির সাথে কল' : 'Call Human Agent (Free)'}
                       </div>
-                      <div style={{ fontSize: 10.5, color: aiCfg.adminOnline ? '#6ee7b7' : '#fde68a', fontWeight: 700, marginTop: 2 }}>
-                        {aiCfg.adminOnline
-                          ? (isBn ? '🟢 প্রতিনিধি এখন অনলাইনে আছেন' : '🟢 Representative Online Now')
-                          : (isBn ? '🟡 ব্যস্ত থাকলে ১৫ সেকেন্ডে সাইকা রিসিভ করবে' : '🟡 Auto-connects Saika if busy')}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: aiCfg.adminOnline ? '#6ee7b7' : '#fcd34d', fontWeight: 600, marginTop: 3.5 }}>
+                        <span style={{ position: 'relative', width: 7, height: 7, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          {aiCfg.adminOnline && (
+                            <span style={{ position: 'absolute', inset: -2.5, borderRadius: '50%', background: '#34d399', animation: 'concLivePing 1.9s ease-in-out infinite' }} />
+                          )}
+                          <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: aiCfg.adminOnline ? '#34d399' : '#fbbf24', boxShadow: aiCfg.adminOnline ? '0 0 8px #34d399' : '0 0 6px #fbbf24' }} />
+                        </span>
+                        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {aiCfg.adminOnline
+                            ? (isBn ? 'প্রতিনিধি এখন অনলাইনে আছেন' : 'Representative Online Now')
+                            : (isBn ? 'ব্যস্ত থাকলে ১৫ সেকেন্ডে সাইকা রিসিভ করবে' : 'Auto-connects Saika in 15s if busy')}
+                        </span>
                       </div>
+                    </div>
+                    <div style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: '50%',
+                      background: 'rgba(52, 211, 153, 0.11)',
+                      border: '1px solid rgba(52, 211, 153, 0.28)',
+                      color: '#6ee7b7',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0
+                    }}>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
                     </div>
                   </button>
 
-                  {/* Compact Optional Details & Callback Strip (Keeps Main Screen Minimal & Effortless!) */}
-                  <div style={{ borderRadius: 12, background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.09)', overflow: 'hidden' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: (showOptionalCallerFields || cbOpen) ? '1px solid rgba(255,255,255,0.08)' : 'none' }}>
+                  {/* Minimal Frosted Glass Utility Bar (Crisp Monochrome SVGs — Zero Clutter) */}
+                  <div style={{
+                    borderRadius: 14,
+                    background: 'rgba(255, 255, 255, 0.024)',
+                    border: '1px solid rgba(255, 255, 255, 0.075)',
+                    overflow: 'hidden'
+                  }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: (showOptionalCallerFields || cbOpen) ? '1px solid rgba(255,255,255,0.07)' : 'none' }}>
                       <button
                         type="button"
+                        className="conc-util-btn"
                         onClick={() => { setShowOptionalCallerFields((v) => !v); setCbOpen(false); }}
-                        style={{ padding: '9px 8px', background: showOptionalCallerFields ? 'rgba(212,175,55,0.12)' : 'transparent', border: 'none', borderRight: '1px solid rgba(255,255,255,0.08)', color: showOptionalCallerFields ? '#f5d77b' : '#cbd5e1', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                        style={{
+                          padding: '10px 8px',
+                          background: showOptionalCallerFields ? 'rgba(232,197,104,0.1)' : 'transparent',
+                          border: 'none',
+                          borderRight: '1px solid rgba(255,255,255,0.07)',
+                          color: showOptionalCallerFields ? '#f6dc93' : '#aeb9cc',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6
+                        }}
                       >
-                        {isBn ? '✏️ নাম / নম্বর (ঐচ্ছিক)' : '✏️ Name / Phone'}
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.85, flexShrink: 0 }}>
+                          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                          <circle cx="12" cy="7" r="4" />
+                        </svg>
+                        <span>{isBn ? 'নাম / নম্বর' : 'Name / Phone'}</span>
                       </button>
                       <button
                         type="button"
+                        className="conc-util-btn"
                         onClick={() => { setCbOpen((v) => !v); setShowOptionalCallerFields(false); setCbResult(null); }}
-                        style={{ padding: '9px 8px', background: cbOpen ? 'rgba(212,175,55,0.12)' : 'transparent', border: 'none', color: cbOpen ? '#f5d77b' : '#cbd5e1', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                        style={{
+                          padding: '10px 8px',
+                          background: cbOpen ? 'rgba(232,197,104,0.1)' : 'transparent',
+                          border: 'none',
+                          color: cbOpen ? '#f6dc93' : '#aeb9cc',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6
+                        }}
                       >
-                        {isBn ? '📲 কলব্যাক রিকোয়েস্ট' : '📲 Request Callback'}
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.85, flexShrink: 0 }}>
+                          <polyline points="16 2 16 8 22 8" />
+                          <line x1="23" y1="1" x2="16" y2="8" />
+                          <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                        </svg>
+                        <span>{isBn ? 'কলব্যাক রিকোয়েস্ট' : 'Request Callback'}</span>
                       </button>
                     </div>
 
                     {showOptionalCallerFields && (
-                      <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8 }}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                           {intentChips.map((chip) => {
                             const sel = callDept === chip.key;
@@ -3442,14 +3683,14 @@ function SmartWhatsAppChat() {
                                 type="button"
                                 onClick={() => setCallDept(chip.key)}
                                 style={{
-                                  padding: '4px 9px',
+                                  padding: '4.5px 10px',
                                   borderRadius: 999,
                                   fontSize: 10.5,
-                                  fontWeight: 700,
+                                  fontWeight: 600,
                                   cursor: 'pointer',
-                                  border: sel ? '1px solid #e5c158' : '1px solid rgba(255,255,255,0.12)',
-                                  background: sel ? 'rgba(212,175,55,0.22)' : 'rgba(255,255,255,0.04)',
-                                  color: sel ? '#f5d77b' : '#cbd5e1'
+                                  border: sel ? '1px solid rgba(232,197,104,0.65)' : '1px solid rgba(255,255,255,0.1)',
+                                  background: sel ? 'rgba(232,197,104,0.18)' : 'rgba(255,255,255,0.03)',
+                                  color: sel ? '#f6dc93' : '#cbd5e1'
                                 }}
                               >
                                 {isBn ? chip.bn : chip.en}
@@ -3457,50 +3698,60 @@ function SmartWhatsAppChat() {
                             );
                           })}
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
                           <input
                             type="text"
                             placeholder={isBn ? 'আপনার নাম' : 'Your Name'}
                             value={callerName}
                             onChange={(e) => setCallerName(e.target.value)}
-                            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.05)', color: '#fff', fontSize: 12, outline: 'none' }}
+                            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.11)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12, outline: 'none' }}
                           />
                           <input
                             type="tel"
                             placeholder={isBn ? 'মোবাইল নম্বর' : 'Mobile No.'}
                             value={callerPhone}
                             onChange={(e) => setCallerPhone(e.target.value)}
-                            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.05)', color: '#fff', fontSize: 12, outline: 'none' }}
+                            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.11)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12, outline: 'none' }}
                           />
                         </div>
                       </div>
                     )}
 
                     {cbOpen && (
-                      <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 7 }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <div style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
                           <input
                             type="text"
                             placeholder={isBn ? 'আপনার নাম' : 'Your Name'}
                             value={callerName}
                             onChange={(e) => setCallerName(e.target.value)}
-                            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.05)', color: '#fff', fontSize: 12, outline: 'none' }}
+                            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.11)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12, outline: 'none' }}
                           />
                           <input
                             type="tel"
                             placeholder={isBn ? '01XXXXXXXXX' : 'Mobile No.'}
                             value={callerPhone}
                             onChange={(e) => setCallerPhone(e.target.value)}
-                            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.05)', color: '#fff', fontSize: 12, outline: 'none' }}
+                            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.11)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12, outline: 'none' }}
                           />
                         </div>
                         <button
                           type="button"
                           disabled={cbBusy}
                           onClick={submitCallbackRequest}
-                          style={{ width: '100%', padding: '9px 12px', borderRadius: 9, border: '1px solid rgba(212,175,55,0.45)', background: 'rgba(212,175,55,0.18)', color: '#f5d77b', fontWeight: 800, fontSize: 12, cursor: 'pointer' }}
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: 10,
+                            border: '1px solid rgba(232,197,104,0.42)',
+                            background: 'linear-gradient(135deg, rgba(232,197,104,0.2), rgba(212,175,55,0.08))',
+                            color: '#f6dc93',
+                            fontWeight: 700,
+                            fontSize: 12,
+                            cursor: 'pointer'
+                          }}
                         >
-                          {cbBusy ? (isBn ? 'পাঠানো হচ্ছে…' : 'Sending…') : (isBn ? '📲 ফ্রি কলব্যাক পাঠান — আমরাই কল দেব' : '📲 Request Instant Callback')}
+                          {cbBusy ? (isBn ? 'পাঠানো হচ্ছে…' : 'Sending…') : (isBn ? 'ফ্রি কলব্যাক পাঠান — আমরাই কল দেব' : 'Request Instant Callback')}
                         </button>
                         {cbResult && (
                           <div style={{ fontSize: 11, color: cbResult.ok ? '#6ee7b7' : '#fca5a5', lineHeight: 1.4 }}>
@@ -3534,46 +3785,57 @@ function SmartWhatsAppChat() {
                       <span
                         style={{
                           fontSize: 10,
-                          fontWeight: 800,
-                          padding: '2px 7px',
+                          fontWeight: 700,
+                          padding: '2.5px 8px',
                           borderRadius: 999,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
                           background: callQuality.reconnecting
-                            ? 'rgba(245,158,11,0.22)'
-                            : callQuality.level === 'good'
-                            ? 'rgba(16,185,129,0.18)'
-                            : callQuality.level === 'fair'
                             ? 'rgba(245,158,11,0.18)'
-                            : 'rgba(239,68,68,0.22)',
-                          color: callQuality.reconnecting
-                            ? '#fbbf24'
                             : callQuality.level === 'good'
-                            ? '#34d399'
+                            ? 'rgba(16,185,129,0.15)'
                             : callQuality.level === 'fair'
-                            ? '#fbbf24'
-                            : '#f87171',
-                          border: '1px solid rgba(255,255,255,0.12)'
+                            ? 'rgba(245,158,11,0.15)'
+                            : 'rgba(239,68,68,0.18)',
+                          color: callQuality.reconnecting
+                            ? '#fcd34d'
+                            : callQuality.level === 'good'
+                            ? '#6ee7b7'
+                            : callQuality.level === 'fair'
+                            ? '#fcd34d'
+                            : '#fca5a5',
+                          border: '1px solid rgba(255,255,255,0.1)'
                         }}
                       >
-                        {callQuality.reconnecting
-                          ? (isBn ? '🔄 রিকানেক্ট হচ্ছে…' : '🔄 Reconnecting…')
-                          : `${callQuality.level === 'good' ? '🟢 HD' : callQuality.level === 'fair' ? '🟡 Fair' : '🔴 Weak'}${callQuality.rttMs != null ? ` · ${callQuality.rttMs}ms` : ''}`}
+                        <span style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: '50%',
+                          background: callQuality.reconnecting ? '#fbbf24' : callQuality.level === 'good' ? '#34d399' : callQuality.level === 'fair' ? '#fbbf24' : '#f87171'
+                        }} />
+                        <span>
+                          {callQuality.reconnecting
+                            ? (isBn ? 'রিকানেক্ট হচ্ছে…' : 'Reconnecting…')
+                            : `${callQuality.level === 'good' ? 'HD' : callQuality.level === 'fair' ? 'Fair' : 'Weak'}${callQuality.rttMs != null ? ` · ${callQuality.rttMs}ms` : ''}`}
+                        </span>
                       </span>
                     )}
                   </div>
 
                   {callState === 'ringing' && humanFallbackSecs !== null && (
-                    <div style={{ margin: '2px auto 10px', padding: '7px 10px', borderRadius: 11, background: 'rgba(212,175,55,0.12)', border: '1px solid rgba(212,175,55,0.34)', fontSize: 11, color: '#fde68a', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ margin: '4px auto 10px', padding: '9px 11px', borderRadius: 13, background: 'rgba(232,197,104,0.09)', border: '1px solid rgba(232,197,104,0.3)', fontSize: 11, color: '#f6dc93', display: 'flex', flexDirection: 'column', gap: 7 }}>
                       <span>
                         {isBn
-                          ? `🤖 প্রতিনিধি ব্যস্ত থাকলে ${humanFallbackSecs} সেকেন্ড পর সাইকা অটো রিসিভ করবে`
-                          : `🤖 Saika AI auto-answers in ${humanFallbackSecs}s if agents are busy`}
+                          ? `প্রতিনিধি ব্যস্ত থাকলে ${humanFallbackSecs} সেকেন্ড পর সাইকা অটো রিসিভ করবে`
+                          : `Saika AI auto-answers in ${humanFallbackSecs}s if agents are busy`}
                       </span>
                       <button
                         type="button"
                         onClick={() => { stopLiveCall(true); setTimeout(() => startAiVisitorCallRef.current?.(), 180); }}
-                        style={{ padding: '6px 10px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, #f3d274, #d4af37)', color: '#0b0d16', fontWeight: 800, fontSize: 11, cursor: 'pointer' }}
+                        style={{ padding: '7px 11px', borderRadius: 9, border: 'none', background: 'linear-gradient(135deg, #f8e2a1, #d4af37)', color: '#090b12', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}
                       >
-                        ✨ {isBn ? 'অপেক্ষা না করে এখনই সাইকার সাথে বলুন' : 'Talk to Saika AI Now'}
+                        {isBn ? 'অপেক্ষা না করে এখনই সাইকার সাথে বলুন' : 'Talk to Saika AI Now'}
                       </button>
                     </div>
                   )}
