@@ -1,7 +1,7 @@
 {
-  "versionCode": 18,
-  "versionName": "2.6.1",
+  "versionCode": 19,
+  "versionName": "2.6.2",
   "apkUrl": "https://raw.githubusercontent.com/metroomaa-cell/metromaa/main/web/dist/ShakilEcom.apk",
-  "sha256": "6a49de99f1d35c0647ff32800e7d237fb0cbfdea1557fd112b9a4fe6bc7c6950",
-  "releaseNotes": "v2.6.1: Supports Triple-Credential login (Registered Email + Username + Password + Email OTP) with 30-day sessions matching the web admin panel, plus background bKash/Nagad SMS auto-verification for Smart Anti-RTO Advance Guard."
+  "sha256": "5ceca253ac044f75b8519584b2138b0e1193ee7d2e58dfb9031b28973225eb66",
+  "releaseNotes": "v2.6.2: Clean empty input boxes (all placeholders removed), fixed /api/upload image publishing, smart 1-tap Steadfast/Pathao/RedX courier booking, in-app Advance Payment verify controls, and instant 5-min auto-update + manual update button."
 }
