@@ -5460,11 +5460,11 @@ select.field:disabled{opacity:.5;cursor:not-allowed}
   border-radius: 13px 13px 0 0 !important;
   position: relative !important;
   overflow: hidden !important;
-  padding: 2px !important;
+  padding: 2px 2px 0 !important;
   border-bottom: 1px solid rgba(180, 142, 76, 0.14) !important;
 }
 .product-card .pc-image {
-  border-radius: 12px !important;
+  border-radius: 12px 12px 0 0 !important;
   transform: scale(1) !important;
   transition: transform 0.4s ease !important;
 }
@@ -5472,7 +5472,7 @@ select.field:disabled{opacity:.5;cursor:not-allowed}
   top: 2px !important;
   left: 2px !important;
   width: calc(100% - 4px) !important;
-  height: calc(100% - 4px) !important;
+  height: calc(100% - 2px) !important;
 }
 .product-card:hover .pc-image {
   transform: scale(1.03) !important;
