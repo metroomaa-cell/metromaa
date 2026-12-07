@@ -4504,11 +4504,11 @@ match=${host}
 });
 
 function getWebRtcIceServers(tel = null) {
-  const servers = [
-    { urls: ['stun:stun.l.google.com:19302', 'stun:14.128.14.206:3478'] }
-  ];
   const turnHost = String(process.env.TURN_HOST || tel?.turnHost || '14.128.14.206').trim();
-  const turnPort = Number(process.env.TURN_PORT || tel?.turnPort || 3478);
+  const turnPort = Number(process.env.TURN_PORT || tel?.turnPort || 5349);
+  const servers = [
+    { urls: ['stun:stun.l.google.com:19302', `stun:${turnHost}:${turnPort}`] }
+  ];
   const turnSecret = String(process.env.TURN_SHARED_SECRET || tel?.turnSecret || 'SecrateTurn#2026!Relay9xK').trim();
   if (turnHost && turnSecret) {
     const expiry = Math.floor(Date.now() / 1000) + 12 * 3600;
