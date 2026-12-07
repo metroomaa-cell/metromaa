@@ -1353,8 +1353,8 @@ function SmartWhatsAppChat() {
         setTimeout(() => {
           setCallState('connecting');
           stopAiVisitorCall();
-          startLiveCallRef.current?.(true);
-        }, 900);
+          setTimeout(() => startLiveCallRef.current?.(true), 240);
+        }, 700);
       },
       onVolume: (lvl) => setAiVol(lvl)
     });
@@ -1730,7 +1730,7 @@ function SmartWhatsAppChat() {
       if (!/^\/(?:page|landing|p)\//i.test(window.location.pathname || '')) return;
       const t = e.target as HTMLElement | null;
       const telEl = t?.closest('a[href^="tel:"]') as HTMLElement | null;
-      if (telEl && !telEl.hasAttribute('data-direct-tel')) {
+      if (telEl && !telEl.hasAttribute('data-direct-tel') && !telEl.closest('.secrate-smart-wa-wrap')) {
         e.preventDefault();
         e.stopPropagation();
         onOpenSaika();
@@ -1781,7 +1781,27 @@ function SmartWhatsAppChat() {
     return () => { if (callTimerRef.current) clearInterval(callTimerRef.current); };
   }, [callState]);
 
+  const liveConnectTimerRef = useRef<any>(null);
+  const aiSummaryForTransferRef = useRef<string>('');
+
+  useEffect(() => {
+    const recent = aiTurns.filter((t) => t.role === 'user' || t.role === 'ai').slice(-3).map((t) => `${t.role === 'user' ? 'কাস্টমার' : 'সাইকা'}: ${t.text}`).join(' / ');
+    if (recent) aiSummaryForTransferRef.current = recent.slice(0, 240);
+  }, [aiTurns]);
+
+  useEffect(() => {
+    return () => {
+      if (liveConnectTimerRef.current) clearTimeout(liveConnectTimerRef.current);
+      try { sessionRef.current?.terminate(); } catch (_) {}
+      try { uaRef.current?.stop(); } catch (_) {}
+    };
+  }, []);
+
   const stopLiveCall = () => {
+    if (liveConnectTimerRef.current) {
+      clearTimeout(liveConnectTimerRef.current);
+      liveConnectTimerRef.current = null;
+    }
     const sess = sessionRef.current;
     const ua = uaRef.current;
     sessionRef.current = null;
@@ -1791,19 +1811,23 @@ function SmartWhatsAppChat() {
       fetch('/api/calls/queue/leave', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ticketId: callQueueRef.current.ticketId })
+        body: JSON.stringify({ ticketId: callQueueRef.current.ticketId, visitorId })
       }).catch(() => {});
       callQueueRef.current = null;
     }
     setCallQueueInfo(null);
-    fetch('/api/calls/visitor-cancel', { method: 'POST' }).catch(() => {});
+    fetch('/api/calls/visitor-cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitorId })
+    }).catch(() => {});
     if (sess) {
       try { sess.terminate(); } catch (_) {}
     }
     if (ua) {
       setTimeout(() => {
         try { ua.stop(); } catch (_) {}
-      }, 600);
+      }, 450);
     }
     setCallState('form');
     setCallSecs(0);
@@ -1812,9 +1836,29 @@ function SmartWhatsAppChat() {
 
   const startLiveCall = async (isTransfer: any = false) => {
     const forceTransfer = isTransfer === true;
+    // Prevent duplicate concurrent SIP sessions on double-click
+    if (sessionRef.current) {
+      try { sessionRef.current.terminate(); } catch (_) {}
+      sessionRef.current = null;
+    }
+    if (uaRef.current) {
+      try { uaRef.current.stop(); } catch (_) {}
+      uaRef.current = null;
+    }
+    if (liveConnectTimerRef.current) {
+      clearTimeout(liveConnectTimerRef.current);
+      liveConnectTimerRef.current = null;
+    }
     setCallErr('');
+    let liveIceServers: any[] = [{ urls: 'stun:stun.l.google.com:19302' }];
     try {
       const cfgRes = await fetch('/api/ai-call/config?_=' + Date.now()).then((r) => r.json()).catch(() => null);
+      if (Array.isArray(cfgRes?.iceServers) && cfgRes.iceServers.length > 0) {
+        liveIceServers = cfgRes.iceServers;
+      }
+      if (cfgRes?.supportPhone && !aiCfg.supportPhone) {
+        setAiCfg((prev) => ({ ...prev, supportPhone: String(cfgRes.supportPhone || '') }));
+      }
       if (!forceTransfer && cfgRes && cfgRes.adminOnline === false) {
         triggerDirectPhoneFallback();
         return;
@@ -1823,6 +1867,14 @@ function SmartWhatsAppChat() {
     setCallState('connecting');
     setCallSecs(0);
     setHumanAudioMode('speaker');
+    const pageCtx = buildCurrentPageContext();
+    const curProd = getCurrentPageProductContext();
+    const smartContextPayload = {
+      productName: curProd.productName || (pageCtx.productSlug ? pageCtx.productSlug.replace(/-/g, ' ') : ''),
+      cartSummary: pageCtx.cartSummary || '',
+      currentPage: curProd.pageUrl || pageCtx.pageUrl || '',
+      aiSummary: forceTransfer ? aiSummaryForTransferRef.current : ''
+    };
     try {
       const conn: any = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
       const netType = conn ? (conn.type && conn.type !== 'unknown' ? conn.type : conn.effectiveType || '') : '';
@@ -1834,7 +1886,7 @@ function SmartWhatsAppChat() {
       const qRes = await fetch('/api/calls/queue/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visitorId, name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim(), address: earlyAddr, dept: callDept, networkType: netType })
+        body: JSON.stringify({ visitorId, name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim(), address: earlyAddr, dept: callDept, networkType: netType, ...smartContextPayload })
       }).then((r) => r.json()).catch(() => null);
       if (qRes?.ticketId) {
         callQueueRef.current = qRes;
@@ -1877,9 +1929,21 @@ function SmartWhatsAppChat() {
       uaRef.current = ua;
 
       let hasDialed = false;
+      liveConnectTimerRef.current = setTimeout(() => {
+        if (!hasDialed && uaRef.current === ua) {
+          try { ua.stop(); } catch (_) {}
+          uaRef.current = null;
+          triggerDirectPhoneFallback(isBn ? 'কল সার্ভারে সংযোগে বিলম্ব হয়েছে — সরাসরি ফোনে কল করুন।' : 'Call server timeout — please call directly.');
+        }
+      }, 12000);
+
       ua.on('registered', () => {
         if (hasDialed) return;
         hasDialed = true;
+        if (liveConnectTimerRef.current) {
+          clearTimeout(liveConnectTimerRef.current);
+          liveConnectTimerRef.current = null;
+        }
         setCallState('ringing');
 
         let draftAddr = '';
@@ -1910,18 +1974,26 @@ function SmartWhatsAppChat() {
             address: draftAddr,
             dept: callDept,
             networkType: netType2,
-            serialNumber: callQueueRef.current?.serialNumber || null
+            serialNumber: callQueueRef.current?.serialNumber || null,
+            ...smartContextPayload
           })
         }).catch(() => {});
         const session = ua.call(`sip:${sipQueueExt}@${sipDomain}`, {
-          mediaConstraints: { audio: true, video: false },
-          pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
+          mediaConstraints: {
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            },
+            video: false
+          },
+          pcConfig: { iceServers: liveIceServers },
           eventHandlers: {
             progress: () => setCallState('ringing'),
             accepted: () => {
               try { window.speechSynthesis?.cancel(); } catch (_) {}
               if (callQueueRef.current?.ticketId) {
-                fetch('/api/calls/queue/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticketId: callQueueRef.current.ticketId }) }).catch(() => {});
+                fetch('/api/calls/queue/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticketId: callQueueRef.current.ticketId, visitorId }) }).catch(() => {});
               }
               setCallState('connected');
             },
@@ -1931,6 +2003,10 @@ function SmartWhatsAppChat() {
             },
             ended: () => stopLiveCall(),
             failed: (ev: any) => {
+              if (liveConnectTimerRef.current) {
+                clearTimeout(liveConnectTimerRef.current);
+                liveConnectTimerRef.current = null;
+              }
               if (uaRef.current) {
                 try { uaRef.current.stop(); } catch (_) {}
                 uaRef.current = null;
@@ -1939,7 +2015,7 @@ function SmartWhatsAppChat() {
               fetch('/api/calls/visitor-missed', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim() || 'Guest' })
+                body: JSON.stringify({ visitorId, name: callerName.trim() || 'Website Visitor', phone: callerPhone.trim() || 'Guest' })
               }).catch(() => {});
               const causeStr = String(ev?.cause || '');
               const wasRejectedOrBusy = ev?.originator === 'remote' || /busy|reject|declin|terminat|unavailable/i.test(causeStr);
@@ -1968,16 +2044,23 @@ function SmartWhatsAppChat() {
         session.on?.('icecandidate', (ev: any) => {
           if (iceReadyDone) return;
           const cand = ev?.candidate?.candidate || '';
-          if (cand.includes('srflx') || cand.includes('relay')) {
+          if (cand.includes('relay')) {
             iceReadyDone = true;
             if (iceTimer) clearTimeout(iceTimer);
             try { ev.ready(); } catch (_) {}
+          } else if (cand.includes('srflx')) {
+            if (iceTimer) clearTimeout(iceTimer);
+            iceTimer = setTimeout(() => {
+              if (iceReadyDone) return;
+              iceReadyDone = true;
+              try { ev.ready(); } catch (_) {}
+            }, 450);
           } else if (!iceTimer) {
             iceTimer = setTimeout(() => {
               if (iceReadyDone) return;
               iceReadyDone = true;
               try { ev.ready(); } catch (_) {}
-            }, 300);
+            }, 1400);
           }
         });
         const bindRemotePc = (pc: any) => {
@@ -1986,6 +2069,7 @@ function SmartWhatsAppChat() {
             if (remoteAudioRef.current) {
               remoteAudioRef.current.srcObject = rStream;
               remoteAudioRef.current.muted = false;
+              remoteAudioRef.current.volume = 1.0;
               remoteAudioRef.current.play().catch(() => {});
             }
           };
@@ -2000,12 +2084,23 @@ function SmartWhatsAppChat() {
       });
 
       ua.on('registrationFailed', () => {
-        setCallErr(isBn ? 'কল সার্ভারে সংযোগ করা যায়নি।' : 'Could not connect to call server.');
-        setCallState('error');
+        if (liveConnectTimerRef.current) { clearTimeout(liveConnectTimerRef.current); liveConnectTimerRef.current = null; }
+        if (uaRef.current === ua) { try { ua.stop(); } catch (_) {} uaRef.current = null; }
+        triggerDirectPhoneFallback(isBn ? 'কল সার্ভারে সংযোগ করা যায়নি — সরাসরি ফোনে কল করুন।' : 'Could not connect to call server.');
+      });
+
+      ua.on('disconnected', () => {
+        if (!hasDialed && uaRef.current === ua) {
+          if (liveConnectTimerRef.current) { clearTimeout(liveConnectTimerRef.current); liveConnectTimerRef.current = null; }
+          try { ua.stop(); } catch (_) {}
+          uaRef.current = null;
+          triggerDirectPhoneFallback(isBn ? 'কল সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে।' : 'Call server disconnected.');
+        }
       });
 
       ua.start();
     } catch (e: any) {
+      if (liveConnectTimerRef.current) { clearTimeout(liveConnectTimerRef.current); liveConnectTimerRef.current = null; }
       setCallErr(e?.message || 'Microphone or WebRTC error');
       setCallState('error');
     }
@@ -2892,7 +2987,7 @@ function SmartWhatsAppChat() {
                       </svg>
                       <span style={{ fontSize: 10, fontWeight: 700 }}>{isBn ? 'লিখুন' : 'Text'}</span>
                     </button>
-                    <button type="button" onClick={() => { setCallState('connecting'); stopAiVisitorCall(); startLiveCall(true); }} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(16,185,129,0.42)', background: 'rgba(16,185,129,0.15)', color: '#34d399', cursor: 'pointer' }}>
+                    <button type="button" onClick={() => { setCallState('connecting'); stopAiVisitorCall(); setTimeout(() => startLiveCall(true), 240); }} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(16,185,129,0.42)', background: 'rgba(16,185,129,0.15)', color: '#34d399', cursor: 'pointer' }}>
                       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                         <circle cx="12" cy="7" r="4" />
@@ -2979,6 +3074,7 @@ function SmartWhatsAppChat() {
                       <span>{callErr}</span>
                       {(aiCfg.supportPhone || num) && (
                         <a
+                          data-direct-tel="1"
                           href={`tel:${String(aiCfg.supportPhone || num).replace(/[^\d+]/g, '').replace(/^880/, '+880')}`}
                           style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 10px', borderRadius: 8, background: '#10b981', color: '#fff', fontWeight: 800, fontSize: 12, textDecoration: 'none' }}
                         >

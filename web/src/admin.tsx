@@ -30484,18 +30484,25 @@ function WebCallDialer() {
     return fallback;
   };
 
-  // Start dual-stream (Local Mic + Remote Audio) MediaRecorder
-  const startCallRecording = async (remoteStream?: MediaStream | null) => {
+  // Start dual-stream (Local Mic + Remote Audio) MediaRecorder WITHOUT opening a duplicate mic stream when JsSIP already holds it
+  const startCallRecording = async (remoteStream?: MediaStream | null, pc?: any) => {
     audioChunksRef.current = [];
     audioBlobRef.current = null;
     try {
-      const localStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
+      let localStream: MediaStream | null = null;
+      const existingAudioTrack = pc?.getSenders?.()?.map((s: any) => s?.track).find((t: any) => t && t.kind === 'audio' && t.readyState === 'live');
+      if (existingAudioTrack) {
+        // Clone track so recording never locks/competes with JsSIP's live WebRTC microphone on Android/Windows
+        localStream = new MediaStream([existingAudioTrack.clone()]);
+      } else {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+      }
       streamRef.current = localStream;
 
       let streamToRecord: MediaStream = localStream;
@@ -30550,7 +30557,7 @@ function WebCallDialer() {
       }
       if (!startedRec) {
         startedRec = true;
-        startCallRecording(rStream);
+        startCallRecording(rStream, session?.connection);
       }
     };
     const hookPc = (pc: any) => {
@@ -30615,16 +30622,23 @@ function WebCallDialer() {
         session.on?.('icecandidate', (ev: any) => {
           if (iceReadyDone) return;
           const cand = ev?.candidate?.candidate || '';
-          if (cand.includes('srflx') || cand.includes('relay')) {
+          if (cand.includes('relay')) {
             iceReadyDone = true;
             if (iceTimer) clearTimeout(iceTimer);
             try { ev.ready(); } catch (_) {}
+          } else if (cand.includes('srflx')) {
+            if (iceTimer) clearTimeout(iceTimer);
+            iceTimer = setTimeout(() => {
+              if (iceReadyDone) return;
+              iceReadyDone = true;
+              try { ev.ready(); } catch (_) {}
+            }, 450);
           } else if (!iceTimer) {
             iceTimer = setTimeout(() => {
               if (iceReadyDone) return;
               iceReadyDone = true;
               try { ev.ready(); } catch (_) {}
-            }, 300);
+            }, 1400);
           }
         });
         if (data.originator === 'remote') {
@@ -30878,7 +30892,7 @@ function WebCallDialer() {
             },
             video: false
           },
-          pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
+          pcConfig: { iceServers: Array.isArray(sipSettingsRef.current?.iceServers) && sipSettingsRef.current.iceServers.length ? sipSettingsRef.current.iceServers : [{ urls: 'stun:stun.l.google.com:19302' }] }
         });
         rtcSessionRef.current = session;
         attachPeerConnectionAudio(session);
@@ -30984,7 +30998,7 @@ function WebCallDialer() {
             },
             video: false
           },
-          pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
+          pcConfig: { iceServers: Array.isArray(sipSettingsRef.current?.iceServers) && sipSettingsRef.current.iceServers.length ? sipSettingsRef.current.iceServers : [{ urls: 'stun:stun.l.google.com:19302' }] }
         });
       } catch (err) {
         console.error('Failed to answer SIP session:', err);

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path, { dirname, join } from 'node:path';
 import fs, { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, lstatSync, unlinkSync, renameSync, rmSync, copyFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomUUID, randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { randomUUID, randomBytes, scryptSync, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import http from 'node:http';
 import https from 'node:https';
@@ -4503,9 +4503,33 @@ match=${host}
   }
 });
 
+function getWebRtcIceServers(tel = null) {
+  const servers = [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:14.128.14.206:3478'] }
+  ];
+  const turnHost = String(process.env.TURN_HOST || tel?.turnHost || '14.128.14.206').trim();
+  const turnPort = Number(process.env.TURN_PORT || tel?.turnPort || 3478);
+  const turnSecret = String(process.env.TURN_SHARED_SECRET || tel?.turnSecret || 'SecrateTurn#2026!Relay9xK').trim();
+  if (turnHost && turnSecret) {
+    const expiry = Math.floor(Date.now() / 1000) + 12 * 3600;
+    const username = `${expiry}:call`;
+    const credential = createHmac('sha1', turnSecret).update(username).digest('base64');
+    servers.push({
+      urls: [
+        `turn:${turnHost}:${turnPort}?transport=udp`,
+        `turn:${turnHost}:${turnPort}?transport=tcp`
+      ],
+      username,
+      credential
+    });
+  }
+  return servers;
+}
+
 app.get('/api/telephony/settings', adminAuth, (_req, res) => {
   try {
-    res.json(getTelephonySettings());
+    const tel = getTelephonySettings() || {};
+    res.json({ ...tel, iceServers: getWebRtcIceServers(tel) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -9586,6 +9610,17 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
 
   const effectiveName = (rawName && rawName !== 'Visitor' && rawName !== 'Website Visitor') ? rawName : (matchedOrder?.customer?.name || 'Website Visitor');
   const effectivePhone = rawPhone || matchedOrder?.customer?.phone || 'Guest';
+  const productName = String(body.productName || '').trim().slice(0, 120);
+  const cartSummary = String(body.cartSummary || '').trim().slice(0, 200);
+  const aiSummary = String(body.aiSummary || '').trim().slice(0, 260);
+  const currentPage = String(body.currentPage || '').trim().slice(0, 140);
+  const extraContextParts = [
+    productName ? `🛍️ পণ্য: ${productName}` : '',
+    cartSummary ? `🛒 কার্ট: ${cartSummary}` : '',
+    aiSummary ? `🤖 সাইকা সামারি: ${aiSummary}` : '',
+    !productName && currentPage ? `📄 পেজ: ${currentPage}` : ''
+  ].filter(Boolean);
+  const extraContextStr = extraContextParts.length ? ` | ${extraContextParts.join(' | ')}` : '';
 
   const baseRing = {
     id: `vring_${Date.now()}`,
@@ -9597,8 +9632,9 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
     address: rawAddress || matchedOrder?.customer?.address || quickGeo.locationStr,
     orderId: matchedOrder?.id || body.orderId || null,
     order: matchedOrder || null,
+    product: productName || matchedOrder?.items?.[0]?.name || '',
     serialNumber: body.serialNumber || null,
-    note: `🌐 IP: ${clientIp} | 📍 ${quickGeo.locationStr} | 📶 ${quickGeo.isp}${networkType ? ` (${networkType.toUpperCase()})` : ''}`,
+    note: `🌐 IP: ${clientIp} | 📍 ${quickGeo.locationStr} | 📶 ${quickGeo.isp}${networkType ? ` (${networkType.toUpperCase()})` : ''}${extraContextStr}`,
     at: Date.now()
   };
 
@@ -9629,7 +9665,7 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
     ...baseRing,
     geo: enrichedGeo,
     address: rawAddress || matchedOrder?.customer?.address || fullGeo.locationStr,
-    note: `🌐 IP: ${clientIp} | 📍 ${fullGeo.locationStr} | 📶 ${enrichedGeo.isp}`,
+    note: `🌐 IP: ${clientIp} | 📍 ${fullGeo.locationStr} | 📶 ${enrichedGeo.isp}${extraContextStr}`,
     at: Date.now()
   };
 
@@ -9641,6 +9677,67 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
   }
   return enrichedRing;
 }
+
+const liveCallQueue = new Map();
+let liveCallQueueDay = '';
+let liveCallQueueCounter = 0;
+const recentAgentRejects = new Map();
+
+function pruneLiveCallQueue() {
+  const now = Date.now();
+  for (const [k, v] of liveCallQueue.entries()) {
+    if (!v || (now - v.joinedAt) > 5 * 60 * 1000) liveCallQueue.delete(k);
+  }
+}
+
+app.post('/api/call-center/presence', adminAuth, (req, res) => {
+  try {
+    const b = req.body || {};
+    const username = String(req.admin?.username || b.username || 'admin').trim();
+    const ext = String(b.ext || '').trim().slice(0, 16);
+    const status = ['available', 'on_call', 'dnd', 'offline'].includes(b.status) ? b.status : 'offline';
+    const sipStatus = String(b.sipStatus || 'idle').trim();
+    const key = username || ext || 'admin';
+    callCenterPresence.set(key, {
+      username,
+      name: String(req.admin?.name || username),
+      role: String(req.admin?.role || 'staff'),
+      ext,
+      status,
+      sipStatus,
+      currentCaller: b.currentCaller ? String(b.currentCaller).slice(0, 120) : null,
+      updatedAt: Date.now()
+    });
+    const now = Date.now();
+    for (const [pk, pv] of callCenterPresence.entries()) {
+      if (!pv || (now - pv.updatedAt) > 65000) callCenterPresence.delete(pk);
+    }
+    const avail = getHelpCenterAvailability();
+    res.json({ ok: true, availableCount: avail.available.length, busyCount: avail.busy.length });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/call-center/presence', adminAuth, (_req, res) => {
+  const avail = getHelpCenterAvailability();
+  res.json({ ok: true, ...avail });
+});
+
+app.post('/api/calls/agent-reject', adminAuth, (req, res) => {
+  try {
+    const ext = String(req.body?.ext || '').trim();
+    if (ext) recentAgentRejects.set(ext, Date.now());
+    const avail = getHelpCenterAvailability();
+    const othersAvailable = avail.available.filter((a) => !ext || a.ext !== ext);
+    if (othersAvailable.length === 0) {
+      recentIncomingVisitorRing = null;
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 app.get('/api/calls/incoming-ping', adminAuth, (req, res) => {
   if (recentIncomingVisitorRing && (Date.now() - recentIncomingVisitorRing.at) < 90000) {
@@ -9663,25 +9760,71 @@ app.post('/api/calls/visitor-clear', adminAuth, (_req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/calls/visitor-cancel', (_req, res) => {
-  recentIncomingVisitorRing = null;
+app.post('/api/calls/visitor-cancel', (req, res) => {
+  const vid = String(req.body?.visitorId || '').trim();
+  if (!vid || !recentIncomingVisitorRing?.visitorId || recentIncomingVisitorRing.visitorId === vid) {
+    recentIncomingVisitorRing = null;
+  }
+  if (vid) {
+    for (const [tk, qv] of liveCallQueue.entries()) {
+      if (qv.visitorId === vid) liveCallQueue.delete(tk);
+    }
+  }
   res.json({ ok: true });
 });
 
-app.post('/api/calls/visitor-missed', (_req, res) => {
-  recentIncomingVisitorRing = null;
+app.post('/api/calls/visitor-missed', (req, res) => {
+  const vid = String(req.body?.visitorId || '').trim();
+  if (!vid || !recentIncomingVisitorRing?.visitorId || recentIncomingVisitorRing.visitorId === vid) {
+    recentIncomingVisitorRing = null;
+  }
+  if (vid) {
+    for (const [tk, qv] of liveCallQueue.entries()) {
+      if (qv.visitorId === vid) liveCallQueue.delete(tk);
+    }
+  }
   res.json({ ok: true });
 });
 
 app.post('/api/calls/queue/join', async (req, res) => {
-  const ticketId = 'tkt_' + Date.now().toString(36);
-  const serialNumber = String(Math.floor(100 + Math.random() * 900));
-  // Pre-capture visitor IP, ISP & Location BEFORE JsSIP even starts dialing!
+  pruneLiveCallQueue();
+  const today = getBangladeshDate();
+  if (liveCallQueueDay !== today) {
+    liveCallQueueDay = today;
+    liveCallQueueCounter = 0;
+  }
+  const vid = String(req.body?.visitorId || '').trim().slice(0, 80);
+  if (vid) {
+    for (const [tk, qv] of liveCallQueue.entries()) {
+      if (qv.visitorId === vid) liveCallQueue.delete(tk);
+    }
+  }
+  const aheadCount = liveCallQueue.size;
+  liveCallQueueCounter += 1;
+  const ticketId = 'tkt_' + Date.now().toString(36) + '_' + liveCallQueueCounter;
+  const serialNumber = String(liveCallQueueCounter);
+  liveCallQueue.set(ticketId, {
+    ticketId,
+    visitorId: vid,
+    serialNumber,
+    name: String(req.body?.name || 'Website Visitor').trim(),
+    phone: String(req.body?.phone || '').trim(),
+    joinedAt: Date.now()
+  });
+  // Pre-capture visitor IP, ISP, Location & live browsing context BEFORE JsSIP even starts dialing!
   captureVisitorCallMeta(req, { serialNumber }).catch(() => {});
-  res.json({ ok: true, ticketId, serialNumber, aheadCount: 0 });
+  res.json({ ok: true, ticketId, serialNumber, aheadCount });
 });
 
-app.post('/api/calls/queue/leave', (_req, res) => {
+app.post('/api/calls/queue/leave', (req, res) => {
+  const tid = String(req.body?.ticketId || '').trim();
+  const vid = String(req.body?.visitorId || '').trim();
+  if (tid) liveCallQueue.delete(tid);
+  if (vid) {
+    for (const [tk, qv] of liveCallQueue.entries()) {
+      if (qv.visitorId === vid) liveCallQueue.delete(tk);
+    }
+  }
   res.json({ ok: true });
 });
 
@@ -12845,7 +12988,8 @@ app.get('/api/ai-call/config', (_req, res) => {
       voiceEngine: ai.voiceEngine || 'gemini_browser',
       hasElevenLabs: !!ai.elevenLabsKey,
       aiLanguage: ai.aiLanguage || 'bn',
-      supportPhone: storeSettings.supportPhone || storeSettings.whatsappPhone || '',
+      supportPhone: storeSettings.supportPhone || storeSettings.phone || storeSettings.whatsapp || storeSettings.whatsappPhone || '',
+      iceServers: getWebRtcIceServers(tel),
       storeName
     });
   } catch (e) {
