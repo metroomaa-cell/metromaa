@@ -7,7 +7,6 @@ import { BD_GEO } from './bd-geo';
 import { ecView, ecBeginCheckout, ecPurchase, dl, pushUserData } from './analytics';
 import { WhatsAppIcon } from './icons';
 import { tr, useStoreLanguage } from './language';
-import { ExpressOrderSheet } from './ExpressOrderSheet';
 
 function getStoreBrand(): string {
   if (typeof window !== 'undefined') {
@@ -2372,7 +2371,6 @@ export function ProductPage({ slug }: { slug: string }) {
   const [activeAcc, setActiveAcc] = useState<string>('');
   const [pdpTab, setPdpTab] = useState<'desc' | 'specs' | 'size' | 'delivery' | 'care'>('desc');
   const [openAcc, setOpenAcc] = useState<'desc' | 'delivery' | 'guarantee' | 'size' | null>('desc');
-  const [expressOpen, setExpressOpen] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [galleryTouchStart, setGalleryTouchStart] = useState<number | null>(null);
   const [waNum, setWaNum] = useState('');
@@ -3078,10 +3076,10 @@ export function ProductPage({ slug }: { slug: string }) {
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                  {/* Primary Buy CTA: Opens 10-Second App-Style Express Order Sheet */}
+                  {/* Primary Buy CTA: Direct to Full Checkout Page */}
                   <button
                     type="button"
-                    onClick={() => setExpressOpen(true)}
+                    onClick={handleDirectBuy}
                     style={{
                       width: '100%',
                       minHeight: 48,
@@ -3440,7 +3438,7 @@ export function ProductPage({ slug }: { slug: string }) {
           </div>
           <button
             className="sticky-buy-btn"
-            onClick={() => setExpressOpen(true)}
+            onClick={handleDirectBuy}
             style={{
               padding: '12px 22px',
               fontSize: 12,
@@ -3458,24 +3456,6 @@ export function ProductPage({ slug }: { slug: string }) {
             <span>⚡ {language === 'bn' ? 'অর্ডার করুন' : 'ORDER NOW'}</span>
           </button>
         </div>
-      )}
-
-      {/* App-Style 10-Second Express Order Bottom Sheet */}
-      {!p.soldOut && (
-        <ExpressOrderSheet
-          open={expressOpen}
-          onClose={() => setExpressOpen(false)}
-          product={p}
-          currentPrice={currentPrice}
-          qty={qty}
-          onQtyChange={handleQtyChange}
-          selectedColor={selectedColor}
-          selectedSize={selectedSize}
-          selectedVar={selVar}
-          settings={settings}
-          language={language}
-          onFullCheckout={handleDirectBuy}
-        />
       )}
 
       {/* Clean Full-Screen Photo Zoom Lightbox */}
