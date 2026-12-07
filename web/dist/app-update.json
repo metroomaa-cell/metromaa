@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "2.7.0",
+  "versionCode": 21,
+  "versionName": "2.7.1",
   "apkUrl": "https://raw.githubusercontent.com/metroomaa-cell/metromaa/main/web/dist/ShakilEcom.apk",
-  "sha256": "39a33409812cddec8939aba6bb65e06f5ca11c2495f76902660ab7d7dde487c1",
-  "releaseNotes": "v2.7.0: Complete Admin Panel inside ShakilEcom with seamless 1-tap Single Sign-On (no double login), direct Call Center (#calls), WhatsApp Inbox, Saika AI, Fraud/Anti-RTO, Finance, Settings shortcuts, native file downloads, RECORD_AUDIO startup permission, and optional Auto-Launch Complete Admin mode."
+  "sha256": "638af6029e08776af30295a57791df4e2a8b525498703d75bcd5e352ba8ac810",
+  "releaseNotes": "v2.7.1: Major bugfix release — fixes QR scanner camera permission, login store switcher, TimingBoost admin access, background SMS x-admin-token auth, SSO deep-link sections (#calls/#whatsapp/#fraud), server SMS sync in Nexora Pay, Android Back modal close, camera cleanup, and status badge colors."
 }
