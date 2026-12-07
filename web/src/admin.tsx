@@ -30365,6 +30365,7 @@ function WebCallDialer() {
   const [copilotBrief, setCopilotBrief] = useState<any>(null);
   const [adminCallQuality, setAdminCallQuality] = useState<{ level: 'good' | 'fair' | 'weak'; rttMs: number | null; reconnecting: boolean }>({ level: 'good', rttMs: null, reconnecting: false });
   const [coBrowseTab, setCoBrowseTab] = useState<'none' | 'product' | 'coupon' | 'payment' | 'order'>('none');
+  const [copilotExpanded, setCopilotExpanded] = useState(false);
   const [coBrowseBusy, setCoBrowseBusy] = useState(false);
   const [coBrowseMsg, setCoBrowseMsg] = useState('');
   const [cbProdId, setCbProdId] = useState('');
@@ -30532,16 +30533,12 @@ function WebCallDialer() {
     try {
       const delivery = qoArea === 'inside' ? 80 : 130;
       const subtotal = itemsToOrder.reduce((s, it) => s + Number(it.price || 0) * Math.max(1, Number(it.qty) || 1), 0);
-      const res = await fetch('/api/orders', {
+      const res = await aFetch('/admin/orders/quick-create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customer: { name: qoName.trim(), phone: qoPhone.trim(), address: qoAddr.trim(), area: qoArea, note: 'Created live during Human Agent Call' },
-          items: itemsToOrder.map((it) => ({ id: it.id, name: it.name, price: Number(it.price || 0), qty: Math.max(1, Number(it.qty) || 1) })),
-          delivery,
-          payment: 'cash_on_delivery',
-          source: 'human_live_call',
-          holdForAdvance: true
+          items: itemsToOrder.map((it) => ({ id: it.id, name: it.name, price: Number(it.price || 0), qty: Math.max(1, Number(it.qty) || 1), image: it.image || '' })),
+          delivery
         })
       }).then((x) => x.json());
       const oid = res?.id || res?.order?.id;
@@ -30849,14 +30846,20 @@ function WebCallDialer() {
           wasAnsweredRef.current = false;
           const uriUser = session.remote_identity?.uri?.user || '';
           const dispName = session.remote_identity?.display_name || '';
-          let callerRaw = uriUser && uriUser !== 'guest' ? uriUser : (dispName || uriUser || 'Unknown');
           const phoneMatch = dispName.match(/\(([^)]+)\)/);
-          if (phoneMatch && phoneMatch[1]) callerRaw = phoneMatch[1].trim();
+          const extractedPhone = (phoneMatch && phoneMatch[1] && /\d{6,}/.test(phoneMatch[1]))
+            ? phoneMatch[1].trim()
+            : (uriUser && uriUser !== 'guest' && /\d{5,}/.test(uriUser) ? uriUser : '');
+          const cleanDispName = dispName
+            ? dispName.replace(/\s*\([^)]+\)\s*/g, '').replace(/\s*\[[^\]]+\]\s*/g, '').trim()
+            : '';
           const meta = pendingCallerMetaRef.current;
           pendingCallerMetaRef.current = null;
+          const metaPhone = meta?.phone && /\d{6,}/.test(String(meta.phone)) ? String(meta.phone).trim() : '';
+          const callerRaw = extractedPhone || metaPhone || '';
           const immediateInfo: AdminIPCallTarget = {
-            phone: callerRaw || meta?.phone || 'Visitor',
-            name: (dispName ? dispName.replace(/\s*\([^)]+\)\s*/, '').trim() || dispName : '') || meta?.name || 'Incoming Caller',
+            phone: callerRaw || 'Website Visitor',
+            name: (cleanDispName && cleanDispName !== 'Visitor' ? cleanDispName : '') || (meta?.name && meta.name !== 'Website Visitor' ? meta.name : '') || 'Website Visitor',
             ...(meta?.orderId ? { orderId: meta.orderId } : {}),
             ...(meta?.product ? { product: meta.product } : {}),
             ...(meta?.address ? { address: meta.address } : {}),
@@ -31884,40 +31887,51 @@ function WebCallDialer() {
       <div
         style={{
           position: 'fixed',
-          bottom: 96,
-          right: 24,
-          width: 365,
-          background: '#161326',
+          bottom: 18,
+          right: 18,
+          width: 380,
+          maxWidth: 'calc(100vw - 24px)',
+          maxHeight: 'calc(100vh - 36px)',
+          display: 'flex',
+          flexDirection: 'column',
+          background: '#141124',
           borderRadius: 16,
-          border: status === 'ringing' ? '2px solid #10b981' : '1px solid rgba(139, 92, 246, 0.4)',
-          boxShadow: status === 'ringing' ? '0 0 40px rgba(16, 185, 129, 0.45)' : '0 20px 50px rgba(0,0,0,0.7)',
+          border: status === 'ringing' ? '2px solid #10b981' : '1px solid rgba(139, 92, 246, 0.38)',
+          boxShadow: status === 'ringing' ? '0 0 36px rgba(16, 185, 129, 0.45)' : '0 18px 48px rgba(0,0,0,0.75)',
           zIndex: 99999,
           overflow: 'hidden',
           fontFamily: "'Inter', sans-serif",
           color: '#f8fafc'
         }}
       >
-        {/* Header HUD */}
-        <div style={{ padding: '11px 16px', background: status === 'ringing' ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.25) 0%, rgba(16, 185, 129, 0.08) 100%)' : 'linear-gradient(135deg, rgba(139, 92, 246, 0.2) 0%, rgba(30, 27, 52, 0.95) 100%)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 700, color: status === 'ringing' ? '#34d399' : '#c4b5fd' }}>
-            <span style={{
-              fontSize: 9.5,
-              fontWeight: 800,
-              letterSpacing: '0.04em',
-              padding: '2px 7px',
-              borderRadius: 999,
-              background: 'rgba(16, 185, 129, 0.15)',
-              border: '1px solid rgba(16, 185, 129, 0.35)',
-              color: '#34d399',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4
-            }}>
-              <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 6px #10b981' }} />
-              <span>HD VOICE · 32ms</span>
-            </span>
-            <span style={{ fontSize: 9.5, padding: '2px 6px', borderRadius: 999, background: sipStatus === 'registered' ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.18)', color: sipStatus === 'registered' ? '#34d399' : '#fbbf24', fontWeight: 700 }}>
-              {sipStatus === 'registered' ? 'SIP Live' : 'Test Mode'}
+        {/* Sticky Compact Header HUD (Real Timer + Real Signal) */}
+        <div style={{ flexShrink: 0, padding: '10px 14px', background: status === 'ringing' ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(16, 185, 129, 0.08))' : 'linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(20, 17, 36, 0.96))', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {status === 'connected' ? (
+              <>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13, fontWeight: 800, color: '#34d399', fontFamily: 'monospace' }}>
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 8px #10b981' }} />
+                  {timeStr}
+                </span>
+                <span style={{
+                  fontSize: 9.5,
+                  fontWeight: 800,
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  background: adminCallQuality.reconnecting ? 'rgba(245,158,11,0.22)' : adminCallQuality.level === 'good' ? 'rgba(16,185,129,0.2)' : adminCallQuality.level === 'fair' ? 'rgba(245,158,11,0.2)' : 'rgba(239,68,68,0.22)',
+                  color: adminCallQuality.reconnecting ? '#fbbf24' : adminCallQuality.level === 'good' ? '#34d399' : adminCallQuality.level === 'fair' ? '#fbbf24' : '#f87171'
+                }}>
+                  {adminCallQuality.reconnecting ? '🔄 Reconnecting' : `${adminCallQuality.level === 'good' ? '🟢 HD' : adminCallQuality.level === 'fair' ? '🟡 Fair' : '🔴 Weak'}${adminCallQuality.rttMs != null ? ` · ${adminCallQuality.rttMs}ms` : ''}`}
+                </span>
+                <span style={{ fontSize: 9, background: 'rgba(239,68,68,0.22)', color: '#f87171', padding: '2px 5px', borderRadius: 4, fontWeight: 800 }}>REC</span>
+              </>
+            ) : (
+              <span style={{ fontSize: 11.5, fontWeight: 800, color: status === 'ringing' ? '#34d399' : '#fbbf24' }}>
+                {status === 'ringing' ? '📞 ইনকামিং কল…' : status === 'calling' ? '📞 কল যাচ্ছে…' : '📞 কল প্যানেল'}
+              </span>
+            )}
+            <span style={{ fontSize: 9, padding: '2px 6px', borderRadius: 999, background: sipStatus === 'registered' ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)', color: sipStatus === 'registered' ? '#6ee7b7' : '#fbbf24', fontWeight: 700 }}>
+              {sipStatus === 'registered' ? 'SIP' : 'Test'}
             </span>
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -31984,8 +31998,8 @@ function WebCallDialer() {
           </div>
         )}
 
-        {/* Body */}
-        <div style={{ padding: 18 }}>
+        {/* Scrollable Body (Never clips off screen!) */}
+        <div style={{ padding: '12px 14px', overflowY: 'auto', flex: 1 }}>
           {status === 'call_failed' ? (
             <div style={{ textAlign: 'center', padding: '6px 0' }}>
               <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'rgba(239, 68, 68, 0.15)', border: '2px solid #ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800, color: '#f87171', margin: '0 auto 12px' }}>
@@ -32121,450 +32135,309 @@ function WebCallDialer() {
               </div>
             </div>
           ) : status !== 'wrapup' ? (
-            <div style={{ textAlign: 'center' }}>
-              {/* Customer Profile & Delivery Trust Score Card */}
-              <div style={{
-                background: '#0d0b17',
-                border: '1px solid rgba(139, 92, 246, 0.28)',
-                borderRadius: 12,
-                padding: '12px 14px',
-                textAlign: 'left',
-                marginBottom: 10
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
-                  <div>
-                    <div style={{ fontSize: 15, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
-                      {target.name || 'Customer'}
+            <div style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {/* 1. Clean Single Caller Strip (Zero Duplication) */}
+              <div style={{ background: '#0d0b17', border: '1px solid rgba(139, 92, 246, 0.25)', borderRadius: 11, padding: '10px 12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 14.5, fontWeight: 800, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {target.name && !/^Visitor\s*\[/i.test(target.name) ? target.name : 'Website Visitor'}
                     </div>
-                    <div style={{ fontSize: 13, color: '#38bdf8', fontWeight: 700, fontFamily: 'monospace' }}>
-                      {target.phone}
+                    <div style={{ fontSize: 12, color: '#38bdf8', fontWeight: 700, fontFamily: 'monospace', marginTop: 1 }}>
+                      {target.phone && /\d{6,}/.test(String(target.phone)) ? target.phone : 'ওয়েবসাইট ভিজিটর (নম্বর দেয়নি)'}
                     </div>
                   </div>
-                  {/* Delivery Trust Score Pill */}
+                  {/* Real Courier / Customer Trust Badge */}
                   {(() => {
-                    const courierRatio = target.order?.courier?.ratio ?? null;
-                    const isHighTrust = courierRatio != null ? courierRatio >= 75 : true;
-                    const ratioLabel = courierRatio != null
-                      ? `${courierRatio}% TRUSTED (${target.order.courier.delivered || 0}/${target.order.courier.total || 0})`
-                      : 'NEW CUSTOMER';
-
+                    const c = copilotBrief?.courier;
+                    const ratio = c?.rate ?? target.order?.courier?.ratio ?? null;
+                    const isRisky = !!c?.advanceRequired || (ratio != null && ratio < 70);
+                    const label = c?.rate != null
+                      ? `🚚 ${c.rate}%${c.advanceRequired ? ` · অগ্রিম ৳${c.advanceAmount}` : ' Safe'}`
+                      : ratio != null
+                      ? `${ratio}% Trusted`
+                      : 'নতুন কাস্টমার';
                     return (
                       <span style={{
                         fontSize: 9.5,
                         fontWeight: 800,
-                        padding: '2px 7px',
-                        borderRadius: 4,
-                        background: isHighTrust ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)',
-                        border: `1px solid ${isHighTrust ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)'}`,
-                        color: isHighTrust ? '#34d399' : '#fbbf24',
-                        letterSpacing: '0.03em'
+                        padding: '3px 7px',
+                        borderRadius: 6,
+                        flexShrink: 0,
+                        background: isRisky ? 'rgba(239,68,68,0.18)' : 'rgba(16,185,129,0.16)',
+                        border: `1px solid ${isRisky ? 'rgba(239,68,68,0.4)' : 'rgba(16,185,129,0.35)'}`,
+                        color: isRisky ? '#fca5a5' : '#34d399'
                       }}>
-                        {ratioLabel}
+                        {label}
                       </span>
                     );
                   })()}
                 </div>
 
+                {/* Single clean line for Location · IP · ISP (no redundant duplicate cards!) */}
+                {(target.address || target.geo?.locationStr || target.ip) && (
+                  <div style={{ marginTop: 6, fontSize: 10.5, color: '#94a3b8', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    {(target.address || target.geo?.locationStr) && (
+                      <span style={{ color: '#e0f2fe' }}>📍 {target.address || target.geo?.locationStr}</span>
+                    )}
+                    {target.ip && <span style={{ fontFamily: 'monospace', color: '#7dd3fc' }}>· {target.ip}</span>}
+                    {target.geo?.isp && <span style={{ color: '#94a3b8' }}>· {target.geo.isp}</span>}
+                  </div>
+                )}
+
                 {target.orderId && (
-                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: '#c4b5fd' }}>
-                        Order #{String(target.orderId).replace('DOT-', '')}
-                      </span>
-                      <span style={{ fontSize: 11.5, fontWeight: 800, color: '#fff' }}>
-                        {target.order?.pricing?.total || target.order?.total || ''} BDT (COD)
-                      </span>
-                    </div>
-                    {target.order?.items && (
-                      <div style={{ fontSize: 10.5, color: '#94a3b8', lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {target.order.items.map((it: any) => `${it.qty || 1}x ${it.name || it.title}`).join(', ')}
-                      </div>
-                    )}
-                    {target.order?.customer?.address && (
-                      <div style={{ fontSize: 10, color: '#64748b', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {target.order.customer.address}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Caller Geo Location & IP Live Intelligence */}
-                {(target.ip || target.geo || target.address || target.order?.customer?.address) && (
-                  <div style={{
-                    marginTop: 6,
-                    padding: '6px 10px',
-                    borderRadius: 8,
-                    background: 'linear-gradient(135deg, rgba(14, 165, 233, 0.12) 0%, rgba(99, 102, 241, 0.08) 100%)',
-                    border: '1px solid rgba(56, 189, 248, 0.28)',
-                    fontSize: 11
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 3 }}>
-                      {target.ip && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <span style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>IP:</span>
-                          <span style={{ fontFamily: 'monospace', color: '#38bdf8', fontWeight: 800 }}>{target.ip}</span>
-                        </div>
-                      )}
-                      {(target.geo?.isp || target.geo?.country) && (
-                        <span style={{ fontSize: 9.5, padding: '1px 6px', borderRadius: 4, background: 'rgba(56, 189, 248, 0.18)', color: '#7dd3fc', fontWeight: 700 }}>
-                          📶 {target.geo?.isp || 'Internet'}
-                        </span>
-                      )}
-                    </div>
-                    {(target.address || target.order?.customer?.address || target.geo?.locationStr || target.geo?.city) && (
-                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 5, color: '#e0f2fe', marginTop: 2, fontSize: 11, lineHeight: 1.35 }}>
-                        <span style={{ fontSize: 12 }}>📍</span>
-                        <div>
-                          <span style={{ fontWeight: 700, color: '#38bdf8' }}>Location / Address: </span>
-                          <span>
-                            {target.address || target.order?.customer?.address || target.geo?.locationStr || `${target.geo?.city || 'Dhaka'}, ${target.geo?.country || 'Bangladesh'}`}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div style={{ marginTop: 6, padding: '4px 8px', borderRadius: 6, background: 'rgba(139, 92, 246, 0.12)', border: '1px solid rgba(139, 92, 246, 0.25)', fontSize: 10, color: '#c4b5fd' }}>
-                  <span style={{ fontWeight: 800, color: '#a78bfa' }}>AI INTEL: </span>
-                  <span>{target.note || 'Verify delivery address & offer bundle accessory if interested.'}</span>
-                </div>
-
-                {/* Live Currently Visited Product / Page Card */}
-                {(copilotBrief?.visiting?.productName || copilotBrief?.visiting?.currentPage || copilotBrief?.product) && (
-                  <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 9, background: 'linear-gradient(135deg, rgba(245,158,11,0.14), rgba(139,92,246,0.12))', border: '1px solid rgba(245,158,11,0.38)', fontSize: 11 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                      <span style={{ fontSize: 9.5, fontWeight: 800, color: '#fbbf24', letterSpacing: '0.03em' }}>👀 কাস্টমার এখন যে প্রোডাক্ট দেখছে (LIVE)</span>
-                      {copilotBrief?.visiting?.currentPage && (
-                        <a href={copilotBrief.visiting.currentPage} target="_blank" rel="noreferrer" style={{ fontSize: 9.5, color: '#7dd3fc', textDecoration: 'underline', fontWeight: 700 }}>পেজ দেখুন ↗</a>
-                      )}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      {(copilotBrief?.visiting?.productImage || copilotBrief?.product?.image) && (
-                        <img
-                          src={copilotBrief.visiting?.productImage || copilotBrief.product?.image}
-                          alt={copilotBrief.visiting?.productName || copilotBrief.product?.name}
-                          style={{ width: 42, height: 42, borderRadius: 7, objectFit: 'cover', border: '1px solid rgba(255,255,255,0.15)', flexShrink: 0 }}
-                        />
-                      )}
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontWeight: 800, color: '#fff', fontSize: 11.5, lineHeight: 1.3 }}>
-                          {copilotBrief?.visiting?.productName || copilotBrief?.product?.name || copilotBrief?.visiting?.currentPage}
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
-                          {(copilotBrief?.visiting?.productPrice || copilotBrief?.product?.price) > 0 && (
-                            <span style={{ color: '#f5d77b', fontWeight: 800, fontSize: 11.5 }}>৳{copilotBrief.visiting?.productPrice || copilotBrief.product?.price}</span>
-                          )}
-                          {copilotBrief?.product?.stock != null && (
-                            <span style={{ fontSize: 10, color: '#6ee7b7' }}>স্টক: {copilotBrief.product.stock}</span>
-                          )}
-                          {(copilotBrief?.product?.id || copilotBrief?.visiting?.productId) && status === 'connected' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                addProductToQuickOrder({
-                                  id: String(copilotBrief.product?.id || copilotBrief.visiting.productId),
-                                  name: copilotBrief.product?.name || copilotBrief.visiting.productName,
-                                  price: Number(copilotBrief.product?.price || copilotBrief.visiting.productPrice || 0),
-                                  image: copilotBrief.product?.image || copilotBrief.visiting.productImage || ''
-                                });
-                                setCoBrowseTab('order');
-                              }}
-                              style={{ padding: '2px 7px', borderRadius: 5, border: 'none', background: '#10b981', color: '#fff', fontSize: 9.5, fontWeight: 800, cursor: 'pointer' }}
-                            >
-                              + অর্ডারে যোগ
-                            </button>
-                          )}
-                        </div>
-                        {copilotBrief?.visiting?.cartSummary && (
-                          <div style={{ fontSize: 9.5, color: '#a5f3fc', marginTop: 2 }}>🛒 কার্ট: {copilotBrief.visiting.cartSummary}</div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Live Saika Copilot Cheat-Sheet (Courier % + Product Usage/Price) */}
-                {copilotBrief && (
-                  <div style={{ marginTop: 6, padding: '7px 9px', borderRadius: 8, background: 'linear-gradient(135deg, rgba(16,185,129,0.1), rgba(139,92,246,0.1))', border: '1px solid rgba(16,185,129,0.3)', fontSize: 10.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-                      <span style={{ fontWeight: 800, color: '#6ee7b7' }}>🧠 Saika Copilot</span>
-                      {copilotBrief.courier && (
-                        <span style={{
-                          fontSize: 9.5,
-                          fontWeight: 800,
-                          padding: '2px 6px',
-                          borderRadius: 5,
-                          background: copilotBrief.courier.advanceRequired ? 'rgba(239,68,68,0.2)' : 'rgba(16,185,129,0.2)',
-                          color: copilotBrief.courier.advanceRequired ? '#fca5a5' : '#34d399'
-                        }}>
-                          {copilotBrief.courier.rate != null
-                            ? `🚚 ${copilotBrief.courier.rate}% (${copilotBrief.courier.totalParcels} parcels)`
-                            : '🆕 নতুন কাস্টমার'}
-                          {copilotBrief.courier.advanceRequired ? ` · অগ্রিম ৳${copilotBrief.courier.advanceAmount}` : ' · COD Safe'}
-                        </span>
-                      )}
-                    </div>
-                    {copilotBrief.customer?.totalOrders > 0 && (
-                      <div style={{ fontSize: 10, color: '#cbd5e1' }}>
-                        📦 স্টোর অর্ডার: <b>{copilotBrief.customer.totalOrders}</b> (ডেলিভার্ড {copilotBrief.customer.localDelivered}, ক্যান্সেল {copilotBrief.customer.localCancelled})
-                      </div>
-                    )}
-                    {copilotBrief.product && (copilotBrief.product.howToUse || copilotBrief.product.benefits) && (
-                      <div style={{ fontSize: 10, color: '#e2e8f0', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 4, lineHeight: 1.35 }}>
-                        {copilotBrief.product.howToUse && <div style={{ color: '#a5f3fc' }}>📖 ব্যবহার: {String(copilotBrief.product.howToUse).slice(0, 120)}</div>}
-                        {copilotBrief.product.benefits && <div style={{ color: '#cbd5e1', marginTop: 1 }}>✨ উপকারিতা: {String(copilotBrief.product.benefits).slice(0, 110)}</div>}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* In-Call Co-Browsing Push & 1-Click Quick Order Bar */}
-                {status === 'connected' && (
-                  <div style={{ marginTop: 7, padding: '7px 8px', borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: target.visitorId ? 'repeat(4, 1fr)' : '1fr', gap: 4 }}>
-                      {target.visitorId && (
-                        <>
-                          <button type="button" onClick={() => setCoBrowseTab(coBrowseTab === 'product' ? 'none' : 'product')} style={{ padding: '5px 3px', borderRadius: 6, border: 'none', background: coBrowseTab === 'product' ? '#7c3aed' : 'rgba(139,92,246,0.2)', color: '#ede9fe', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>🛍️ প্রোডাক্ট</button>
-                          <button type="button" onClick={() => setCoBrowseTab(coBrowseTab === 'coupon' ? 'none' : 'coupon')} style={{ padding: '5px 3px', borderRadius: 6, border: 'none', background: coBrowseTab === 'coupon' ? '#d97706' : 'rgba(245,158,11,0.2)', color: '#fef3c7', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>🎟️ কুপন</button>
-                          <button type="button" onClick={() => setCoBrowseTab(coBrowseTab === 'payment' ? 'none' : 'payment')} style={{ padding: '5px 3px', borderRadius: 6, border: 'none', background: coBrowseTab === 'payment' ? '#db2777' : 'rgba(236,72,153,0.2)', color: '#fce7f3', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>💳 পেমেন্ট</button>
-                        </>
-                      )}
-                      <button type="button" onClick={() => setCoBrowseTab(coBrowseTab === 'order' ? 'none' : 'order')} style={{ padding: '5px 3px', borderRadius: 6, border: 'none', background: coBrowseTab === 'order' ? '#059669' : 'rgba(16,185,129,0.22)', color: '#d1fae5', fontSize: 10, fontWeight: 800, cursor: 'pointer' }}>⚡ ১-ক্লিক অর্ডার</button>
-                    </div>
-
-                    {coBrowseMsg && (
-                      <div style={{ marginTop: 5, fontSize: 10.5, fontWeight: 700, color: coBrowseMsg.startsWith('✅') ? '#34d399' : '#fca5a5' }}>{coBrowseMsg}</div>
-                    )}
-
-                    {coBrowseTab === 'product' && target.visitorId && (() => {
-                      const q = cbProdSearch.trim().toLowerCase();
-                      const list = (copilotBrief?.quickProducts || []).filter((p: any) => !q || String(p.name || '').toLowerCase().includes(q) || String(p.slug || '').toLowerCase().includes(q)).slice(0, 8);
-                      return (
-                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                          <input
-                            value={cbProdSearch}
-                            onChange={(e) => setCbProdSearch(e.target.value)}
-                            placeholder="🔍 প্রোডাক্ট সার্চ করুন (নাম লিখুন)…"
-                            style={{ width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(139,92,246,0.45)', color: '#fff', fontSize: 11, outline: 'none' }}
-                          />
-                          <div style={{ maxHeight: 135, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            {list.length === 0 ? (
-                              <div style={{ fontSize: 10.5, color: '#94a3b8', padding: '4px 2px' }}>কোনো প্রোডাক্ট পাওয়া যায়নি</div>
-                            ) : list.map((p: any) => (
-                              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                                {p.image && <img src={p.image} alt={p.name} style={{ width: 28, height: 28, borderRadius: 5, objectFit: 'cover', flexShrink: 0 }} />}
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                  <div style={{ fontSize: 10.5, fontWeight: 700, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
-                                  <div style={{ fontSize: 10, color: '#f5d77b', fontWeight: 700 }}>৳{p.price}{p.soldOut ? ' · Stock Out' : ''}</div>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={coBrowseBusy}
-                                  onClick={() => pushCoBrowseCard({ kind: 'product', productId: p.id })}
-                                  style={{ padding: '4px 8px', borderRadius: 5, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 10, fontWeight: 800, cursor: 'pointer', flexShrink: 0 }}
-                                >
-                                  পাঠান
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {coBrowseTab === 'coupon' && target.visitorId && (
-                      <div style={{ marginTop: 6, display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 4 }}>
-                        <input value={cbCouponCode} onChange={(e) => setCbCouponCode(e.target.value)} placeholder="কুপন কোড" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                        <input value={cbCouponDisc} onChange={(e) => setCbCouponDisc(e.target.value)} placeholder="৳100 ছাড়" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                        <button type="button" disabled={coBrowseBusy} onClick={() => pushCoBrowseCard({ kind: 'coupon', code: cbCouponCode, discountText: cbCouponDisc })} style={{ padding: '5px 9px', borderRadius: 6, border: 'none', background: '#d97706', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>পাঠান</button>
-                      </div>
-                    )}
-
-                    {coBrowseTab === 'payment' && target.visitorId && (
-                      <div style={{ marginTop: 6, display: 'grid', gridTemplateColumns: '72px 1fr 56px auto', gap: 4 }}>
-                        <select value={cbPayMethod} onChange={(e) => setCbPayMethod(e.target.value)} style={{ padding: '5px 4px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }}>
-                          <option value="bKash">bKash</option>
-                          <option value="Nagad">Nagad</option>
-                        </select>
-                        <input value={cbPayNum} onChange={(e) => setCbPayNum(e.target.value)} placeholder="01XXXXXXXXX" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                        <input value={cbPayAmt} onChange={(e) => setCbPayAmt(e.target.value)} placeholder="৳150" style={{ padding: '5px 5px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                        <button type="button" disabled={coBrowseBusy} onClick={() => pushCoBrowseCard({ kind: 'payment', method: cbPayMethod, number: cbPayNum, amount: Number(cbPayAmt) || 0, note: 'Send Money করে TrxID বলুন' })} style={{ padding: '5px 8px', borderRadius: 6, border: 'none', background: '#db2777', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>পাঠান</button>
-                      </div>
-                    )}
-
-                    {coBrowseTab === 'order' && (() => {
-                      const q = qoProdSearch.trim().toLowerCase();
-                      const matches = q
-                        ? (copilotBrief?.quickProducts || []).filter((p: any) => !p.soldOut && (String(p.name || '').toLowerCase().includes(q) || String(p.slug || '').toLowerCase().includes(q))).slice(0, 6)
-                        : [];
-                      const delFee = qoArea === 'inside' ? 80 : 130;
-                      const subTotal = qoCartItems.reduce((s, it) => s + Number(it.price || 0) * Math.max(1, it.qty), 0);
-                      return (
-                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
-                            <input value={qoName} onChange={(e) => setQoName(e.target.value)} placeholder="কাস্টমারের নাম" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                            <input value={qoPhone} onChange={(e) => setQoPhone(e.target.value)} placeholder="মোবাইল নম্বর" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                          </div>
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 82px', gap: 4 }}>
-                            <input value={qoAddr} onChange={(e) => setQoAddr(e.target.value)} placeholder="সম্পূর্ণ ঠিকানা" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                            <select value={qoArea} onChange={(e) => setQoArea(e.target.value as 'inside' | 'outside')} style={{ padding: '5px 4px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10 }}>
-                              <option value="inside">ঢাকা (৳80)</option>
-                              <option value="outside">বাইরে (৳130)</option>
-                            </select>
-                          </div>
-                          {/* Live Search to Add 1 or Multiple Products */}
-                          <input
-                            value={qoProdSearch}
-                            onChange={(e) => setQoProdSearch(e.target.value)}
-                            placeholder="🔍 প্রোডাক্ট সার্চ করে অর্ডারে যোগ করুন…"
-                            style={{ width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(16,185,129,0.45)', color: '#fff', fontSize: 10.5, outline: 'none' }}
-                          />
-                          {matches.length > 0 && (
-                            <div style={{ maxHeight: 115, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, padding: 4, borderRadius: 6, background: '#090712', border: '1px solid rgba(16,185,129,0.3)' }}>
-                              {matches.map((p: any) => (
-                                <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 10.5 }}>
-                                  <span style={{ color: '#e2e8f0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>{p.name} <b style={{ color: '#f5d77b' }}>৳{p.price}</b></span>
-                                  <button type="button" onClick={() => addProductToQuickOrder(p)} style={{ padding: '2px 7px', borderRadius: 5, border: 'none', background: '#10b981', color: '#fff', fontSize: 10, fontWeight: 800, cursor: 'pointer' }}>+ যোগ</button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          {/* Selected Cart Items */}
-                          {qoCartItems.length > 0 && (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                              {qoCartItems.map((it) => (
-                                <div key={it.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 6px', borderRadius: 6, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.28)', fontSize: 10 }}>
-                                  <span style={{ flex: 1, color: '#fff', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.name}</span>
-                                  <span style={{ color: '#f5d77b', fontWeight: 800 }}>৳{it.price * it.qty}</span>
-                                  <button type="button" onClick={() => setQoCartItems((prev) => prev.map((x) => x.id === it.id ? { ...x, qty: Math.max(1, x.qty - 1) } : x))} style={{ width: 18, height: 18, borderRadius: 4, border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', cursor: 'pointer', fontSize: 11, lineHeight: 1 }}>−</button>
-                                  <span style={{ minWidth: 14, textAlign: 'center', fontWeight: 800, color: '#fff' }}>{it.qty}</span>
-                                  <button type="button" onClick={() => setQoCartItems((prev) => prev.map((x) => x.id === it.id ? { ...x, qty: x.qty + 1 } : x))} style={{ width: 18, height: 18, borderRadius: 4, border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', cursor: 'pointer', fontSize: 11, lineHeight: 1 }}>+</button>
-                                  <button type="button" onClick={() => setQoCartItems((prev) => prev.filter((x) => x.id !== it.id))} style={{ width: 18, height: 18, borderRadius: 4, border: 'none', background: 'rgba(239,68,68,0.25)', color: '#fca5a5', cursor: 'pointer', fontSize: 10, lineHeight: 1 }}>✕</button>
-                                </div>
-                              ))}
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#cbd5e1', padding: '2px 2px 0' }}>
-                                <span>পণ্য ৳{subTotal} + ডেলিভারি ৳{delFee}</span>
-                                <b style={{ color: '#34d399' }}>মোট: ৳{subTotal + delFee}</b>
-                              </div>
-                            </div>
-                          )}
-                          <button type="button" disabled={coBrowseBusy} onClick={submitInCallQuickOrder} style={{ padding: '6px 10px', borderRadius: 7, border: 'none', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}>
-                            {coBrowseBusy ? 'অর্ডার তৈরি হচ্ছে…' : `✅ অর্ডার কনফার্ম (${qoCartItems.length}টি পণ্য · ৳${subTotal > 0 ? subTotal + delFee : 0})`}
-                          </button>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                )}
-
-                {/* Live Browser Call-Back Button for Website Visitors (when call ended or missed) */}
-                {target.visitorId && status !== 'connected' && status !== 'ringing' && (
-                  <div style={{ marginTop: 8 }}>
-                    <VisitorRingBackButton visitorId={target.visitorId} compact />
+                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.07)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+                    <span style={{ fontWeight: 700, color: '#c4b5fd' }}>🧾 #{String(target.orderId).replace('DOT-', '')}</span>
+                    <span style={{ fontWeight: 800, color: '#6ee7b7' }}>৳{target.order?.pricing?.total || target.order?.total || ''}</span>
                   </div>
                 )}
               </div>
 
-              {/* In-Call Live Waveform Visualizer */}
-              {status === 'connected' && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3, height: 22, margin: '8px 0' }}>
-                  {[14, 22, 12, 26, 18, 30, 24, 16, 28, 20, 15, 25, 19, 27, 21, 13, 23, 17].map((baseHeight, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        width: 3.5,
-                        height: muted ? 4 : `${baseHeight}px`,
-                        borderRadius: 2,
-                        background: muted ? 'rgba(255,255,255,0.2)' : 'linear-gradient(180deg, #10b981 0%, #059669 100%)',
-                        animation: muted ? 'none' : `pulse ${0.3 + (i % 5) * 0.12}s infinite alternate ease-in-out`,
-                        transition: 'height 0.2s, background 0.2s'
-                      }}
-                    />
-                  ))}
-                  <span style={{ fontSize: 9.5, color: muted ? '#f87171' : '#34d399', fontWeight: 800, marginLeft: 8, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-                    {muted ? 'MIC MUTED' : 'LIVE VOICE STREAM'}
-                  </span>
+              {/* 2. Prominent Live Visited Product Card (Auto-Updates Live!) */}
+              {(copilotBrief?.visiting?.productName || copilotBrief?.visiting?.currentPage || copilotBrief?.product) && (
+                <div style={{ padding: '9px 11px', borderRadius: 11, background: 'linear-gradient(135deg, rgba(245,158,11,0.13), rgba(139,92,246,0.1))', border: '1px solid rgba(245,158,11,0.35)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                    <span style={{ fontSize: 10, fontWeight: 800, color: '#fbbf24' }}>👀 কাস্টমার এখন দেখছে (LIVE)</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {(copilotBrief?.product?.howToUse || copilotBrief?.product?.benefits || copilotBrief?.customer?.totalOrders > 0) && (
+                        <button type="button" onClick={() => setCopilotExpanded((v) => !v)} style={{ background: 'transparent', border: 'none', color: '#6ee7b7', fontSize: 10, fontWeight: 800, cursor: 'pointer', padding: 0 }}>
+                          {copilotExpanded ? '🧠 টিপস লুকান ▲' : '🧠 টিপস দেখুন ▼'}
+                        </button>
+                      )}
+                      {copilotBrief?.visiting?.currentPage && (
+                        <a href={copilotBrief.visiting.currentPage} target="_blank" rel="noreferrer" style={{ fontSize: 10, color: '#7dd3fc', textDecoration: 'none', fontWeight: 700 }}>পেজ ↗</a>
+                      )}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {(copilotBrief?.visiting?.productImage || copilotBrief?.product?.image) && (
+                      <img
+                        src={copilotBrief.visiting?.productImage || copilotBrief.product?.image}
+                        alt={copilotBrief.visiting?.productName || copilotBrief.product?.name}
+                        style={{ width: 42, height: 42, borderRadius: 8, objectFit: 'cover', border: '1px solid rgba(255,255,255,0.15)', flexShrink: 0 }}
+                      />
+                    )}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, color: '#fff', fontSize: 12, lineHeight: 1.3 }}>
+                        {copilotBrief?.visiting?.productName || copilotBrief?.product?.name || copilotBrief?.visiting?.currentPage}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 3, flexWrap: 'wrap' }}>
+                        {(copilotBrief?.visiting?.productPrice || copilotBrief?.product?.price) > 0 && (
+                          <span style={{ color: '#f5d77b', fontWeight: 800, fontSize: 12 }}>৳{copilotBrief.visiting?.productPrice || copilotBrief.product?.price}</span>
+                        )}
+                        {copilotBrief?.product?.stock != null && (
+                          <span style={{ fontSize: 10, color: '#6ee7b7' }}>স্টক: {copilotBrief.product.stock}</span>
+                        )}
+                        {(copilotBrief?.product?.id || copilotBrief?.visiting?.productId) && status === 'connected' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              addProductToQuickOrder({
+                                id: String(copilotBrief.product?.id || copilotBrief.visiting.productId),
+                                name: copilotBrief.product?.name || copilotBrief.visiting.productName,
+                                price: Number(copilotBrief.product?.price || copilotBrief.visiting.productPrice || 0),
+                                image: copilotBrief.product?.image || copilotBrief.visiting.productImage || ''
+                              });
+                              setCoBrowseMsg('');
+                              setCoBrowseTab('order');
+                            }}
+                            style={{ padding: '2px 8px', borderRadius: 5, border: 'none', background: '#10b981', color: '#fff', fontSize: 10, fontWeight: 800, cursor: 'pointer' }}
+                          >
+                            + অর্ডারে যোগ
+                          </button>
+                        )}
+                      </div>
+                      {copilotBrief?.visiting?.cartSummary && (
+                        <div style={{ fontSize: 10, color: '#a5f3fc', marginTop: 2 }}>🛒 কার্ট: {copilotBrief.visiting.cartSummary}</div>
+                      )}
+                    </div>
+                  </div>
+                  {copilotExpanded && (
+                    <div style={{ marginTop: 7, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.1)', fontSize: 10.5, color: '#e2e8f0', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      {copilotBrief.customer?.totalOrders > 0 && (
+                        <div>📦 আগের অর্ডার: <b>{copilotBrief.customer.totalOrders}</b> (ডেলিভার্ড {copilotBrief.customer.localDelivered}, ক্যান্সেল {copilotBrief.customer.localCancelled})</div>
+                      )}
+                      {copilotBrief.product?.howToUse && <div style={{ color: '#a5f3fc' }}>📖 ব্যবহার: {String(copilotBrief.product.howToUse).slice(0, 150)}</div>}
+                      {copilotBrief.product?.benefits && <div style={{ color: '#cbd5e1' }}>✨ বিবরণ: {String(copilotBrief.product.benefits).slice(0, 150)}</div>}
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* In-Call 1-Click Fast Action Buttons */}
+              {/* 3. Easy 4-Tab Action Bar (Clears status message cleanly on switch) */}
+              {status === 'connected' && (
+                <div style={{ padding: '8px 9px', borderRadius: 11, background: '#0d0b17', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: target.visitorId ? 'repeat(4, 1fr)' : '1fr', gap: 5 }}>
+                    {target.visitorId && (
+                      <>
+                        <button type="button" onClick={() => { setCoBrowseMsg(''); setCoBrowseTab(coBrowseTab === 'product' ? 'none' : 'product'); }} style={{ padding: '6px 3px', borderRadius: 7, border: 'none', background: coBrowseTab === 'product' ? '#7c3aed' : 'rgba(139,92,246,0.18)', color: '#ede9fe', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>🛍️ প্রোডাক্ট</button>
+                        <button type="button" onClick={() => { setCoBrowseMsg(''); setCoBrowseTab(coBrowseTab === 'coupon' ? 'none' : 'coupon'); }} style={{ padding: '6px 3px', borderRadius: 7, border: 'none', background: coBrowseTab === 'coupon' ? '#d97706' : 'rgba(245,158,11,0.18)', color: '#fef3c7', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>🎟️ কুপন</button>
+                        <button type="button" onClick={() => { setCoBrowseMsg(''); setCoBrowseTab(coBrowseTab === 'payment' ? 'none' : 'payment'); }} style={{ padding: '6px 3px', borderRadius: 7, border: 'none', background: coBrowseTab === 'payment' ? '#db2777' : 'rgba(236,72,153,0.18)', color: '#fce7f3', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>💳 পেমেন্ট</button>
+                      </>
+                    )}
+                    <button type="button" onClick={() => { setCoBrowseMsg(''); setCoBrowseTab(coBrowseTab === 'order' ? 'none' : 'order'); }} style={{ padding: '6px 3px', borderRadius: 7, border: 'none', background: coBrowseTab === 'order' ? '#059669' : 'rgba(16,185,129,0.2)', color: '#d1fae5', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>⚡ অর্ডার</button>
+                  </div>
+
+                  {coBrowseMsg && (
+                    <div style={{ marginTop: 6, padding: '5px 8px', borderRadius: 6, background: coBrowseMsg.startsWith('✅') ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)', fontSize: 10.5, fontWeight: 700, color: coBrowseMsg.startsWith('✅') ? '#34d399' : '#fca5a5' }}>{coBrowseMsg}</div>
+                  )}
+
+                  {coBrowseTab === 'product' && target.visitorId && (() => {
+                    const q = cbProdSearch.trim().toLowerCase();
+                    const list = (copilotBrief?.quickProducts || []).filter((p: any) => !q || String(p.name || '').toLowerCase().includes(q) || String(p.slug || '').toLowerCase().includes(q)).slice(0, 8);
+                    return (
+                      <div style={{ marginTop: 7, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                        <input
+                          value={cbProdSearch}
+                          onChange={(e) => setCbProdSearch(e.target.value)}
+                          placeholder="🔍 প্রোডাক্ট সার্চ করুন (নাম লিখুন)…"
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '7px 9px', borderRadius: 7, background: '#161326', border: '1px solid rgba(139,92,246,0.45)', color: '#fff', fontSize: 11.5, outline: 'none' }}
+                        />
+                        <div style={{ maxHeight: 150, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          {list.length === 0 ? (
+                            <div style={{ fontSize: 11, color: '#94a3b8', padding: '6px 2px', textAlign: 'center' }}>কোনো প্রোডাক্ট পাওয়া যায়নি</div>
+                          ) : list.map((p: any) => (
+                            <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '5px 7px', borderRadius: 7, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                              {p.image && <img src={p.image} alt={p.name} style={{ width: 30, height: 30, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />}
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontSize: 11, fontWeight: 700, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
+                                <div style={{ fontSize: 10, color: '#f5d77b', fontWeight: 700 }}>৳{p.price}{p.soldOut ? ' · Stock Out' : ''}</div>
+                              </div>
+                              <button type="button" disabled={coBrowseBusy} onClick={() => pushCoBrowseCard({ kind: 'product', productId: p.id })} style={{ padding: '4px 9px', borderRadius: 6, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer', flexShrink: 0 }}>পাঠান</button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {coBrowseTab === 'coupon' && target.visitorId && (
+                    <div style={{ marginTop: 7, display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 5 }}>
+                      <input value={cbCouponCode} onChange={(e) => setCbCouponCode(e.target.value)} placeholder="কুপন কোড" style={{ padding: '6px 8px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 11 }} />
+                      <input value={cbCouponDisc} onChange={(e) => setCbCouponDisc(e.target.value)} placeholder="৳100 ছাড়" style={{ padding: '6px 8px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 11 }} />
+                      <button type="button" disabled={coBrowseBusy} onClick={() => pushCoBrowseCard({ kind: 'coupon', code: cbCouponCode, discountText: cbCouponDisc })} style={{ padding: '6px 10px', borderRadius: 7, border: 'none', background: '#d97706', color: '#fff', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}>পাঠান</button>
+                    </div>
+                  )}
+
+                  {coBrowseTab === 'payment' && target.visitorId && (
+                    <div style={{ marginTop: 7, display: 'grid', gridTemplateColumns: '74px 1fr 58px auto', gap: 5 }}>
+                      <select value={cbPayMethod} onChange={(e) => setCbPayMethod(e.target.value)} style={{ padding: '6px 4px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 11 }}>
+                        <option value="bKash">bKash</option>
+                        <option value="Nagad">Nagad</option>
+                      </select>
+                      <input value={cbPayNum} onChange={(e) => setCbPayNum(e.target.value)} placeholder="01XXXXXXXXX" style={{ padding: '6px 7px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 11 }} />
+                      <input value={cbPayAmt} onChange={(e) => setCbPayAmt(e.target.value)} placeholder="৳150" style={{ padding: '6px 5px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 11 }} />
+                      <button type="button" disabled={coBrowseBusy} onClick={() => pushCoBrowseCard({ kind: 'payment', method: cbPayMethod, number: cbPayNum, amount: Number(cbPayAmt) || 0, note: 'Send Money করে TrxID বলুন' })} style={{ padding: '6px 9px', borderRadius: 7, border: 'none', background: '#db2777', color: '#fff', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}>পাঠান</button>
+                    </div>
+                  )}
+
+                  {coBrowseTab === 'order' && (() => {
+                    const q = qoProdSearch.trim().toLowerCase();
+                    const matches = q
+                      ? (copilotBrief?.quickProducts || []).filter((p: any) => !p.soldOut && (String(p.name || '').toLowerCase().includes(q) || String(p.slug || '').toLowerCase().includes(q))).slice(0, 6)
+                      : [];
+                    const delFee = qoArea === 'inside' ? 80 : 130;
+                    const subTotal = qoCartItems.reduce((s, it) => s + Number(it.price || 0) * Math.max(1, it.qty), 0);
+                    return (
+                      <div style={{ marginTop: 7, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                          <input value={qoName} onChange={(e) => setQoName(e.target.value)} placeholder="কাস্টমারের নাম" style={{ padding: '6px 8px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 11 }} />
+                          <input value={qoPhone} onChange={(e) => setQoPhone(e.target.value)} placeholder="01XXXXXXXXX" style={{ padding: '6px 8px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 11 }} />
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 86px', gap: 5 }}>
+                          <input value={qoAddr} onChange={(e) => setQoAddr(e.target.value)} placeholder="সম্পূর্ণ ঠিকানা" style={{ padding: '6px 8px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 11 }} />
+                          <select value={qoArea} onChange={(e) => setQoArea(e.target.value as 'inside' | 'outside')} style={{ padding: '6px 4px', borderRadius: 7, background: '#161326', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }}>
+                            <option value="inside">ঢাকা (৳80)</option>
+                            <option value="outside">বাইরে (৳130)</option>
+                          </select>
+                        </div>
+                        <input
+                          value={qoProdSearch}
+                          onChange={(e) => setQoProdSearch(e.target.value)}
+                          placeholder="🔍 প্রোডাক্ট সার্চ করে যোগ করুন…"
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '7px 9px', borderRadius: 7, background: '#161326', border: '1px solid rgba(16,185,129,0.45)', color: '#fff', fontSize: 11, outline: 'none' }}
+                        />
+                        {matches.length > 0 && (
+                          <div style={{ maxHeight: 120, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, padding: 5, borderRadius: 7, background: '#090712', border: '1px solid rgba(16,185,129,0.35)' }}>
+                            {matches.map((p: any) => (
+                              <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
+                                <span style={{ color: '#e2e8f0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>{p.name} <b style={{ color: '#f5d77b' }}>৳{p.price}</b></span>
+                                <button type="button" onClick={() => addProductToQuickOrder(p)} style={{ padding: '3px 8px', borderRadius: 5, border: 'none', background: '#10b981', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>+ যোগ</button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {qoCartItems.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {qoCartItems.map((it) => (
+                              <div key={it.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 7px', borderRadius: 7, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.28)', fontSize: 10.5 }}>
+                                <span style={{ flex: 1, color: '#fff', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.name}</span>
+                                <span style={{ color: '#f5d77b', fontWeight: 800 }}>৳{it.price * it.qty}</span>
+                                <button type="button" onClick={() => setQoCartItems((prev) => prev.map((x) => x.id === it.id ? { ...x, qty: Math.max(1, x.qty - 1) } : x))} style={{ width: 20, height: 20, borderRadius: 4, border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', cursor: 'pointer', fontSize: 12, lineHeight: 1 }}>−</button>
+                                <span style={{ minWidth: 16, textAlign: 'center', fontWeight: 800, color: '#fff' }}>{it.qty}</span>
+                                <button type="button" onClick={() => setQoCartItems((prev) => prev.map((x) => x.id === it.id ? { ...x, qty: x.qty + 1 } : x))} style={{ width: 20, height: 20, borderRadius: 4, border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', cursor: 'pointer', fontSize: 12, lineHeight: 1 }}>+</button>
+                                <button type="button" onClick={() => setQoCartItems((prev) => prev.filter((x) => x.id !== it.id))} style={{ width: 20, height: 20, borderRadius: 4, border: 'none', background: 'rgba(239,68,68,0.25)', color: '#fca5a5', cursor: 'pointer', fontSize: 10, lineHeight: 1 }}>✕</button>
+                              </div>
+                            ))}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#cbd5e1', padding: '2px 2px 0' }}>
+                              <span>পণ্য ৳{subTotal} + ডেলিভারি ৳{delFee}</span>
+                              <b style={{ color: '#34d399' }}>মোট: ৳{subTotal + delFee}</b>
+                            </div>
+                          </div>
+                        )}
+                        <button type="button" disabled={coBrowseBusy} onClick={submitInCallQuickOrder} style={{ padding: '8px 10px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff', fontSize: 11.5, fontWeight: 800, cursor: 'pointer' }}>
+                          {coBrowseBusy ? 'অর্ডার তৈরি হচ্ছে…' : `✅ অর্ডার কনফার্ম (${qoCartItems.length}টি পণ্য · ৳${subTotal > 0 ? subTotal + delFee : 0})`}
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {target.visitorId && status !== 'connected' && status !== 'ringing' && (
+                <div>
+                  <VisitorRingBackButton visitorId={target.visitorId} compact />
+                </div>
+              )}
+
+              {/* Existing Order Quick Confirm/Cancel */}
               {status === 'connected' && target.orderId && (
-                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 6, marginBottom: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 6 }}>
                   <button
                     type="button"
                     onClick={handleInCallConfirmOrder}
                     disabled={orderConfirming || orderConfirmedSuccess || target.order?.status === 'confirmed'}
                     style={{
-                      padding: '9px 12px',
+                      padding: '8px 10px',
                       borderRadius: 8,
                       background: orderConfirmedSuccess || target.order?.status === 'confirmed' ? '#059669' : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                       border: 'none',
                       color: '#fff',
-                      fontSize: 12,
+                      fontSize: 11.5,
                       fontWeight: 800,
-                      letterSpacing: '0.03em',
-                      cursor: orderConfirmedSuccess || target.order?.status === 'confirmed' ? 'default' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 6,
-                      boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)'
+                      cursor: orderConfirmedSuccess || target.order?.status === 'confirmed' ? 'default' : 'pointer'
                     }}
                   >
-                    {orderConfirming ? 'CONFIRMING...' : orderConfirmedSuccess || target.order?.status === 'confirmed' ? 'CONFIRMED' : 'CONFIRM ORDER (1-CLICK)'}
+                    {orderConfirming ? 'CONFIRMING...' : orderConfirmedSuccess || target.order?.status === 'confirmed' ? '✅ CONFIRMED' : '✅ CONFIRM ORDER'}
                   </button>
                   <button
                     type="button"
                     onClick={handleInCallCancelOrder}
                     style={{
-                      padding: '9px 10px',
+                      padding: '8px 10px',
                       borderRadius: 8,
                       background: 'rgba(239, 68, 68, 0.16)',
                       border: '1px solid rgba(239, 68, 68, 0.35)',
                       color: '#fca5a5',
                       fontSize: 11.5,
                       fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
+                      cursor: 'pointer'
                     }}
                   >
                     CANCEL
                   </button>
                 </div>
               )}
-
-              {/* Call Timer / Status pill */}
-              <div style={{ padding: '6px 12px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-                {status === 'calling' ? (
-                  <>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#fbbf24', animation: 'pulse 1s infinite' }} />
-                    <span style={{ fontSize: 12.5, color: '#fbbf24', fontWeight: 700 }}>Ringing customer...</span>
-                  </>
-                ) : (
-                  <>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', animation: 'pulse 1s infinite' }} />
-                    <span style={{ fontSize: 14, fontWeight: 800, color: '#10b981', fontFamily: 'monospace' }}>{timeStr}</span>
-                    {status === 'connected' && (
-                      <span style={{
-                        fontSize: 9.5,
-                        fontWeight: 800,
-                        padding: '1px 6px',
-                        borderRadius: 999,
-                        background: adminCallQuality.reconnecting ? 'rgba(245,158,11,0.22)' : adminCallQuality.level === 'good' ? 'rgba(16,185,129,0.2)' : adminCallQuality.level === 'fair' ? 'rgba(245,158,11,0.2)' : 'rgba(239,68,68,0.22)',
-                        color: adminCallQuality.reconnecting ? '#fbbf24' : adminCallQuality.level === 'good' ? '#34d399' : adminCallQuality.level === 'fair' ? '#fbbf24' : '#f87171'
-                      }}>
-                        {adminCallQuality.reconnecting ? '🔄 Reconnecting' : `${adminCallQuality.level === 'good' ? '🟢 HD' : adminCallQuality.level === 'fair' ? '🟡 Fair' : '🔴 Weak'}${adminCallQuality.rttMs != null ? ` ${adminCallQuality.rttMs}ms` : ''}`}
-                      </span>
-                    )}
-                    <span style={{ fontSize: 10, background: 'rgba(239, 68, 68, 0.2)', color: '#f87171', padding: '1px 5px', borderRadius: 4, fontWeight: 800 }}>
-                      REC
-                    </span>
-                  </>
-                )}
-              </div>
 
               {/* Call Controls Row */}
               {status === 'ringing' ? (

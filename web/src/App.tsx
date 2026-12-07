@@ -1185,6 +1185,7 @@ function SmartWhatsAppChat() {
           visitorId,
           productName: curProd.productName || (ctx.productSlug ? ctx.productSlug.replace(/-/g, ' ') : ''),
           productSlug: ctx.productSlug || '',
+          landingSlug: ctx.landingSlug || '',
           currentPage: curProd.pageUrl || ctx.pageUrl || '',
           cartSummary: ctx.cartSummary || ''
         })
@@ -2005,6 +2006,7 @@ function SmartWhatsAppChat() {
     const curProd = getCurrentPageProductContext();
     const smartContextPayload = {
       productName: curProd.productName || (pageCtx.productSlug ? pageCtx.productSlug.replace(/-/g, ' ') : ''),
+      landingSlug: pageCtx.landingSlug || '',
       cartSummary: pageCtx.cartSummary || '',
       currentPage: curProd.pageUrl || pageCtx.pageUrl || '',
       aiSummary: forceTransfer ? aiSummaryForTransferRef.current : ''
@@ -3447,12 +3449,15 @@ function SmartWhatsAppChat() {
                               <div style={{ flex: 1, minWidth: 0 }}>
                                 <div style={{ fontWeight: 800, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ev.product.name}</div>
                                 <div style={{ color: '#f5d77b', fontWeight: 800, fontSize: 12 }}>৳{ev.product.price}</div>
-                                <div style={{ display: 'flex', gap: 5, marginTop: 4 }}>
+                                <div style={{ display: 'flex', gap: 5, marginTop: 4, flexWrap: 'wrap' }}>
                                   <button type="button" onClick={() => go('/product/' + ev.product.slug)} style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: '#fff', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>
                                     {isBn ? 'দেখুন' : 'View'}
                                   </button>
-                                  <button type="button" onClick={() => cartCtx?.add?.({ id: ev.product.id, name: ev.product.name, slug: ev.product.slug, price: ev.product.price, image: ev.product.image }, 1)} style={{ padding: '3px 8px', borderRadius: 6, border: 'none', background: '#10b981', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>
-                                    {isBn ? '+ কার্টে যোগ' : '+ Add to Cart'}
+                                  <button type="button" onClick={() => cartCtx?.add?.({ id: ev.product.id, name: ev.product.name, slug: ev.product.slug, price: ev.product.price, image: ev.product.image } as any, 1)} style={{ padding: '3px 8px', borderRadius: 6, border: 'none', background: '#10b981', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>
+                                    {isBn ? '+ কার্ট' : '+ Cart'}
+                                  </button>
+                                  <button type="button" onClick={() => { cartCtx?.add?.({ id: ev.product.id, name: ev.product.name, slug: ev.product.slug, price: ev.product.price, image: ev.product.image } as any, 1); go('/checkout'); }} style={{ padding: '3px 8px', borderRadius: 6, border: 'none', background: '#e5c158', color: '#0b0d16', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>
+                                    {isBn ? '⚡ অর্ডার' : '⚡ Buy'}
                                   </button>
                                 </div>
                               </div>

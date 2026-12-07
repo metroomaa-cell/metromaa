@@ -9627,9 +9627,10 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
   const effectiveName = (rawName && rawName !== 'Visitor' && rawName !== 'Website Visitor') ? rawName : (matchedOrder?.customer?.name || 'Website Visitor');
   const effectivePhone = rawPhone || matchedOrder?.customer?.phone || 'Guest';
   const productName = String(body.productName || '').trim().slice(0, 120);
+  const landingSlug = String(body.landingSlug || '').trim().toLowerCase().slice(0, 100);
   const cartSummary = String(body.cartSummary || '').trim().slice(0, 200);
   const aiSummary = String(body.aiSummary || '').trim().slice(0, 260);
-  const currentPage = String(body.currentPage || '').trim().slice(0, 140);
+  const currentPage = String(body.currentPage || '').trim().slice(0, 220);
   const extraContextParts = [
     productName ? `🛍️ পণ্য: ${productName}` : '',
     cartSummary ? `🛒 কার্ট: ${cartSummary}` : '',
@@ -9649,6 +9650,8 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
     orderId: matchedOrder?.id || body.orderId || null,
     order: matchedOrder || null,
     product: productName || matchedOrder?.items?.[0]?.name || '',
+    landingSlug,
+    currentPage,
     serialNumber: body.serialNumber || null,
     note: `🌐 IP: ${clientIp} | 📍 ${quickGeo.locationStr} | 📶 ${quickGeo.isp}${networkType ? ` (${networkType.toUpperCase()})` : ''}${extraContextStr}`,
     at: Date.now()
@@ -9663,9 +9666,10 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
       geo: baseRing.geo,
       lastSeen: Date.now()
     });
-    if (productName || currentPage || cartSummary) {
+    if (productName || landingSlug || currentPage || cartSummary) {
       visitorLiveBrowse.set(visitorId, {
         productName,
+        landingSlug,
         currentPage,
         cartSummary,
         updatedAt: Date.now()
@@ -9810,6 +9814,7 @@ app.post('/api/calls/visitor-page', (req, res) => {
     const entry = {
       productName: String(b.productName || '').trim().slice(0, 140),
       productSlug: String(b.productSlug || '').trim().slice(0, 120),
+      landingSlug: String(b.landingSlug || '').trim().toLowerCase().slice(0, 100),
       currentPage: String(b.currentPage || '').trim().slice(0, 220),
       cartSummary: String(b.cartSummary || '').trim().slice(0, 220),
       updatedAt: Date.now()
@@ -9817,10 +9822,12 @@ app.post('/api/calls/visitor-page', (req, res) => {
     visitorLiveBrowse.set(vid, entry);
     if (recentIncomingVisitorRing && recentIncomingVisitorRing.visitorId === vid) {
       recentIncomingVisitorRing.product = entry.productName || recentIncomingVisitorRing.product;
+      recentIncomingVisitorRing.landingSlug = entry.landingSlug || recentIncomingVisitorRing.landingSlug;
       recentIncomingVisitorRing.currentPage = entry.currentPage || recentIncomingVisitorRing.currentPage;
     }
     if (lastVisitorCallMeta && lastVisitorCallMeta.visitorId === vid) {
       lastVisitorCallMeta.product = entry.productName || lastVisitorCallMeta.product;
+      lastVisitorCallMeta.landingSlug = entry.landingSlug || lastVisitorCallMeta.landingSlug;
       lastVisitorCallMeta.currentPage = entry.currentPage || lastVisitorCallMeta.currentPage;
     }
     res.json({ ok: true });
@@ -9918,6 +9925,82 @@ app.get('/api/calls/co-browse/poll', (req, res) => {
   res.json({ ok: true, events: list });
 });
 
+// ---- Admin Quick In-Call Order Creation (Bypasses Public Checkout IP Rate-Limit & Advance Challenge) ----
+app.post('/api/admin/orders/quick-create', adminAuth, (req, res) => {
+  try {
+    const b = req.body || {};
+    const c = b.customer || {};
+    const cName = String(c.name || '').trim();
+    const cPhone = cleanBDPhone(c.phone || '');
+    const cAddr = String(c.address || '').trim();
+    const area = c.area === 'inside' ? 'inside' : 'outside';
+    const rawItems = Array.isArray(b.items) ? b.items : [];
+    if (cName.length < 2) return res.status(400).json({ error: 'কাস্টমারের নাম দিন।' });
+    if (!/^01[3-9]\d{8}$/.test(cPhone)) return res.status(400).json({ error: 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01XXXXXXXXX)।' });
+    if (cAddr.length < 4) return res.status(400).json({ error: 'সম্পূর্ণ ডেলিভারি ঠিকানা দিন।' });
+    if (rawItems.length === 0) return res.status(400).json({ error: 'কমপক্ষে ১টি প্রোডাক্ট যোগ করুন।' });
+
+    const lines = rawItems.slice(0, 15).map((it) => {
+      const qty = Math.max(1, Math.min(20, Math.round(Number(it.qty) || 1)));
+      const price = Math.max(0, Number(it.price) || 0);
+      return {
+        id: String(it.id || 'call-item'),
+        name: String(it.name || 'Product').trim(),
+        price,
+        qty,
+        subtotal: price * qty,
+        image: String(it.image || '')
+      };
+    });
+    const itemsTotal = lines.reduce((s, l) => s + l.subtotal, 0);
+    const delivery = Number.isFinite(Number(b.delivery)) ? Math.max(0, Number(b.delivery)) : (area === 'inside' ? 80 : 130);
+    const discount = Math.max(0, Number(b.discount) || 0);
+    const total = Math.max(0, itemsTotal + delivery - discount);
+    const nowIso = new Date().toISOString();
+    const orderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+    const staffName = String(req.admin?.name || req.admin?.username || 'Agent');
+    const created = addOrder({
+      id: orderId,
+      createdAt: nowIso,
+      status: b.status === 'pending' ? 'pending' : 'confirmed',
+      payment: 'cash_on_delivery',
+      source: 'human_live_call',
+      customer: {
+        name: cName,
+        phone: cPhone,
+        phone2: '',
+        address: cAddr,
+        area,
+        district: '',
+        thana: '',
+        note: String(c.note || '')
+      },
+      adminNote: `Created live during call by ${staffName}`,
+      items: lines,
+      itemsTotal,
+      delivery,
+      discount,
+      total,
+      courier: { name: '', consignment: '', phone: '', url: '', accountId: '', liveStatus: '', riderNote: '', attempt: 0, courierUpdatedAt: '', lastSync: '' },
+      history: [{ status: b.status === 'pending' ? 'pending' : 'confirmed', at: nowIso, by: staffName, note: `Live Call 1-Click Order (${lines.length} item(s))` }]
+    });
+    if (!created?.id) return res.status(500).json({ error: 'Order save failed' });
+    // Non-blocking WhatsApp receipt if connected
+    try {
+      if (getWhatsAppLiveStatus()?.status === 'connected') {
+        const brandObj = resolveStoreBrand(req);
+        const sName = getSettings(req)?.storeName || brandObj.name;
+        const itemsTxt = lines.map((i) => `• ${i.name} × ${i.qty} — ৳${i.subtotal}`).join('\n');
+        const waMsg = `আসসালামু আলাইকুম ${cName}! 🌸\n*${sName}*-এ আপনার অর্ডারটি কনফার্ম হয়েছে।\n\n🧾 *অর্ডার আইডি:* #${created.id}\n📦 *পণ্যসমূহ:*\n${itemsTxt}\n🚚 *ডেলিভারি চার্জ:* ৳${delivery}\n💰 *সর্বমোট (COD):* ৳${total}\n📍 *ঠিকানা:* ${cAddr}\n\nআমাদের সাথে কল করার জন্য ধন্যবাদ!`;
+        sendBaileysMessage(cPhone, waMsg, created.id, 'human_call_order_confirm').catch(() => {});
+      }
+    } catch (_) {}
+    res.status(201).json({ ok: true, id: created.id, total, order: created });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // ---- Live Saika Copilot Brief for Human Agent during Active Call ----
 app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
   try {
@@ -9953,6 +10036,16 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
       : (recentIncomingVisitorRing || lastVisitorCallMeta || null);
 
     const catalogProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+    const landingsList = (getLandings() || []).filter((l) => l && !l.deleted);
+    const activeLandingSlug = liveBrowse?.landingSlug || activeRing?.landingSlug || (() => {
+      const m = String(liveBrowse?.currentPage || activeRing?.currentPage || '').match(/\/(?:page|landing|p)\/([^/?#]+)/i);
+      return m ? decodeURIComponent(m[1]).toLowerCase() : '';
+    })();
+    const matchedLanding = activeLandingSlug
+      ? landingsList.find((l) => String(l.slug || '').toLowerCase() === activeLandingSlug || (Array.isArray(l.aliases) && l.aliases.some((a) => String(a || '').toLowerCase() === activeLandingSlug))) || null
+      : null;
+    const landingSummary = matchedLanding ? getLandingProductSummary(matchedLanding) : null;
+
     const activeProdHint = liveBrowse?.productSlug || liveBrowse?.productName || prodQuery || activeRing?.product || custOrders[0]?.items?.[0]?.name || '';
     let matchedProd = null;
     if (activeProdHint) {
@@ -9977,11 +10070,26 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
         resultsTimeline: kb?.resultsTimeline || '',
         safetyNotes: kb?.safetyNotes || ''
       };
+    } else if (landingSummary) {
+      const firstPkg = landingSummary.packages?.[0] || null;
+      productBrief = {
+        id: firstPkg?.id || `landing:${landingSummary.slug}`,
+        name: landingSummary.title || matchedLanding.title || activeLandingSlug,
+        slug: landingSummary.slug,
+        image: matchedLanding.heroImage || matchedLanding.image || '',
+        price: Number(firstPkg?.price || 0),
+        compareAt: 0,
+        stock: 'Landing Offer',
+        howToUse: '',
+        benefits: landingSummary.packages?.map((pk) => `${pk.name}: ৳${pk.price}`).join(' · ') || landingSummary.subtitle || '',
+        resultsTimeline: '',
+        safetyNotes: ''
+      };
     }
 
     const visiting = {
-      productName: productBrief?.name || liveBrowse?.productName || activeRing?.product || '',
-      productSlug: productBrief?.slug || liveBrowse?.productSlug || '',
+      productName: productBrief?.name || liveBrowse?.productName || activeRing?.product || (activeLandingSlug ? `Landing: ${activeLandingSlug}` : ''),
+      productSlug: productBrief?.slug || liveBrowse?.productSlug || activeLandingSlug || '',
       productImage: productBrief?.image || '',
       productPrice: productBrief?.price || 0,
       productId: productBrief?.id || '',
@@ -9990,9 +10098,29 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
       updatedAt: liveBrowse?.updatedAt || activeRing?.at || Date.now()
     };
 
-    const quickProducts = catalogProducts
-      .slice(0, 400)
-      .map((p) => ({
+    const landingQuickItems = [];
+    for (const lp of landingsList.slice(0, 20)) {
+      const ls = getLandingProductSummary(lp);
+      if (ls?.packages?.length) {
+        for (const pk of ls.packages.slice(0, 4)) {
+          if (Number(pk.price || 0) > 0) {
+            landingQuickItems.push({
+              id: pk.id || `lp_${lp.slug}_${pk.name}`,
+              name: `${ls.title} — ${pk.name}`,
+              slug: lp.slug,
+              price: Number(pk.price || 0),
+              image: lp.heroImage || lp.image || '',
+              stock: null,
+              soldOut: false
+            });
+          }
+        }
+      }
+    }
+
+    const quickProducts = [
+      ...landingQuickItems,
+      ...catalogProducts.slice(0, 400).map((p) => ({
         id: p.id,
         name: p.name,
         slug: p.slug,
@@ -10000,7 +10128,8 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
         image: p.image || (Array.isArray(p.images) ? p.images[0] : '') || '',
         stock: p.soldOut ? 0 : (p.stock ?? null),
         soldOut: !!p.soldOut
-      }));
+      }))
+    ];
 
     const agCfg = normalizeAdvanceGuardConfig(st.advanceGuard, st.advanceGuard || {});
     const paymentAccounts = getAdvancePaymentMethods(agCfg).map((m) => ({
