@@ -15362,13 +15362,23 @@ const DEFAULT_CHECKOUT_FIELDS_BN: CheckoutFieldConfig[] = [
     isSystem: false,
   },
   {
-    id: 'district_thana',
-    label: 'জেলা ও থানা (District & Thana)',
-    placeholder: 'জেলা এবং থানা নির্বাচন করুন',
+    id: 'district',
+    label: 'জেলা (District)',
+    placeholder: 'জেলা নির্বাচন করুন',
     type: 'select',
     required: true,
     enabled: true,
-    width: 'full',
+    width: 'half',
+    isSystem: true,
+  },
+  {
+    id: 'thana',
+    label: 'থানা / উপজেলা (Thana)',
+    placeholder: 'থানা / উপজেলা নির্বাচন করুন',
+    type: 'select',
+    required: true,
+    enabled: true,
+    width: 'half',
     isSystem: true,
   },
   {
@@ -15425,13 +15435,23 @@ const DEFAULT_CHECKOUT_FIELDS_EN: CheckoutFieldConfig[] = [
     isSystem: false,
   },
   {
-    id: 'district_thana',
-    label: 'District & Thana',
-    placeholder: 'Select District & Thana',
+    id: 'district',
+    label: 'District',
+    placeholder: 'Select District',
     type: 'select',
     required: true,
     enabled: true,
-    width: 'full',
+    width: 'half',
+    isSystem: true,
+  },
+  {
+    id: 'thana',
+    label: 'Thana / Upazila',
+    placeholder: 'Select Thana / Upazila',
+    type: 'select',
+    required: true,
+    enabled: true,
+    width: 'half',
     isSystem: true,
   },
   {
@@ -15643,8 +15663,50 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
     });
   };
 
+  // Auto-split legacy combined 'district_thana' into independent 'district' + 'thana' fields
+  const normalizeFields = (list: CheckoutFieldConfig[]): CheckoutFieldConfig[] => {
+    const hasDistrict = list.some((x) => x.id === 'district');
+    const hasThana = list.some((x) => x.id === 'thana');
+    const out: CheckoutFieldConfig[] = [];
+    for (const item of list) {
+      if (item.id === 'district_thana') {
+        if (!hasDistrict) {
+          out.push({
+            id: 'district',
+            label: isEn ? 'District' : 'জেলা (District)',
+            placeholder: isEn ? 'Select District' : 'জেলা নির্বাচন করুন',
+            helper: item.helper || '',
+            type: 'select',
+            required: item.required !== false,
+            enabled: item.enabled !== false,
+            width: 'half',
+            isSystem: true,
+          });
+        }
+        if (!hasThana) {
+          out.push({
+            id: 'thana',
+            label: isEn ? 'Thana / Upazila' : 'থানা / উপজেলা (Thana)',
+            placeholder: isEn ? 'Select Thana / Upazila' : 'থানা / উপজেলা নির্বাচন করুন',
+            helper: '',
+            type: 'select',
+            required: item.required !== false,
+            enabled: item.enabled !== false,
+            width: 'half',
+            isSystem: true,
+          });
+        }
+      } else {
+        out.push(item);
+      }
+    }
+    return out;
+  };
+
   // Fields handling
-  const rawFields: CheckoutFieldConfig[] = (currentConfig.fields && currentConfig.fields.length > 0) ? currentConfig.fields : defaultFields;
+  const rawFields: CheckoutFieldConfig[] = normalizeFields(
+    (currentConfig.fields && currentConfig.fields.length > 0) ? currentConfig.fields : defaultFields
+  );
 
   const updateField = (id: string, updates: Partial<CheckoutFieldConfig>) => {
     const updated = rawFields.map((fld) => (fld.id === id ? { ...fld, ...updates } : fld));
@@ -15966,6 +16028,40 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
                 <button
                   type="button"
                   onClick={() => addPresetField({
+                    id: 'district',
+                    label: isEn ? 'District' : 'জেলা (District)',
+                    placeholder: isEn ? 'Select District' : 'জেলা নির্বাচন করুন',
+                    helper: '',
+                    type: 'select',
+                    required: true,
+                    enabled: true,
+                    width: 'half',
+                    isSystem: true,
+                  })}
+                  style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid rgba(56, 189, 248, 0.35)', background: 'rgba(56, 189, 248, 0.1)', color: '#7dd3fc', fontSize: 11.5, cursor: 'pointer' }}
+                >
+                  {adminTranslate("+ District (জেলা)")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addPresetField({
+                    id: 'thana',
+                    label: isEn ? 'Thana / Upazila' : 'থানা / উপজেলা (Thana)',
+                    placeholder: isEn ? 'Select Thana / Upazila' : 'থানা / উপজেলা নির্বাচন করুন',
+                    helper: '',
+                    type: 'select',
+                    required: true,
+                    enabled: true,
+                    width: 'half',
+                    isSystem: true,
+                  })}
+                  style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid rgba(52, 211, 153, 0.35)', background: 'rgba(52, 211, 153, 0.1)', color: '#6ee7b7', fontSize: 11.5, cursor: 'pointer' }}
+                >
+                  {adminTranslate("+ Thana (থানা)")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addPresetField({
                     id: 'landmark',
                     label: 'পরিচিত ল্যান্ডমার্ক (Nearby Landmark)',
                     placeholder: 'যেমন: স্কুলের পাশে / মসজিদের বিপরীতে',
@@ -16221,8 +16317,20 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
                     </div>
                   </div>
 
+                  {/* Built-in Bangladesh Geo badge for District / Thana */}
+                  {(fld.id === 'district' || fld.id === 'thana') && (
+                    <div style={{ marginTop: 8, fontSize: 11, color: fld.id === 'district' ? '#7dd3fc' : '#6ee7b7', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span>✓</span>
+                      <span>
+                        {fld.id === 'district'
+                          ? adminTranslate('বাংলাদেশের ৬৪ জেলার বিল্ট-ইন তালিকা অটো লোড হবে (চাইলে শুধু জেলা On রাখতে পারেন)')
+                          : adminTranslate('বাংলাদেশের সকল থানা/উপজেলার বিল্ট-ইন তালিকা অটো লোড হবে (জেলা Off থাকলেও শুধু থানা কাজ করবে)')}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Dropdown Options if select type */}
-                  {fld.type === 'select' && fld.id !== 'district_thana' && (
+                  {fld.type === 'select' && !['district_thana', 'district', 'thana'].includes(fld.id) && (
                     <div style={{ marginTop: 8 }}>
                       <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 3 }}>
                         {adminTranslate("Dropdown Options (comma separated)")}:
@@ -16833,6 +16941,38 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
                 <div style={{ display: 'grid', gridTemplateColumns: previewDevice === 'mobile' ? '1fr' : 'repeat(2, 1fr)', gap: 10 }}>
                   {rawFields.filter((fld) => fld.enabled).map((fld) => {
                     const colSpan = (previewDevice === 'desktop' && fld.width === 'half') ? 'span 1' : '1 / -1';
+
+                    if (fld.id === 'district') {
+                      return (
+                        <div key={fld.id} style={{ gridColumn: colSpan }}>
+                          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
+                            {adminTranslate(fld.label)} {fld.required && '*'}
+                          </label>
+                          <select disabled style={{ width: '100%', height: 36, padding: '0 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12 }}>
+                            <option>{fld.placeholder || (isEn ? 'Dhaka' : 'ঢাকা (Dhaka)')}</option>
+                          </select>
+                          {fld.helper && (
+                            <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 2 }}>{adminTranslate(fld.helper)}</small>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    if (fld.id === 'thana') {
+                      return (
+                        <div key={fld.id} style={{ gridColumn: colSpan }}>
+                          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
+                            {adminTranslate(fld.label)} {fld.required && '*'}
+                          </label>
+                          <select disabled style={{ width: '100%', height: 36, padding: '0 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12 }}>
+                            <option>{fld.placeholder || (isEn ? 'Dhanmondi' : 'ধানমন্ডি (Dhanmondi)')}</option>
+                          </select>
+                          {fld.helper && (
+                            <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 2 }}>{adminTranslate(fld.helper)}</small>
+                          )}
+                        </div>
+                      );
+                    }
 
                     if (fld.id === 'district_thana') {
                       return (

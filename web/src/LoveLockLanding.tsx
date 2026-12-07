@@ -4,6 +4,7 @@ import { placeOrder, getSettings, taka, getDeviceId, isSkincareSite, getTrafficA
 import { dl, ecView, ecAdd, ecBeginCheckout, ecPurchase, pushUserData, initFB, initTikTok, initGTM, initGA4, setAllowedLandingPixels } from './analytics';
 import { go } from './cart';
 import { WhatsAppIcon } from './icons';
+import { BD_GEO } from './bd-geo';
 
 // Icons
 function CheckCircleIcon({ color = 'currentColor', size = 18 }: { color?: string; size?: number }) {
@@ -143,6 +144,9 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
   // Store-level defaults
   const [storeSettings, setStoreSettings] = useState<any>(null);
   const [altPhone, setAltPhone] = useState('');
+  const [district, setDistrict] = useState('');
+  const [thana, setThana] = useState('');
+  const [orderNote, setOrderNote] = useState('');
   const [extraValues, setExtraValues] = useState<Record<string, string>>({});
   const [phoneNum, setPhoneNum] = useState('');
   const [waNum, setWaNum] = useState('');
@@ -455,7 +459,9 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
           customer: {
             name: name.trim() || 'Customer',
             phone: cleanPhone,
-            address: address.trim(),
+            address: [address.trim(), thana, district].filter(Boolean).join(', '),
+            district: district || '',
+            thana: thana || '',
             area: shippingZone,
             landing: cfg.slug || slug,
             source: getTrafficAttribution().channel || 'direct',
@@ -470,7 +476,22 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
       }).catch(() => {});
     }, 1000);
     return () => clearTimeout(t);
-  }, [name, phone, address, currentItem, currentQty, slug, selectedColor, cfg, shippingZone, isFreeDelivery, shippingCost]);
+  }, [name, phone, address, district, thana, currentItem, currentQty, slug, selectedColor, cfg, shippingZone, isFreeDelivery, shippingCost]);
+
+  const bdDistricts = useMemo(() => Object.keys(BD_GEO).sort(), []);
+  const landingCcConfig = (cfg as any)?.checkoutCustomizer?.landing || storeSettings?.checkoutCustomizer?.landing || storeSettings?.checkoutCustomizer?.store || {};
+  const landingFieldsConfig: any[] = Array.isArray(landingCcConfig.fields) && landingCcConfig.fields.length > 0 ? landingCcConfig.fields : [];
+  const legacyDistThanaFldCfg = landingFieldsConfig.find((f: any) => f.id === 'district_thana');
+  const districtFldCfg = landingFieldsConfig.find((f: any) => f.id === 'district');
+  const thanaFldCfg = landingFieldsConfig.find((f: any) => f.id === 'thana');
+  const addrFldCfg = landingFieldsConfig.find((f: any) => f.id === 'address');
+  const showLandingDistrict = districtFldCfg ? districtFldCfg.enabled !== false : (legacyDistThanaFldCfg ? legacyDistThanaFldCfg.enabled !== false : false);
+  const reqLandingDistrict = showLandingDistrict && (districtFldCfg ? districtFldCfg.required !== false : (legacyDistThanaFldCfg ? legacyDistThanaFldCfg.required !== false : true));
+  const showLandingThana = thanaFldCfg ? thanaFldCfg.enabled !== false : (legacyDistThanaFldCfg ? legacyDistThanaFldCfg.enabled !== false : false);
+  const reqLandingThana = showLandingThana && (thanaFldCfg ? thanaFldCfg.required !== false : (legacyDistThanaFldCfg ? legacyDistThanaFldCfg.required !== false : true));
+  const showLandingAddress = addrFldCfg ? addrFldCfg.enabled !== false : true;
+  const reqLandingAddress = showLandingAddress && (addrFldCfg ? addrFldCfg.required !== false : true);
+  const combinedLandingAddress = [address.trim(), thana, district].filter(Boolean).join(', ');
 
   const handleOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -480,8 +501,20 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
       setError('অনুগ্রহ করে আপনার নাম লিখুন');
       return;
     }
-    if (!address.trim()) {
+    if (reqLandingDistrict && !district) {
+      setError('অনুগ্রহ করে আপনার জেলা (District) নির্বাচন করুন');
+      return;
+    }
+    if (reqLandingThana && !thana) {
+      setError('অনুগ্রহ করে আপনার থানা / উপজেলা নির্বাচন করুন');
+      return;
+    }
+    if (reqLandingAddress && !address.trim()) {
       setError('অনুগ্রহ করে আপনার সম্পূর্ণ ঠিকানা লিখুন');
+      return;
+    }
+    if (!combinedLandingAddress) {
+      setError('অনুগ্রহ করে আপনার ঠিকানা, জেলা বা থানা প্রদান করুন');
       return;
     }
     const phoneCheck = cleanAndValidateBDPhone(phone);
@@ -513,10 +546,13 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
           phone: cleanPhone,
           secondaryPhone: altPhone.trim() || undefined,
           note: [
+            orderNote.trim(),
             altPhone.trim() ? `বিকল্প ফোন: ${altPhone.trim()}` : '',
             ...Object.entries(extraValues).map(([k, v]) => `${k}: ${v}`)
           ].filter(Boolean).join(' | '),
-          address: address.trim(),
+          address: combinedLandingAddress,
+          district: district || '',
+          thana: thana || '',
           area: shippingZone,
           landing: cfg?.slug || slug,
           source: getTrafficAttribution().channel || 'direct',
@@ -539,8 +575,8 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
         {
           name: name.trim(),
           phone: cleanPhone,
-          address: address.trim(),
-          city: shippingZone === 'inside' ? 'Dhaka' : 'Outside Dhaka',
+          address: combinedLandingAddress,
+          city: district || (shippingZone === 'inside' ? 'Dhaka' : 'Outside Dhaka'),
         }
       );
 
@@ -1105,9 +1141,11 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
     const nameFld = landingFields.find((f: any) => f.id === 'name');
     const phoneFld = landingFields.find((f: any) => f.id === 'phone');
     const altPhoneFld = landingFields.find((f: any) => f.id === 'alt_phone');
+    const districtFld = landingFields.find((f: any) => f.id === 'district');
+    const thanaFld = landingFields.find((f: any) => f.id === 'thana');
     const addrFld = landingFields.find((f: any) => f.id === 'address');
     const noteFld = landingFields.find((f: any) => f.id === 'note');
-    const customExtraFields = landingFields.filter((f: any) => f.enabled && !['name', 'phone', 'alt_phone', 'address', 'district_thana', 'note'].includes(f.id));
+    const customExtraFields = landingFields.filter((f: any) => f.enabled && !['name', 'phone', 'alt_phone', 'address', 'district_thana', 'district', 'thana', 'note'].includes(f.id));
 
     return (
       <section className="ll-sec ll-sec-light ll-sec-order" id="order">
@@ -1264,21 +1302,110 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
                 {nameFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{nameFld.helper}</small>}
               </div>
 
-              <div className="ll-field-group">
-                <label className="ll-label">
-                  {addrFld?.label || 'আপনার সম্পূর্ণ ঠিকানা'} <span className="ll-req">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  className="ll-input"
-                  placeholder={addrFld ? (addrFld.placeholder !== undefined ? addrFld.placeholder : 'জেলা, থানা, এলাকা ও বাসার ঠিকানা লিখুন') : 'জেলা, থানা, এলাকা ও বাসার ঠিকানা লিখুন'}
-                  value={address}
-                  onFocus={triggerInitiateCheckout}
-                  onChange={(e) => setAddress(e.target.value)}
-                />
-                {addrFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{addrFld.helper}</small>}
-              </div>
+              {(showLandingDistrict || showLandingThana) && (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: (showLandingDistrict && showLandingThana && districtFld?.width !== 'full' && thanaFld?.width !== 'full') ? 'repeat(auto-fit, minmax(150px, 1fr))' : '1fr',
+                    gap: 12,
+                    marginBottom: 14,
+                  }}
+                >
+                  {showLandingDistrict && (
+                    <div className="ll-field-group" style={{ marginBottom: 0 }}>
+                      <label className="ll-label">
+                        {districtFld?.label || 'জেলা (District)'} {reqLandingDistrict && <span className="ll-req">*</span>}
+                      </label>
+                      <select
+                        className="ll-input"
+                        required={reqLandingDistrict}
+                        value={district}
+                        onFocus={triggerInitiateCheckout}
+                        onChange={(e) => {
+                          const d = e.target.value;
+                          setDistrict(d);
+                          setThana('');
+                          if (d) setShippingZone(d === 'Dhaka' ? 'inside' : 'outside');
+                        }}
+                      >
+                        <option value="">{districtFld?.placeholder || 'জেলা নির্বাচন করুন'}</option>
+                        {bdDistricts.map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </select>
+                      {districtFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{districtFld.helper}</small>}
+                    </div>
+                  )}
+
+                  {showLandingThana && (
+                    <div className="ll-field-group" style={{ marginBottom: 0 }}>
+                      <label className="ll-label">
+                        {thanaFld?.label || 'থানা / উপজেলা (Thana)'} {reqLandingThana && <span className="ll-req">*</span>}
+                      </label>
+                      {showLandingDistrict ? (
+                        <select
+                          className="ll-input"
+                          required={reqLandingThana}
+                          disabled={!district}
+                          value={thana}
+                          onFocus={triggerInitiateCheckout}
+                          onChange={(e) => setThana(e.target.value)}
+                        >
+                          <option value="">
+                            {district ? (thanaFld?.placeholder || 'থানা / উপজেলা নির্বাচন করুন') : 'আগে জেলা নির্বাচন করুন'}
+                          </option>
+                          {(district ? (BD_GEO[district] || []) : []).map((t) => (
+                            <option key={t} value={t}>{t}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <select
+                          className="ll-input"
+                          required={reqLandingThana}
+                          value={thana && district ? `${district}|||${thana}` : ''}
+                          onFocus={triggerInitiateCheckout}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (!raw) { setThana(''); setDistrict(''); return; }
+                            const [d, t] = raw.split('|||');
+                            setDistrict(d || '');
+                            setThana(t || '');
+                            if (d) setShippingZone(d === 'Dhaka' ? 'inside' : 'outside');
+                          }}
+                        >
+                          <option value="">{thanaFld?.placeholder || 'থানা / উপজেলা নির্বাচন করুন'}</option>
+                          {bdDistricts.map((d) => (
+                            <optgroup key={d} label={d}>
+                              {(BD_GEO[d] || []).map((t) => (
+                                <option key={`${d}-${t}`} value={`${d}|||${t}`}>{t} ({d})</option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                      )}
+                      {thanaFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{thanaFld.helper}</small>}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {showLandingAddress && (
+                <div className="ll-field-group">
+                  <label className="ll-label">
+                    {addrFld?.label || 'আপনার সম্পূর্ণ ঠিকানা'} {reqLandingAddress && <span className="ll-req">*</span>}
+                  </label>
+                  <input
+                    type="text"
+                    required={reqLandingAddress}
+                    className="ll-input"
+                    placeholder={addrFld ? (addrFld.placeholder !== undefined ? addrFld.placeholder : 'জেলা, থানা, এলাকা ও বাসার ঠিকানা লিখুন') : 'জেলা, থানা, এলাকা ও বাসার ঠিকানা লিখুন'}
+                    value={address}
+                    onFocus={triggerInitiateCheckout}
+                    onChange={(e) => setAddress(e.target.value)}
+                  />
+                  {addrFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{addrFld.helper}</small>}
+                </div>
+              )}
 
               <div className="ll-field-group">
                 <label className="ll-label" htmlFor="ll-phone-input">
@@ -1325,6 +1452,23 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
                     onChange={(e) => setAltPhone(e.target.value.replace(/\D/g, '').slice(0, 11))}
                   />
                   {altPhoneFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{altPhoneFld.helper}</small>}
+                </div>
+              )}
+
+              {noteFld?.enabled && (
+                <div className="ll-field-group" style={{ marginTop: 12 }}>
+                  <label className="ll-label">
+                    {noteFld.label || 'অর্ডার নোট (ঐচ্ছিক)'} {noteFld.required && <span className="ll-req">*</span>}
+                  </label>
+                  <input
+                    type="text"
+                    required={!!noteFld.required}
+                    className="ll-input"
+                    placeholder={noteFld.placeholder !== undefined ? noteFld.placeholder : ''}
+                    value={orderNote}
+                    onChange={(e) => setOrderNote(e.target.value)}
+                  />
+                  {noteFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{noteFld.helper}</small>}
                 </div>
               )}
 

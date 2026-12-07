@@ -3502,9 +3502,19 @@ export function Checkout() {
   const nameFld = storeFields.find((f: any) => f.id === 'name');
   const phoneFld = storeFields.find((f: any) => f.id === 'phone');
   const altPhoneFld = storeFields.find((f: any) => f.id === 'alt_phone');
+  const legacyDistThanaFld = storeFields.find((f: any) => f.id === 'district_thana');
+  const districtFld = storeFields.find((f: any) => f.id === 'district');
+  const thanaFld = storeFields.find((f: any) => f.id === 'thana');
   const addrFld = storeFields.find((f: any) => f.id === 'address');
   const noteFld = storeFields.find((f: any) => f.id === 'note');
-  const customExtraFields = storeFields.filter((f: any) => f.enabled && !['name', 'phone', 'alt_phone', 'address', 'district_thana', 'note'].includes(f.id));
+  const customExtraFields = storeFields.filter((f: any) => f.enabled && !['name', 'phone', 'alt_phone', 'address', 'district_thana', 'district', 'thana', 'note'].includes(f.id));
+
+  const showDistrict = districtFld ? districtFld.enabled !== false : (legacyDistThanaFld ? legacyDistThanaFld.enabled !== false : true);
+  const reqDistrict = showDistrict && (districtFld ? districtFld.required !== false : (legacyDistThanaFld ? legacyDistThanaFld.required !== false : true));
+  const showThana = thanaFld ? thanaFld.enabled !== false : (legacyDistThanaFld ? legacyDistThanaFld.enabled !== false : true);
+  const reqThana = showThana && (thanaFld ? thanaFld.required !== false : (legacyDistThanaFld ? legacyDistThanaFld.required !== false : true));
+  const showAddress = addrFld ? addrFld.enabled !== false : true;
+  const reqAddress = showAddress && (addrFld ? addrFld.required !== false : true);
 
   useEffect(() => { getSettings().then(setSettings).catch(() => {}); }, []);
   useEffect(() => { if (lines.length) ecBeginCheckout(subtotal, lines.map((l) => ({ id: l.id, name: l.name, price: l.price, qty: l.qty }))); }, []); // eslint-disable-line
@@ -3581,9 +3591,32 @@ export function Checkout() {
 
   const set = (k: keyof typeof f) => (e: any) => setF((s) => ({ ...s, [k]: e.target.value }));
   const isAllDigital = lines.length > 0 && lines.every((l) => (l as any).isDigital);
-  const districts = Object.keys(BD_GEO).sort();
-  const thanas = district ? (BD_GEO[district] || []) : [];
+  const districts = useMemo(() => Object.keys(BD_GEO).sort(), []);
+  const allThanaEntries = useMemo(() => {
+    const map: Record<string, { thana: string; district: string }> = {};
+    const list: string[] = [];
+    for (const d of Object.keys(BD_GEO).sort()) {
+      for (const t of BD_GEO[d] || []) {
+        const label = `${t} (${d})`;
+        list.push(label);
+        map[label] = { thana: t, district: d };
+      }
+    }
+    return { list, map };
+  }, []);
+  const thanas = showDistrict ? (district ? (BD_GEO[district] || []) : []) : allThanaEntries.list;
   const pickDistrict = (d: string) => { setDistrict(d); setThana(''); if (d) setArea(d === 'Dhaka' ? 'inside' : 'outside'); };
+  const pickThana = (val: string) => {
+    if (!showDistrict && allThanaEntries.map[val]) {
+      const info = allThanaEntries.map[val];
+      setThana(info.thana);
+      setDistrict(info.district);
+      setArea(info.district === 'Dhaka' ? 'inside' : 'outside');
+    } else {
+      setThana(val);
+    }
+  };
+  const thanaDisplayValue = !showDistrict && thana && district ? `${thana} (${district})` : thana;
   const fullAddress = [f.address.trim(), thana, district].filter(Boolean).join(', ');
   const freeShip = isAllDigital || (settings ? subtotal >= settings.freeShipThreshold : false);
   const delivery = isAllDigital || !settings || freeShip ? 0 : area === 'outside' ? settings.deliveryOutside : settings.deliveryInside;
@@ -3615,8 +3648,10 @@ export function Checkout() {
     setErr('');
     if (!/^01[3-9]\d{8}$/.test(f.phone)) { showCheckoutIssue('Please enter a valid 11-digit Bangladeshi mobile number (01XXXXXXXXX)', '.checkout-phone-input'); return; }
     if (!isAllDigital) {
-      if (!district || !thana) { showCheckoutIssue('Please select your District and Thana', !district ? '.checkout-district-field' : '.checkout-thana-field'); return; }
-      if (!f.address.trim()) { showCheckoutIssue('Please enter your street address / delivery location', '.checkout-address-field'); return; }
+      if (reqDistrict && !district) { showCheckoutIssue('Please select your District', '.checkout-district-field'); return; }
+      if (reqThana && !thana) { showCheckoutIssue('Please select your Thana / Upazila', '.checkout-thana-field'); return; }
+      if (reqAddress && !f.address.trim()) { showCheckoutIssue('Please enter your street address / delivery location', '.checkout-address-field'); return; }
+      if (!fullAddress.trim()) { showCheckoutIssue('Please provide your delivery location', showAddress ? '.checkout-address-field' : (showDistrict ? '.checkout-district-field' : '.checkout-thana-field')); return; }
     }
     setBusy(true);
     try {
@@ -3834,21 +3869,55 @@ export function Checkout() {
                 </div>
               ) : (
                 <div className="cobox-b">
-                  <div className="corow">
-                    <div className="checkout-district-field">
-                      <label>{tr('District (Zilla) *', language)}</label>
-                      <SearchSelect value={district} onChange={pickDistrict} options={districts} placeholder={tr('Search district…', language)} />
+                  {(showDistrict || showThana) && (
+                    <div
+                      className={showDistrict && showThana && districtFld?.width !== 'full' && thanaFld?.width !== 'full' ? 'corow' : undefined}
+                      style={!(showDistrict && showThana && districtFld?.width !== 'full' && thanaFld?.width !== 'full') ? { display: 'flex', flexDirection: 'column', gap: 12 } : undefined}
+                    >
+                      {showDistrict && (
+                        <div className="checkout-district-field">
+                          <label>
+                            {districtFld?.label ? tr(districtFld.label, language) : tr('District (Zilla)', language)}
+                            {reqDistrict ? ' *' : ''}
+                          </label>
+                          <SearchSelect
+                            value={district}
+                            onChange={pickDistrict}
+                            options={districts}
+                            placeholder={districtFld?.placeholder ? tr(districtFld.placeholder, language) : tr('Search district…', language)}
+                          />
+                          {districtFld?.helper && <div className="fieldhint">{districtFld.helper}</div>}
+                        </div>
+                      )}
+                      {showThana && (
+                        <div className="checkout-thana-field">
+                          <label>
+                            {thanaFld?.label ? tr(thanaFld.label, language) : tr('Thana / Upazila', language)}
+                            {reqThana ? ' *' : ''}
+                          </label>
+                          <SearchSelect
+                            value={thanaDisplayValue}
+                            onChange={pickThana}
+                            options={thanas}
+                            placeholder={showDistrict ? (district ? (thanaFld?.placeholder ? tr(thanaFld.placeholder, language) : tr('Search thana…', language)) : tr('Select district first', language)) : (thanaFld?.placeholder ? tr(thanaFld.placeholder, language) : tr('Search thana / upazila…', language))}
+                            disabled={showDistrict && !district}
+                          />
+                          {thanaFld?.helper && <div className="fieldhint">{thanaFld.helper}</div>}
+                        </div>
+                      )}
                     </div>
-                    <div className="checkout-thana-field">
-                      <label>{tr('Thana / Upazila *', language)}</label>
-                      <SearchSelect value={thana} onChange={setThana} options={thanas} placeholder={district ? tr('Search thana…', language) : tr('Select district first', language)} disabled={!district} />
-                    </div>
-                  </div>
+                  )}
 
-                  <div className="checkout-address-field">
-                    <label>{addrFld?.label ? tr(addrFld.label, language) : tr('Detailed Street Address *', language)}</label>
-                    <textarea className="field" value={f.address} onChange={set('address')} placeholder={addrFld ? (addrFld.placeholder !== undefined ? (addrFld.placeholder ? tr(addrFld.placeholder, language) : '') : tr('House / Flat / Road, Village, Landmark or Area description', language)) : tr('House / Flat / Road, Village, Landmark or Area description', language)} />
-                  </div>
+                  {showAddress && (
+                    <div className="checkout-address-field">
+                      <label>
+                        {addrFld?.label ? tr(addrFld.label, language) : tr('Detailed Street Address', language)}
+                        {reqAddress ? ' *' : ''}
+                      </label>
+                      <textarea className="field" value={f.address} onChange={set('address')} placeholder={addrFld ? (addrFld.placeholder !== undefined ? (addrFld.placeholder ? tr(addrFld.placeholder, language) : '') : tr('House / Flat / Road, Village, Landmark or Area description', language)) : tr('House / Flat / Road, Village, Landmark or Area description', language)} />
+                      {addrFld?.helper && <div className="fieldhint">{addrFld.helper}</div>}
+                    </div>
+                  )}
 
                   <div>
                     <label>{tr('Delivery Zone', language)}</label>

@@ -1502,7 +1502,9 @@ app.post('/api/orders', async (req, res) => {
   } : (serverDetectedChannel ? { channel: serverDetectedChannel, source: `${serverDetectedChannel}_referral`, referrer: req.headers['referer'] } : null);
   if (!c.name || c.name.trim().length < 2) return res.status(400).json({ error: 'please enter your name' });
   if (!BD_PHONE.test(String(c.phone || '').trim())) return res.status(400).json({ error: 'enter a valid bangladeshi mobile number' });
-  if (!c.address || c.address.trim().length < 6) return res.status(400).json({ error: 'please enter a full delivery address' });
+  const effectiveAddr = [c.address, c.thana, c.district].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+  if (!effectiveAddr || (effectiveAddr.length < 6 && !c.district && !c.thana)) return res.status(400).json({ error: 'please enter a full delivery address' });
+  if (!c.address || !String(c.address).trim()) c.address = effectiveAddr;
 
   const catalog = getCatalog().products;
   let landingPage = null;
