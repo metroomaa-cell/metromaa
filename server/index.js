@@ -4281,6 +4281,12 @@ app.post('/api/calls', adminAuth, (req, res) => {
       ...(req.body || {}),
       staff
     });
+    // Auto-run Gemini 3.8 Flash Call Audit in background when a recording is attached
+    if (record?.id && record?.recordingUrl && Number(record?.duration || 0) >= 3) {
+      setTimeout(() => {
+        runGeminiCallAudit(record.id).catch(() => {});
+      }, 1200);
+    }
     res.json(record);
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -4333,97 +4339,107 @@ app.put('/api/calls/:id', adminAuth, (req, res) => {
   }
 });
 
-app.post(['/api/calls/:id/ai-analyze', '/api/calls/:id/ai-audit'], adminAuth, async (req, res) => {
-  try {
-    const list = getCalls();
-    const call = list.find((c) => c.id === req.params.id);
-    if (!call) return res.status(404).json({ error: 'Call not found' });
-    if (!call.recordingUrl) return res.status(400).json({ error: 'No audio recording attached to this call' });
+async function runGeminiCallAudit(callId) {
+  const list = getCalls();
+  const call = list.find((c) => c.id === callId);
+  if (!call) throw Object.assign(new Error('Call not found'), { status: 404 });
+  if (!call.recordingUrl) throw Object.assign(new Error('No audio recording attached to this call'), { status: 400 });
 
-    const fname = String(call.recordingUrl).replace(/^\/uploads\/recordings\//, '').replace(/^recordings\//, '');
-    const fpath = join(UPLOADS, 'recordings', fname);
-    if (!existsSync(fpath)) {
-      return res.status(404).json({ error: 'Audio file not found on server disk' });
-    }
+  const fname = String(call.recordingUrl).replace(/^\/uploads\/recordings\//, '').replace(/^recordings\//, '');
+  const fpath = join(UPLOADS, 'recordings', fname);
+  if (!existsSync(fpath)) {
+    throw Object.assign(new Error('Audio file not found on server disk'), { status: 404 });
+  }
 
-    const apiKey = getStoreGeminiApiKey();
-    if (!apiKey) {
-      return res.status(400).json({ error: 'Gemini API key is not configured in Call Center / AI settings.' });
-    }
+  const apiKey = getStoreGeminiApiKey();
+  if (!apiKey) {
+    throw Object.assign(new Error('Gemini API key is not configured in Call Center / AI settings.'), { status: 400 });
+  }
 
-    let mimeType = 'audio/webm';
-    if (fname.endsWith('.mp3')) mimeType = 'audio/mp3';
-    else if (fname.endsWith('.wav')) mimeType = 'audio/wav';
-    else if (fname.endsWith('.ogg')) mimeType = 'audio/ogg';
-    else if (fname.endsWith('.m4a')) mimeType = 'audio/m4a';
+  let mimeType = 'audio/webm';
+  if (fname.endsWith('.mp3')) mimeType = 'audio/mp3';
+  else if (fname.endsWith('.wav')) mimeType = 'audio/wav';
+  else if (fname.endsWith('.ogg')) mimeType = 'audio/ogg';
+  else if (fname.endsWith('.m4a')) mimeType = 'audio/m4a';
 
-    const audioBuf = readFileSync(fpath);
-    if (audioBuf.length > 20 * 1024 * 1024) {
-      return res.status(400).json({ error: 'Audio recording exceeds 20MB limit' });
-    }
+  const audioBuf = readFileSync(fpath);
+  if (audioBuf.length < 1024) {
+    throw Object.assign(new Error('Audio recording is too short to audit'), { status: 400 });
+  }
+  if (audioBuf.length > 20 * 1024 * 1024) {
+    throw Object.assign(new Error('Audio recording exceeds 20MB limit'), { status: 400 });
+  }
 
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-    const prompt = `You are Saika Call Copilot, an expert AI listening to an e-commerce customer support phone call in Bangladesh.
+  const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
+  const prompt = `You are Saika Call Copilot, an expert AI listening to an e-commerce customer support phone call in Bangladesh.
 Customer Name: "${call.customerName || 'Customer'}", Phone: "${call.customerPhone || 'N/A'}", Product: "${call.productName || 'N/A'}", Order ID: "${call.orderId || 'N/A'}".
 Listen to the attached audio recording carefully.
 Return strictly valid JSON with this exact structure:
 {
+  "score": 9,
   "transcript": "Bengali speech-to-text transcript of the conversation with [Agent] and [Customer] labels",
   "summary": "1-2 sentence Bengali summary of what was discussed, confirmed or requested",
   "outcome": "confirmed | cancelled | call_later | address_incomplete | complaint | general_inquiry",
   "sentiment": "positive | neutral | hesitant | angry",
   "tags": ["Confirmed", "AddressUpdated", "DeliveryTuesday"],
-  "suggestedAction": "1 concise sentence recommending what staff should do next"
+  "suggestedAction": "1 concise Bengali sentence recommending what staff should do next or coaching tip"
 }`;
 
-    let resp = null;
-    let lastAuditErr = null;
-    for (const auditModel of ['gemini-3.8-flash', 'gemini-3.5-flash-lite']) {
-      try {
-        resp = await ai.models.generateContent({
-          model: auditModel,
-          contents: [
-            prompt,
-            {
-              inlineData: {
-                mimeType,
-                data: audioBuf.toString('base64')
-              }
+  let resp = null;
+  let lastAuditErr = null;
+  for (const auditModel of ['gemini-3.8-flash', 'gemini-3.5-flash-lite']) {
+    try {
+      resp = await ai.models.generateContent({
+        model: auditModel,
+        contents: [
+          prompt,
+          {
+            inlineData: {
+              mimeType,
+              data: audioBuf.toString('base64')
             }
-          ],
-          config: {
-            responseMimeType: 'application/json'
           }
-        });
-        break;
-      } catch (e) {
-        lastAuditErr = e;
-      }
+        ],
+        config: {
+          responseMimeType: 'application/json'
+        }
+      });
+      break;
+    } catch (e) {
+      lastAuditErr = e;
     }
-    if (!resp) throw lastAuditErr || new Error('Gemini call audio analysis failed');
+  }
+  if (!resp) throw lastAuditErr || new Error('Gemini call audio analysis failed');
 
-    const parsed = JSON.parse(resp.text || '{}');
-    const aiAuditObj = {
-      score: parsed.score || 9,
-      summary: parsed.summary || '',
-      customerMood: parsed.sentiment || 'neutral',
-      coachingTip: parsed.suggestedAction || '',
-      transcript: parsed.transcript || ''
-    };
-    const updated = updateCall(call.id, {
-      transcript: parsed.transcript || '',
-      aiSummary: parsed.summary || '',
-      sentiment: parsed.sentiment || 'neutral',
-      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
-      suggestedAction: parsed.suggestedAction || '',
-      aiAudit: aiAuditObj,
-      ...(parsed.outcome ? { outcome: parsed.outcome } : {})
-    });
+  const parsed = JSON.parse(resp.text || '{}');
+  const rawScore = Number(parsed.score);
+  const score = Number.isFinite(rawScore) ? Math.max(1, Math.min(10, Math.round(rawScore))) : 9;
+  const aiAuditObj = {
+    score,
+    summary: parsed.summary || '',
+    customerMood: parsed.sentiment || 'neutral',
+    coachingTip: parsed.suggestedAction || '',
+    transcript: parsed.transcript || ''
+  };
+  const updated = updateCall(call.id, {
+    transcript: parsed.transcript || '',
+    aiSummary: parsed.summary || '',
+    sentiment: parsed.sentiment || 'neutral',
+    tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+    suggestedAction: parsed.suggestedAction || '',
+    aiAudit: aiAuditObj,
+    ...(parsed.outcome ? { outcome: parsed.outcome } : {})
+  });
+  return { ok: true, call: updated, analysis: parsed, aiAudit: aiAuditObj };
+}
 
-    res.json({ ok: true, call: updated, analysis: parsed, aiAudit: aiAuditObj });
+app.post(['/api/calls/:id/ai-analyze', '/api/calls/:id/ai-audit'], adminAuth, async (req, res) => {
+  try {
+    const out = await runGeminiCallAudit(req.params.id);
+    res.json(out);
   } catch (err) {
     console.error('[AI Call Copilot] Analyze error:', err);
-    res.status(500).json({ error: err.message || 'AI Call Analysis failed' });
+    res.status(err?.status || 500).json({ error: err.message || 'AI Call Analysis failed' });
   }
 });
 
@@ -9773,8 +9789,14 @@ app.post('/api/calls/visitor-cancel', (req, res) => {
   res.json({ ok: true });
 });
 
+const missedCallWaCooldown = new Map();
+const coBrowseEvents = new Map();
+
 app.post('/api/calls/visitor-missed', (req, res) => {
   const vid = String(req.body?.visitorId || '').trim();
+  const cName = String(req.body?.name || 'সম্মানিত গ্রাহক').trim().slice(0, 80);
+  const rawPh = String(req.body?.phone || '').trim();
+  const cleanPh = cleanBDPhone(rawPh);
   if (!vid || !recentIncomingVisitorRing?.visitorId || recentIncomingVisitorRing.visitorId === vid) {
     recentIncomingVisitorRing = null;
   }
@@ -9783,7 +9805,201 @@ app.post('/api/calls/visitor-missed', (req, res) => {
       if (qv.visitorId === vid) liveCallQueue.delete(tk);
     }
   }
-  res.json({ ok: true });
+  // Auto-send polite Bengali WhatsApp follow-up + 1-tap callback link on missed call (15m cooldown per number)
+  let waQueued = false;
+  if (/^01[3-9]\d{8}$/.test(cleanPh)) {
+    const lastSent = missedCallWaCooldown.get(cleanPh) || 0;
+    if ((Date.now() - lastSent) > 15 * 60 * 1000 && getWhatsAppLiveStatus()?.status === 'connected') {
+      missedCallWaCooldown.set(cleanPh, Date.now());
+      waQueued = true;
+      const brandObj = resolveStoreBrand(req);
+      const sName = getSettings(req)?.storeName || brandObj.name;
+      const domain = brandObj.domain || 'secrate.shop';
+      const cbLink = `https://${domain}/?call=1&phone=${encodeURIComponent(cleanPh)}${cName && cName !== 'Website Visitor' ? `&name=${encodeURIComponent(cName)}` : ''}`;
+      const greeting = cName && cName !== 'Website Visitor' && cName !== 'Guest' ? ` ${cName}` : '';
+      const waMsg = `আসসালামু আলাইকুম${greeting}! 🌸\nএকটু আগে *${sName}*-এ আপনার কলটি রিসিভ করা সম্ভব হয়নি — আন্তরিকভাবে দুঃখিত!\n\nআমাদের প্রতিনিধি অথবা ২৪/৭ সাইকা AI-এর সাথে ফ্রি ভয়েস কলে আবার যুক্ত হতে নিচের লিংকে ট্যাপ করুন:\n📞 ${cbLink}\n\nঅথবা এখানেই মেসেজ করুন, আমাদের টিম সাথে সাথে উত্তর দিচ্ছে!`;
+      sendBaileysMessage(cleanPh, waMsg, null, 'missed_call_auto_wa').catch(() => {});
+    }
+  }
+  res.json({ ok: true, waQueued });
+});
+
+// ---- Live In-Call Co-Browsing Push (Admin -> Caller Screen) ----
+app.post('/api/calls/co-browse/push', adminAuth, (req, res) => {
+  try {
+    const b = req.body || {};
+    const vid = String(b.visitorId || '').trim().slice(0, 80);
+    if (!vid) return res.status(400).json({ error: 'visitorId required' });
+    const kind = ['product', 'coupon', 'payment', 'order_created'].includes(b.kind) ? b.kind : 'product';
+    let payload = {
+      id: 'cb_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+      ts: Date.now(),
+      kind,
+      agentName: String(req.admin?.name || req.admin?.username || 'Support'),
+      note: String(b.note || '').trim().slice(0, 220)
+    };
+    if (kind === 'product') {
+      const catalogProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+      const prod = catalogProducts.find((p) => String(p.id) === String(b.productId || ''))
+        || (b.query ? catalogProducts.find((p) => normalizeAiMatch(p.name).includes(normalizeAiMatch(b.query))) : null)
+        || null;
+      if (!prod) return res.status(404).json({ error: 'Product not found in catalog' });
+      payload.product = {
+        id: prod.id,
+        name: prod.name,
+        slug: prod.slug,
+        price: Number(prod.price || 0),
+        compareAt: Number(prod.compareAt || 0),
+        image: prod.image || (Array.isArray(prod.images) ? prod.images[0] : '') || ''
+      };
+    } else if (kind === 'coupon') {
+      payload.code = String(b.code || '').trim().toUpperCase().slice(0, 32);
+      payload.discountText = String(b.discountText || '').trim().slice(0, 80);
+    } else if (kind === 'payment') {
+      payload.method = String(b.method || 'bKash').trim().slice(0, 30);
+      payload.number = String(b.number || '').trim().slice(0, 30);
+      payload.amount = Number(b.amount || 0);
+    } else if (kind === 'order_created') {
+      payload.orderId = String(b.orderId || '').trim().slice(0, 40);
+      payload.total = Number(b.total || 0);
+      payload.itemsSummary = String(b.itemsSummary || '').trim().slice(0, 180);
+    }
+    const list = (coBrowseEvents.get(vid) || []).filter((ev) => (Date.now() - ev.ts) < 10 * 60 * 1000);
+    list.push(payload);
+    coBrowseEvents.set(vid, list.slice(-10));
+    res.json({ ok: true, event: payload });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/calls/co-browse/poll', (req, res) => {
+  const vid = String(req.query.visitorId || '').trim().slice(0, 80);
+  const after = Number(req.query.after || 0);
+  if (!vid) return res.json({ ok: true, events: [] });
+  const list = (coBrowseEvents.get(vid) || []).filter((ev) => (Date.now() - ev.ts) < 10 * 60 * 1000 && ev.ts > after);
+  res.json({ ok: true, events: list });
+});
+
+// ---- Live Saika Copilot Brief for Human Agent during Active Call ----
+app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
+  try {
+    const rawPhone = String(req.query.phone || '').trim();
+    const cleanPh = cleanBDPhone(rawPhone);
+    const prodQuery = String(req.query.product || '').trim();
+    const allOrders = getOrders() || [];
+    const custOrders = cleanPh.length >= 10
+      ? allOrders.filter((o) => cleanBDPhone(o.customer?.phone || '') === cleanPh)
+      : [];
+    const localDelivered = custOrders.filter((o) => o.status === 'delivered').length;
+    const localCancelled = custOrders.filter((o) => o.status === 'cancelled' || o.status === 'return').length;
+
+    let courier = null;
+    if (/^01[3-9]\d{8}$/.test(cleanPh)) {
+      const prof = getCourierProfile(cleanPh);
+      const adv = await evaluateAdvancePolicy({ phone: cleanPh, area: 'outside', deliveryFee: 120, total: 1000, settings: getSettings(req) || {} }).catch(() => null);
+      courier = {
+        rate: adv?.courierRate ?? prof?.successRate ?? null,
+        totalParcels: adv?.totalParcels ?? prof?.totalParcels ?? 0,
+        tier: adv?.tier || 'new',
+        advanceRequired: !!adv?.required,
+        advanceAmount: Number(adv?.amount || 0),
+        reason: adv?.reason || ''
+      };
+    }
+
+    const catalogProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+    const activeProdHint = prodQuery || recentIncomingVisitorRing?.product || lastVisitorCallMeta?.product || custOrders[0]?.items?.[0]?.name || '';
+    let matchedProd = null;
+    if (activeProdHint) {
+      const qn = normalizeAiMatch(activeProdHint);
+      matchedProd = catalogProducts.find((p) => normalizeAiMatch(p.name) === qn || normalizeAiMatch(p.slug) === qn)
+        || catalogProducts.find((p) => normalizeAiMatch(p.name).includes(qn) || qn.includes(normalizeAiMatch(p.name)))
+        || null;
+    }
+    let productBrief = null;
+    if (matchedProd) {
+      const kb = getCachedProductKnowledge(matchedProd);
+      productBrief = {
+        id: matchedProd.id,
+        name: matchedProd.name,
+        slug: matchedProd.slug,
+        price: Number(matchedProd.price || 0),
+        compareAt: Number(matchedProd.compareAt || 0),
+        stock: matchedProd.soldOut ? 0 : (matchedProd.stock ?? 'In Stock'),
+        howToUse: kb?.howToUse || '',
+        benefits: kb?.benefits || stripHtmlText(matchedProd.shortDesc || '', 160),
+        resultsTimeline: kb?.resultsTimeline || '',
+        safetyNotes: kb?.safetyNotes || ''
+      };
+    }
+
+    const quickProducts = catalogProducts
+      .filter((p) => !p.soldOut)
+      .slice(0, 30)
+      .map((p) => ({ id: p.id, name: p.name, slug: p.slug, price: Number(p.price || 0) }));
+
+    const advSettings = getSmartAdvanceSettings();
+    const paymentAccounts = [];
+    if (advSettings?.bkashNumber) paymentAccounts.push({ method: 'bKash', number: advSettings.bkashNumber });
+    if (advSettings?.nagadNumber) paymentAccounts.push({ method: 'Nagad', number: advSettings.nagadNumber });
+
+    res.json({
+      ok: true,
+      customer: {
+        phone: cleanPh || rawPhone,
+        totalOrders: custOrders.length,
+        localDelivered,
+        localCancelled,
+        recentOrders: custOrders.slice(0, 3).map((o) => ({ id: o.id, status: o.status, total: o.total, createdAt: o.createdAt }))
+      },
+      courier,
+      product: productBrief,
+      quickProducts,
+      paymentAccounts
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ---- Post-Call Customer 5-Star Rating ----
+app.post('/api/calls/rate', (req, res) => {
+  try {
+    const b = req.body || {};
+    const rating = Math.max(1, Math.min(5, Math.round(Number(b.rating) || 0)));
+    if (!rating) return res.status(400).json({ error: 'Valid rating (1-5) required' });
+    const comment = String(b.comment || '').trim().slice(0, 300);
+    const phone = cleanBDPhone(b.phone || '');
+    const callType = b.callType === 'ai' ? 'ai' : 'human';
+    const now = Date.now();
+    const calls = getCalls() || [];
+    const matched = calls.find((c) => {
+      const ageMs = now - new Date(c.createdAt || c.endedAt || 0).getTime();
+      if (ageMs > 20 * 60 * 1000) return false;
+      if (phone && cleanBDPhone(c.customerPhone || '') === phone) return true;
+      return !c.rating;
+    });
+    if (matched?.id) {
+      updateCall(matched.id, { rating, ratingComment: comment, ratedAt: new Date().toISOString() });
+    }
+    if (rating <= 3) {
+      try {
+        addStaffNotification({
+          type: 'low_call_rating',
+          toUsername: 'all',
+          fromUsername: 'customer-rating',
+          fromName: 'Call Rating Alert',
+          phone: phone || 'Website Visitor',
+          customerName: String(b.name || 'Customer'),
+          message: `⚠️ ${rating}★ কম কল রেটিং (${callType === 'ai' ? 'Saika AI' : 'Human Agent'}): ${comment || 'কোনো মন্তব্য নেই'}`
+        });
+      } catch (_) {}
+    }
+    res.json({ ok: true, rating, linkedCallId: matched?.id || null });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 app.post('/api/calls/queue/join', async (req, res) => {

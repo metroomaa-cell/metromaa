@@ -1137,6 +1137,12 @@ function SmartWhatsAppChat() {
   const [aiOrderSaving, setAiOrderSaving] = useState(false);
   const [aiOrderSavedMsg, setAiOrderSavedMsg] = useState('');
   const [aiLiveScreenLabel, setAiLiveScreenLabel] = useState('');
+  const [humanFallbackSecs, setHumanFallbackSecs] = useState<number | null>(null);
+  const [coBrowseCards, setCoBrowseCards] = useState<any[]>([]);
+  const [coBrowseCopied, setCoBrowseCopied] = useState<string>('');
+  const coBrowseLastTsRef = useRef<number>(0);
+  const [callQuality, setCallQuality] = useState<{ level: 'good' | 'fair' | 'weak'; rttMs: number | null; reconnecting: boolean }>({ level: 'good', rttMs: null, reconnecting: false });
+  const [postCallRating, setPostCallRating] = useState<{ callType: 'human' | 'ai'; duration: number; rating: number; comment: string; submitted: boolean; submitting: boolean } | null>(null);
   const [chatyOpen, setChatyOpen] = useState(false);
   const aiLiveRef = useRef<LiveAiCallClient | null>(null);
 
@@ -1246,7 +1252,8 @@ function SmartWhatsAppChat() {
     };
   }, []);
 
-  const stopAiVisitorCall = async () => {
+  const stopAiVisitorCall = async (skipRating = false) => {
+    const prevSecs = aiSeconds;
     aiCallStatusRef.current = 'idle';
     if (aiLiveRef.current) {
       try { aiLiveRef.current.hangup(); } catch (_) {}
@@ -1256,6 +1263,9 @@ function SmartWhatsAppChat() {
     setAiMuted(false);
     setAiVol(0);
     setAiTurns([]);
+    if (!skipRating && prevSecs >= 5) {
+      setPostCallRating({ callType: 'ai', duration: prevSecs, rating: 0, comment: '', submitted: false, submitting: false });
+    }
   };
 
   const startAiVisitorCall = async () => {
@@ -1352,7 +1362,7 @@ function SmartWhatsAppChat() {
         setAiTurns((prev) => [...prev, { role: 'sys', text: isBn ? '🔄 প্রতিনিধির সাথে সংযুক্ত করা হচ্ছে...' : '🔄 Transferring to live agent...' }]);
         setTimeout(() => {
           setCallState('connecting');
-          stopAiVisitorCall();
+          stopAiVisitorCall(true);
           setTimeout(() => startLiveCallRef.current?.(true), 240);
         }, 700);
       },
@@ -1797,11 +1807,13 @@ function SmartWhatsAppChat() {
     };
   }, []);
 
-  const stopLiveCall = () => {
+  const stopLiveCall = (skipRating = false) => {
+    const prevSecs = callSecs;
     if (liveConnectTimerRef.current) {
       clearTimeout(liveConnectTimerRef.current);
       liveConnectTimerRef.current = null;
     }
+    setHumanFallbackSecs(null);
     const sess = sessionRef.current;
     const ua = uaRef.current;
     sessionRef.current = null;
@@ -1816,6 +1828,8 @@ function SmartWhatsAppChat() {
       callQueueRef.current = null;
     }
     setCallQueueInfo(null);
+    setCoBrowseCards([]);
+    setCallQuality({ level: 'good', rttMs: null, reconnecting: false });
     fetch('/api/calls/visitor-cancel', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1832,6 +1846,111 @@ function SmartWhatsAppChat() {
     setCallState('form');
     setCallSecs(0);
     setCallMuted(false);
+    if (!skipRating && prevSecs >= 5) {
+      setPostCallRating({ callType: 'human', duration: prevSecs, rating: 0, comment: '', submitted: false, submitting: false });
+    }
+  };
+
+  // Smart 15-Second Auto-Fallback to Saika AI when human agents don't answer (Zero Missed Calls)
+  useEffect(() => {
+    if (callState !== 'ringing' || !canUseAiCall) {
+      setHumanFallbackSecs(null);
+      return;
+    }
+    let rem = 15;
+    setHumanFallbackSecs(rem);
+    const iv = setInterval(() => {
+      rem -= 1;
+      if (rem <= 0) {
+        clearInterval(iv);
+        setHumanFallbackSecs(null);
+        stopLiveCall(true);
+        setCallErr('');
+        setTimeout(() => startAiVisitorCallRef.current?.(), 220);
+      } else {
+        setHumanFallbackSecs(rem);
+      }
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [callState, canUseAiCall]);
+
+  // Live In-Call Co-Browsing Poll (Admin pushes Product / Coupon / Payment / Order cards right onto caller screen)
+  useEffect(() => {
+    if (callState !== 'connected' || !visitorId) return;
+    coBrowseLastTsRef.current = Date.now() - 5000;
+    const poll = async () => {
+      try {
+        const r = await fetch(`/api/calls/co-browse/poll?visitorId=${encodeURIComponent(visitorId)}&after=${coBrowseLastTsRef.current}`).then((x) => x.json());
+        if (Array.isArray(r?.events) && r.events.length > 0) {
+          const maxTs = Math.max(...r.events.map((e: any) => Number(e.ts || 0)));
+          if (maxTs > coBrowseLastTsRef.current) coBrowseLastTsRef.current = maxTs;
+          setCoBrowseCards((prev) => [...r.events, ...prev].slice(0, 4));
+        }
+      } catch (_) {}
+    };
+    const iv = setInterval(poll, 2000);
+    poll();
+    return () => clearInterval(iv);
+  }, [callState, visitorId]);
+
+  // Live Call Quality Signal Meter (RTT + Auto ICE Restart on temporary network drops)
+  useEffect(() => {
+    if (callState !== 'connected') return;
+    const pc: any = sessionRef.current?.connection;
+    if (!pc) return;
+    const onIceState = () => {
+      const st = pc.iceConnectionState;
+      if (st === 'disconnected') {
+        setCallQuality((prev) => ({ ...prev, level: 'weak', reconnecting: true }));
+        try { pc.restartIce?.(); } catch (_) {}
+      } else if (st === 'connected' || st === 'completed') {
+        setCallQuality((prev) => ({ ...prev, reconnecting: false }));
+      }
+    };
+    pc.addEventListener?.('iceconnectionstatechange', onIceState);
+    const iv = setInterval(async () => {
+      try {
+        const stats = await pc.getStats?.();
+        if (!stats) return;
+        let rttMs: number | null = null;
+        stats.forEach((rep: any) => {
+          if (rep.type === 'candidate-pair' && (rep.selected || rep.state === 'succeeded') && typeof rep.currentRoundTripTime === 'number') {
+            rttMs = Math.round(rep.currentRoundTripTime * 1000);
+          }
+        });
+        if (rttMs !== null) {
+          const level = rttMs < 220 ? 'good' : rttMs < 450 ? 'fair' : 'weak';
+          setCallQuality((prev) => ({ ...prev, level, rttMs }));
+        }
+      } catch (_) {}
+    }, 2500);
+    return () => {
+      clearInterval(iv);
+      pc.removeEventListener?.('iceconnectionstatechange', onIceState);
+    };
+  }, [callState]);
+
+  const submitPostCallRating = async (stars: number, customComment?: string) => {
+    if (!postCallRating || postCallRating.submitting || postCallRating.submitted) return;
+    const commentText = customComment !== undefined ? customComment : postCallRating.comment;
+    setPostCallRating((prev) => prev ? { ...prev, rating: stars, submitting: true } : prev);
+    try {
+      await fetch('/api/calls/rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rating: stars,
+          comment: commentText,
+          visitorId,
+          phone: callerPhone.trim(),
+          name: callerName.trim() || 'Website Visitor',
+          callType: postCallRating.callType,
+          duration: postCallRating.duration
+        })
+      });
+    } catch (_) {}
+    setPostCallRating((prev) => prev ? { ...prev, rating: stars, submitting: false, submitted: true } : prev);
+    setTimeout(() => setPostCallRating(null), 3200);
   };
 
   const startLiveCall = async (isTransfer: any = false) => {
@@ -2987,7 +3106,7 @@ function SmartWhatsAppChat() {
                       </svg>
                       <span style={{ fontSize: 10, fontWeight: 700 }}>{isBn ? 'লিখুন' : 'Text'}</span>
                     </button>
-                    <button type="button" onClick={() => { setCallState('connecting'); stopAiVisitorCall(); setTimeout(() => startLiveCall(true), 240); }} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(16,185,129,0.42)', background: 'rgba(16,185,129,0.15)', color: '#34d399', cursor: 'pointer' }}>
+                    <button type="button" onClick={() => { setCallState('connecting'); stopAiVisitorCall(true); setTimeout(() => startLiveCall(true), 240); }} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 4px', borderRadius: 13, border: '1px solid rgba(16,185,129,0.42)', background: 'rgba(16,185,129,0.15)', color: '#34d399', cursor: 'pointer' }}>
                       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                         <circle cx="12" cy="7" r="4" />
@@ -3017,6 +3136,63 @@ function SmartWhatsAppChat() {
                 </div>
               ) : callState === 'form' || callState === 'error' ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left' }}>
+                  {/* Post-Call 1-Tap 5-Star Rating Card */}
+                  {postCallRating && (
+                    <div style={{ padding: '11px 12px', borderRadius: 13, background: 'linear-gradient(135deg, rgba(212,175,55,0.16), rgba(16,185,129,0.1))', border: '1px solid rgba(212,175,55,0.42)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: '#f5d77b' }}>
+                          {postCallRating.submitted
+                            ? (isBn ? '✨ ধন্যবাদ! আপনার রেটিং সংরক্ষিত হয়েছে' : '✨ Thank you for your rating!')
+                            : (isBn ? 'কলের অভিজ্ঞতা কেমন ছিল? রেটিং দিন' : 'How was your call experience?')}
+                        </span>
+                        <button type="button" onClick={() => setPostCallRating(null)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 13 }}>✕</button>
+                      </div>
+                      {!postCallRating.submitted && (
+                        <>
+                          <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
+                            {[1, 2, 3, 4, 5].map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setPostCallRating((prev) => prev ? { ...prev, rating: st } : prev)}
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: 10,
+                                  border: postCallRating.rating >= st ? '1px solid #f5d77b' : '1px solid rgba(255,255,255,0.14)',
+                                  background: postCallRating.rating >= st ? 'rgba(245,215,123,0.22)' : 'rgba(255,255,255,0.05)',
+                                  color: postCallRating.rating >= st ? '#fbbf24' : '#64748b',
+                                  fontSize: 18,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                ★
+                              </button>
+                            ))}
+                          </div>
+                          {postCallRating.rating > 0 && (
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <input
+                                value={postCallRating.comment}
+                                onChange={(e) => setPostCallRating((prev) => prev ? { ...prev, comment: e.target.value } : prev)}
+                                placeholder={isBn ? 'সংক্ষিপ্ত মন্তব্য (ঐচ্ছিক)…' : 'Optional note…'}
+                                style={{ flex: 1, padding: '7px 9px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 11.5, outline: 'none' }}
+                              />
+                              <button
+                                type="button"
+                                disabled={postCallRating.submitting}
+                                onClick={() => submitPostCallRating(postCallRating.rating)}
+                                style={{ padding: '0 12px', borderRadius: 9, border: 'none', background: '#10b981', color: '#fff', fontWeight: 800, fontSize: 11.5, cursor: 'pointer' }}
+                              >
+                                {isBn ? 'জমা দিন' : 'Send'}
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+
                   {/* Saika Luxury Voice Hero Card */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '10px 12px', borderRadius: 14, background: 'linear-gradient(135deg, rgba(212,175,55,0.14), rgba(16,185,129,0.08))', border: '1px solid rgba(212,175,55,0.28)' }}>
                     <div style={{ width: 42, height: 42, borderRadius: '50%', padding: 2, background: 'linear-gradient(135deg, #e5c158, #10b981)', flexShrink: 0 }}>
@@ -3196,13 +3372,119 @@ function SmartWhatsAppChat() {
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 800, color: '#fff' }}>{brand} Support</div>
                   <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{callDept} Desk</div>
-                  <div style={{ fontSize: 14, color: callState === 'connected' ? '#34d399' : '#f5d77b', fontWeight: 800, fontFamily: 'monospace', margin: '6px 0' }}>
-                    {callState === 'connecting'
-                      ? (isBn ? 'সংযোগ করা হচ্ছে…' : 'Connecting…')
-                      : callState === 'ringing'
-                      ? (isBn ? 'প্রতিনিধিকে রিং হচ্ছে…' : 'Ringing agent…')
-                      : `${String(Math.floor(callSecs / 60)).padStart(2, '0')}:${String(callSecs % 60).padStart(2, '0')}`}
+                  <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7, margin: '6px 0' }}>
+                    <span style={{ fontSize: 14, color: callState === 'connected' ? '#34d399' : '#f5d77b', fontWeight: 800, fontFamily: 'monospace' }}>
+                      {callState === 'connecting'
+                        ? (isBn ? 'সংযোগ করা হচ্ছে…' : 'Connecting…')
+                        : callState === 'ringing'
+                        ? (isBn ? 'প্রতিনিধিকে রিং হচ্ছে…' : 'Ringing agent…')
+                        : `${String(Math.floor(callSecs / 60)).padStart(2, '0')}:${String(callSecs % 60).padStart(2, '0')}`}
+                    </span>
+                    {callState === 'connected' && (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 800,
+                          padding: '2px 7px',
+                          borderRadius: 999,
+                          background: callQuality.reconnecting
+                            ? 'rgba(245,158,11,0.22)'
+                            : callQuality.level === 'good'
+                            ? 'rgba(16,185,129,0.18)'
+                            : callQuality.level === 'fair'
+                            ? 'rgba(245,158,11,0.18)'
+                            : 'rgba(239,68,68,0.22)',
+                          color: callQuality.reconnecting
+                            ? '#fbbf24'
+                            : callQuality.level === 'good'
+                            ? '#34d399'
+                            : callQuality.level === 'fair'
+                            ? '#fbbf24'
+                            : '#f87171',
+                          border: '1px solid rgba(255,255,255,0.12)'
+                        }}
+                      >
+                        {callQuality.reconnecting
+                          ? (isBn ? '🔄 রিকানেক্ট হচ্ছে…' : '🔄 Reconnecting…')
+                          : `${callQuality.level === 'good' ? '🟢 HD' : callQuality.level === 'fair' ? '🟡 Fair' : '🔴 Weak'}${callQuality.rttMs != null ? ` · ${callQuality.rttMs}ms` : ''}`}
+                      </span>
+                    )}
                   </div>
+
+                  {callState === 'ringing' && humanFallbackSecs !== null && (
+                    <div style={{ margin: '2px auto 8px', padding: '5px 10px', borderRadius: 9, background: 'rgba(212,175,55,0.12)', border: '1px solid rgba(212,175,55,0.32)', fontSize: 10.5, color: '#fde68a' }}>
+                      {isBn
+                        ? `🤖 প্রতিনিধি ব্যস্ত থাকলে ${humanFallbackSecs} সেকেন্ড পর সাইকা অটো রিসিভ করবে`
+                        : `🤖 Saika AI auto-answers in ${humanFallbackSecs}s if agents are busy`}
+                    </div>
+                  )}
+
+                  {/* Live In-Call Co-Browsing Cards pushed by Human Representative */}
+                  {callState === 'connected' && coBrowseCards.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 7, margin: '8px 0 10px', textAlign: 'left', maxHeight: 190, overflowY: 'auto' }}>
+                      {coBrowseCards.map((ev: any) => (
+                        <div key={ev.id} style={{ padding: '8px 10px', borderRadius: 11, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(212,175,55,0.34)', fontSize: 11.5 }}>
+                          {ev.kind === 'product' && ev.product && (
+                            <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
+                              {ev.product.image && (
+                                <img src={ev.product.image} alt={ev.product.name} style={{ width: 46, height: 46, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
+                              )}
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontWeight: 800, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ev.product.name}</div>
+                                <div style={{ color: '#f5d77b', fontWeight: 800, fontSize: 12 }}>৳{ev.product.price}</div>
+                                <div style={{ display: 'flex', gap: 5, marginTop: 4 }}>
+                                  <button type="button" onClick={() => go('/product/' + ev.product.slug)} style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: '#fff', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>
+                                    {isBn ? 'দেখুন' : 'View'}
+                                  </button>
+                                  <button type="button" onClick={() => cartCtx?.add?.({ id: ev.product.id, name: ev.product.name, slug: ev.product.slug, price: ev.product.price, image: ev.product.image }, 1)} style={{ padding: '3px 8px', borderRadius: 6, border: 'none', background: '#10b981', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>
+                                    {isBn ? '+ কার্টে যোগ' : '+ Add to Cart'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                          {ev.kind === 'coupon' && (
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <div>
+                                <div style={{ fontSize: 10, color: '#94a3b8' }}>{isBn ? '🎟️ বিশেষ ডিসকাউন্ট কুপন' : '🎟️ Special Coupon'}</div>
+                                <div style={{ fontWeight: 900, color: '#f5d77b', fontSize: 13, letterSpacing: '0.06em' }}>{ev.code}</div>
+                                {ev.discountText && <div style={{ fontSize: 10.5, color: '#6ee7b7' }}>{ev.discountText}</div>}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => { try { navigator.clipboard.writeText(ev.code); setCoBrowseCopied(ev.id); setTimeout(() => setCoBrowseCopied(''), 2000); } catch (_) {} }}
+                                style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#e5c158', color: '#0b0d16', fontWeight: 800, fontSize: 11, cursor: 'pointer' }}
+                              >
+                                {coBrowseCopied === ev.id ? '✓ Copied' : (isBn ? 'কপি' : 'Copy')}
+                              </button>
+                            </div>
+                          )}
+                          {ev.kind === 'payment' && (
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <div>
+                                <div style={{ fontSize: 10.5, color: '#f9a8d4', fontWeight: 800 }}>💳 {ev.method}{ev.amount ? ` · ৳${ev.amount}` : ''}</div>
+                                <div style={{ fontWeight: 900, color: '#fff', fontSize: 13.5, fontFamily: 'monospace' }}>{ev.number}</div>
+                                {ev.note && <div style={{ fontSize: 10, color: '#cbd5e1' }}>{ev.note}</div>}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => { try { navigator.clipboard.writeText(ev.number); setCoBrowseCopied(ev.id); setTimeout(() => setCoBrowseCopied(''), 2000); } catch (_) {} }}
+                                style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#ec4899', color: '#fff', fontWeight: 800, fontSize: 11, cursor: 'pointer' }}
+                              >
+                                {coBrowseCopied === ev.id ? '✓ Copied' : (isBn ? 'নম্বর কপি' : 'Copy No.')}
+                              </button>
+                            </div>
+                          )}
+                          {ev.kind === 'order_created' && (
+                            <div style={{ color: '#6ee7b7' }}>
+                              <div style={{ fontWeight: 800 }}>✅ {isBn ? `অর্ডার কনফার্ম হয়েছে (#${ev.orderId})` : `Order Created (#${ev.orderId})`}</div>
+                              <div style={{ fontSize: 11, color: '#e2e8f0', marginTop: 2 }}>{ev.itemsSummary}{ev.total ? ` · মোট ৳${ev.total}` : ''}</div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {audioRouteHint && (
                     <div style={{ margin: '6px 0 10px', padding: '6px 9px', borderRadius: 9, background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.28)', fontSize: 10.5, color: '#fde68a', lineHeight: 1.4 }}>
