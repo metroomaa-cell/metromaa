@@ -9663,6 +9663,14 @@ async function captureVisitorCallMeta(req, bodyOverride = {}) {
       geo: baseRing.geo,
       lastSeen: Date.now()
     });
+    if (productName || currentPage || cartSummary) {
+      visitorLiveBrowse.set(visitorId, {
+        productName,
+        currentPage,
+        cartSummary,
+        updatedAt: Date.now()
+      });
+    }
   }
 
   recentIncomingVisitorRing = baseRing;
@@ -9791,6 +9799,35 @@ app.post('/api/calls/visitor-cancel', (req, res) => {
 
 const missedCallWaCooldown = new Map();
 const coBrowseEvents = new Map();
+const visitorLiveBrowse = new Map();
+
+// ---- Live Visitor Page/Product Sync during Active Human Call ----
+app.post('/api/calls/visitor-page', (req, res) => {
+  try {
+    const b = req.body || {};
+    const vid = String(b.visitorId || '').trim().slice(0, 80);
+    if (!vid) return res.json({ ok: true });
+    const entry = {
+      productName: String(b.productName || '').trim().slice(0, 140),
+      productSlug: String(b.productSlug || '').trim().slice(0, 120),
+      currentPage: String(b.currentPage || '').trim().slice(0, 220),
+      cartSummary: String(b.cartSummary || '').trim().slice(0, 220),
+      updatedAt: Date.now()
+    };
+    visitorLiveBrowse.set(vid, entry);
+    if (recentIncomingVisitorRing && recentIncomingVisitorRing.visitorId === vid) {
+      recentIncomingVisitorRing.product = entry.productName || recentIncomingVisitorRing.product;
+      recentIncomingVisitorRing.currentPage = entry.currentPage || recentIncomingVisitorRing.currentPage;
+    }
+    if (lastVisitorCallMeta && lastVisitorCallMeta.visitorId === vid) {
+      lastVisitorCallMeta.product = entry.productName || lastVisitorCallMeta.product;
+      lastVisitorCallMeta.currentPage = entry.currentPage || lastVisitorCallMeta.currentPage;
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 app.post('/api/calls/visitor-missed', (req, res) => {
   const vid = String(req.body?.visitorId || '').trim();
@@ -9887,6 +9924,7 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
     const rawPhone = String(req.query.phone || '').trim();
     const cleanPh = cleanBDPhone(rawPhone);
     const prodQuery = String(req.query.product || '').trim();
+    const vid = String(req.query.visitorId || '').trim().slice(0, 80);
     const allOrders = getOrders() || [];
     const custOrders = cleanPh.length >= 10
       ? allOrders.filter((o) => cleanBDPhone(o.customer?.phone || '') === cleanPh)
@@ -9894,10 +9932,11 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
     const localDelivered = custOrders.filter((o) => o.status === 'delivered').length;
     const localCancelled = custOrders.filter((o) => o.status === 'cancelled' || o.status === 'return').length;
 
+    const st = getSettings(req) || {};
     let courier = null;
     if (/^01[3-9]\d{8}$/.test(cleanPh)) {
       const prof = getCourierProfile(cleanPh);
-      const adv = await evaluateAdvancePolicy({ phone: cleanPh, area: 'outside', deliveryFee: 120, total: 1000, settings: getSettings(req) || {} }).catch(() => null);
+      const adv = await evaluateAdvancePolicy({ phone: cleanPh, area: 'outside', deliveryFee: 120, total: 1000, settings: st }).catch(() => null);
       courier = {
         rate: adv?.courierRate ?? prof?.successRate ?? null,
         totalParcels: adv?.totalParcels ?? prof?.totalParcels ?? 0,
@@ -9908,8 +9947,13 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
       };
     }
 
+    const liveBrowse = (vid && visitorLiveBrowse.get(vid)) || null;
+    const activeRing = (vid && recentIncomingVisitorRing?.visitorId === vid)
+      ? recentIncomingVisitorRing
+      : (recentIncomingVisitorRing || lastVisitorCallMeta || null);
+
     const catalogProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
-    const activeProdHint = prodQuery || recentIncomingVisitorRing?.product || lastVisitorCallMeta?.product || custOrders[0]?.items?.[0]?.name || '';
+    const activeProdHint = liveBrowse?.productSlug || liveBrowse?.productName || prodQuery || activeRing?.product || custOrders[0]?.items?.[0]?.name || '';
     let matchedProd = null;
     if (activeProdHint) {
       const qn = normalizeAiMatch(activeProdHint);
@@ -9924,6 +9968,7 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
         id: matchedProd.id,
         name: matchedProd.name,
         slug: matchedProd.slug,
+        image: matchedProd.image || (Array.isArray(matchedProd.images) ? matchedProd.images[0] : '') || '',
         price: Number(matchedProd.price || 0),
         compareAt: Number(matchedProd.compareAt || 0),
         stock: matchedProd.soldOut ? 0 : (matchedProd.stock ?? 'In Stock'),
@@ -9934,15 +9979,34 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
       };
     }
 
-    const quickProducts = catalogProducts
-      .filter((p) => !p.soldOut)
-      .slice(0, 30)
-      .map((p) => ({ id: p.id, name: p.name, slug: p.slug, price: Number(p.price || 0) }));
+    const visiting = {
+      productName: productBrief?.name || liveBrowse?.productName || activeRing?.product || '',
+      productSlug: productBrief?.slug || liveBrowse?.productSlug || '',
+      productImage: productBrief?.image || '',
+      productPrice: productBrief?.price || 0,
+      productId: productBrief?.id || '',
+      currentPage: liveBrowse?.currentPage || activeRing?.currentPage || '',
+      cartSummary: liveBrowse?.cartSummary || '',
+      updatedAt: liveBrowse?.updatedAt || activeRing?.at || Date.now()
+    };
 
-    const advSettings = getSmartAdvanceSettings();
-    const paymentAccounts = [];
-    if (advSettings?.bkashNumber) paymentAccounts.push({ method: 'bKash', number: advSettings.bkashNumber });
-    if (advSettings?.nagadNumber) paymentAccounts.push({ method: 'Nagad', number: advSettings.nagadNumber });
+    const quickProducts = catalogProducts
+      .slice(0, 400)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        slug: p.slug,
+        price: Number(p.price || 0),
+        image: p.image || (Array.isArray(p.images) ? p.images[0] : '') || '',
+        stock: p.soldOut ? 0 : (p.stock ?? null),
+        soldOut: !!p.soldOut
+      }));
+
+    const agCfg = normalizeAdvanceGuardConfig(st.advanceGuard, st.advanceGuard || {});
+    const paymentAccounts = getAdvancePaymentMethods(agCfg).map((m) => ({
+      method: m.label || 'bKash',
+      number: m.number || ''
+    })).filter((m) => m.number);
 
     res.json({
       ok: true,
@@ -9954,6 +10018,7 @@ app.get('/api/calls/copilot-brief', adminAuth, async (req, res) => {
         recentOrders: custOrders.slice(0, 3).map((o) => ({ id: o.id, status: o.status, total: o.total, createdAt: o.createdAt }))
       },
       courier,
+      visiting,
       product: productBrief,
       quickProducts,
       paymentAccounts

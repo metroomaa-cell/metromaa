@@ -1167,15 +1167,30 @@ function SmartWhatsAppChat() {
     };
   };
 
-  // Live Co-Browsing: Whenever visitor switches Product / Category / Cart DURING an active AI call, notify Saika silently!
+  // Live Co-Browsing: Whenever visitor switches Product / Category / Cart DURING an active AI or Human call, notify silently!
   useEffect(() => {
-    if (aiCallStatusRef.current !== 'connected' || !aiLiveRef.current) return;
     const ctx = buildCurrentPageContext();
-    aiLiveRef.current.sendPageContext(ctx);
-    if (ctx.productSlug) setAiLiveScreenLabel(ctx.productSlug.replace(/-/g, ' '));
-    else if (ctx.categorySlug) setAiLiveScreenLabel(ctx.categorySlug.replace(/-/g, ' '));
-    else setAiLiveScreenLabel('');
-  }, [route.name, route.param, cartCtx?.lines?.length]);
+    if (aiCallStatusRef.current === 'connected' && aiLiveRef.current) {
+      aiLiveRef.current.sendPageContext(ctx);
+      if (ctx.productSlug) setAiLiveScreenLabel(ctx.productSlug.replace(/-/g, ' '));
+      else if (ctx.categorySlug) setAiLiveScreenLabel(ctx.categorySlug.replace(/-/g, ' '));
+      else setAiLiveScreenLabel('');
+    }
+    if ((callState === 'connected' || callState === 'ringing') && visitorId) {
+      const curProd = getCurrentPageProductContext();
+      fetch('/api/calls/visitor-page', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visitorId,
+          productName: curProd.productName || (ctx.productSlug ? ctx.productSlug.replace(/-/g, ' ') : ''),
+          productSlug: ctx.productSlug || '',
+          currentPage: curProd.pageUrl || ctx.pageUrl || '',
+          cartSummary: ctx.cartSummary || ''
+        })
+      }).catch(() => {});
+    }
+  }, [route.name, route.param, cartCtx?.lines?.length, callState]);
 
   const handleQuickFixVoiceOrder = async () => {
     if (!aiOrderCard?.id || aiOrderSaving) return;

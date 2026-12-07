@@ -30368,6 +30368,9 @@ function WebCallDialer() {
   const [coBrowseBusy, setCoBrowseBusy] = useState(false);
   const [coBrowseMsg, setCoBrowseMsg] = useState('');
   const [cbProdId, setCbProdId] = useState('');
+  const [cbProdSearch, setCbProdSearch] = useState('');
+  const [qoProdSearch, setQoProdSearch] = useState('');
+  const [qoCartItems, setQoCartItems] = useState<{ id: string; name: string; price: number; qty: number; image?: string }[]>([]);
   const [cbCouponCode, setCbCouponCode] = useState('VIP100');
   const [cbCouponDisc, setCbCouponDisc] = useState('৳100 ছাড়');
   const [cbPayMethod, setCbPayMethod] = useState('bKash');
@@ -30387,41 +30390,58 @@ function WebCallDialer() {
       savedCallIdRef.current = null;
       setCoBrowseTab('none');
       setCoBrowseMsg('');
+      setQoCartItems([]);
+      setCbProdSearch('');
+      setQoProdSearch('');
     }
     if (status === 'idle') {
       setCopilotBrief(null);
       setCoBrowseTab('none');
       setCoBrowseMsg('');
+      setQoCartItems([]);
+      setCbProdSearch('');
+      setQoProdSearch('');
       setAdminCallQuality({ level: 'good', rttMs: null, reconnecting: false });
     }
   }, [status]);
 
-  // Auto-load Live Saika Copilot Brief (Courier % + Product Cheat-Sheet + Quick Products) during active call
+  // Auto-load & live-refresh Saika Copilot Brief (Visited Product + Courier % + Full Searchable Catalog) during active call
   useEffect(() => {
     if (!target || (status !== 'ringing' && status !== 'connected' && status !== 'calling')) return;
     let alive = true;
-    const qs = new URLSearchParams();
-    if (target.phone && target.phone !== 'Visitor' && target.phone !== 'Website Visitor') qs.set('phone', target.phone);
-    if (target.product) qs.set('product', target.product);
-    if (target.visitorId) qs.set('visitorId', target.visitorId);
-    aFetch(`/calls/copilot-brief?${qs.toString()}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (!alive || !d?.ok) return;
-        setCopilotBrief(d);
-        if (d.product?.id) setCbProdId(String(d.product.id));
-        else if (d.quickProducts?.[0]?.id && !cbProdId) setCbProdId(String(d.quickProducts[0].id));
-        if (d.paymentAccounts?.[0]?.number && !cbPayNum) {
-          setCbPayMethod(d.paymentAccounts[0].method || 'bKash');
-          setCbPayNum(d.paymentAccounts[0].number);
-        }
-        if (d.courier?.advanceAmount) setCbPayAmt(String(d.courier.advanceAmount));
-      })
-      .catch(() => {});
-    setQoName(target.name && target.name !== 'Incoming Caller' && target.name !== 'Website Visitor' ? target.name : '');
-    setQoPhone(target.phone && target.phone !== 'Visitor' && target.phone !== 'Website Visitor' && target.phone !== 'Guest' ? target.phone : '');
-    setQoAddr(target.address || target.order?.customer?.address || '');
-    return () => { alive = false; };
+    const fetchBrief = () => {
+      const qs = new URLSearchParams();
+      if (target.phone && target.phone !== 'Visitor' && target.phone !== 'Website Visitor') qs.set('phone', target.phone);
+      if (target.product) qs.set('product', target.product);
+      if (target.visitorId) qs.set('visitorId', target.visitorId);
+      aFetch(`/calls/copilot-brief?${qs.toString()}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (!alive || !d?.ok) return;
+          setCopilotBrief(d);
+          if (d.product?.id) {
+            setCbProdId((prev) => prev || String(d.product.id));
+            setQoCartItems((prev) => prev.length > 0 ? prev : [{ id: String(d.product.id), name: d.product.name, price: Number(d.product.price || 0), qty: 1, image: d.product.image || '' }]);
+          } else if (d.quickProducts?.[0]?.id) {
+            setCbProdId((prev) => prev || String(d.quickProducts[0].id));
+          }
+          if (d.paymentAccounts?.[0]?.number) {
+            setCbPayNum((prev) => {
+              if (prev) return prev;
+              setCbPayMethod(d.paymentAccounts[0].method || 'bKash');
+              return d.paymentAccounts[0].number;
+            });
+          }
+          if (d.courier?.advanceAmount) setCbPayAmt(String(d.courier.advanceAmount));
+        })
+        .catch(() => {});
+    };
+    fetchBrief();
+    const iv = setInterval(fetchBrief, 3500);
+    setQoName((prev) => prev || (target.name && !/Incoming Caller|Website Visitor|Visitor/i.test(target.name) ? target.name : ''));
+    setQoPhone((prev) => prev || (target.phone && !/Visitor|Guest/i.test(target.phone) ? target.phone : ''));
+    setQoAddr((prev) => prev || target.address || target.order?.customer?.address || '');
+    return () => { alive = false; clearInterval(iv); };
   }, [target?.phone, target?.product, target?.visitorId, status]);
 
   // Live WebRTC Call Quality Monitor + Auto ICE Restart on brief drops
@@ -30483,24 +30503,41 @@ function WebCallDialer() {
     }
   };
 
+  const addProductToQuickOrder = (prod: { id: string; name: string; price: number; image?: string }) => {
+    if (!prod?.id) return;
+    setQoCartItems((prev) => {
+      const idx = prev.findIndex((i) => String(i.id) === String(prod.id));
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
+        return next;
+      }
+      return [...prev, { id: String(prod.id), name: prod.name, price: Number(prod.price || 0), qty: 1, image: prod.image || '' }];
+    });
+    setQoProdSearch('');
+  };
+
   const submitInCallQuickOrder = async () => {
     if (coBrowseBusy) return;
-    const prod = (copilotBrief?.quickProducts || []).find((p: any) => String(p.id) === String(cbProdId)) || copilotBrief?.product;
-    if (!prod || !qoName.trim() || !qoPhone.trim() || !qoAddr.trim()) {
-      setCoBrowseMsg('⚠️ নাম, ফোন, ঠিকানা ও প্রোডাক্ট দিন');
+    const fallbackProd = (copilotBrief?.quickProducts || []).find((p: any) => String(p.id) === String(cbProdId)) || copilotBrief?.product;
+    const itemsToOrder = qoCartItems.length > 0
+      ? qoCartItems
+      : (fallbackProd ? [{ id: String(fallbackProd.id), name: fallbackProd.name, price: Number(fallbackProd.price || 0), qty: Math.max(1, Number(qoQty) || 1) }] : []);
+    if (itemsToOrder.length === 0 || !qoName.trim() || !qoPhone.trim() || !qoAddr.trim()) {
+      setCoBrowseMsg('⚠️ নাম, ফোন, ঠিকানা ও কমপক্ষে ১টি প্রোডাক্ট দিন');
       return;
     }
     setCoBrowseBusy(true);
     setCoBrowseMsg('');
     try {
       const delivery = qoArea === 'inside' ? 80 : 130;
-      const qty = Math.max(1, Number(qoQty) || 1);
+      const subtotal = itemsToOrder.reduce((s, it) => s + Number(it.price || 0) * Math.max(1, Number(it.qty) || 1), 0);
       const res = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customer: { name: qoName.trim(), phone: qoPhone.trim(), address: qoAddr.trim(), area: qoArea, note: 'Created live during Human Agent Call' },
-          items: [{ id: prod.id, name: prod.name, price: Number(prod.price || 0), qty }],
+          items: itemsToOrder.map((it) => ({ id: it.id, name: it.name, price: Number(it.price || 0), qty: Math.max(1, Number(it.qty) || 1) })),
           delivery,
           payment: 'cash_on_delivery',
           source: 'human_live_call',
@@ -30509,8 +30546,9 @@ function WebCallDialer() {
       }).then((x) => x.json());
       const oid = res?.id || res?.order?.id;
       if (oid) {
-        const totalAmt = res?.total || (Number(prod.price || 0) * qty + delivery);
-        setCoBrowseMsg(`✅ অর্ডার #${String(oid).replace('DOT-', '')} তৈরি হয়েছে!`);
+        const totalAmt = res?.total || (subtotal + delivery);
+        const itemsSummary = itemsToOrder.map((it) => `${it.name} × ${it.qty}`).join(', ');
+        setCoBrowseMsg(`✅ অর্ডার #${String(oid).replace('DOT-', '')} তৈরি হয়েছে (৳${totalAmt})!`);
         setTarget((prev) => prev ? { ...prev, orderId: oid } : prev);
         if (target?.visitorId) {
           aFetch('/calls/co-browse/push', {
@@ -30520,7 +30558,7 @@ function WebCallDialer() {
               kind: 'order_created',
               orderId: oid,
               total: totalAmt,
-              itemsSummary: `${prod.name} × ${qty}`
+              itemsSummary
             })
           }).catch(() => {});
         }
@@ -32192,6 +32230,60 @@ function WebCallDialer() {
                   <span>{target.note || 'Verify delivery address & offer bundle accessory if interested.'}</span>
                 </div>
 
+                {/* Live Currently Visited Product / Page Card */}
+                {(copilotBrief?.visiting?.productName || copilotBrief?.visiting?.currentPage || copilotBrief?.product) && (
+                  <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 9, background: 'linear-gradient(135deg, rgba(245,158,11,0.14), rgba(139,92,246,0.12))', border: '1px solid rgba(245,158,11,0.38)', fontSize: 11 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <span style={{ fontSize: 9.5, fontWeight: 800, color: '#fbbf24', letterSpacing: '0.03em' }}>👀 কাস্টমার এখন যে প্রোডাক্ট দেখছে (LIVE)</span>
+                      {copilotBrief?.visiting?.currentPage && (
+                        <a href={copilotBrief.visiting.currentPage} target="_blank" rel="noreferrer" style={{ fontSize: 9.5, color: '#7dd3fc', textDecoration: 'underline', fontWeight: 700 }}>পেজ দেখুন ↗</a>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      {(copilotBrief?.visiting?.productImage || copilotBrief?.product?.image) && (
+                        <img
+                          src={copilotBrief.visiting?.productImage || copilotBrief.product?.image}
+                          alt={copilotBrief.visiting?.productName || copilotBrief.product?.name}
+                          style={{ width: 42, height: 42, borderRadius: 7, objectFit: 'cover', border: '1px solid rgba(255,255,255,0.15)', flexShrink: 0 }}
+                        />
+                      )}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 800, color: '#fff', fontSize: 11.5, lineHeight: 1.3 }}>
+                          {copilotBrief?.visiting?.productName || copilotBrief?.product?.name || copilotBrief?.visiting?.currentPage}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
+                          {(copilotBrief?.visiting?.productPrice || copilotBrief?.product?.price) > 0 && (
+                            <span style={{ color: '#f5d77b', fontWeight: 800, fontSize: 11.5 }}>৳{copilotBrief.visiting?.productPrice || copilotBrief.product?.price}</span>
+                          )}
+                          {copilotBrief?.product?.stock != null && (
+                            <span style={{ fontSize: 10, color: '#6ee7b7' }}>স্টক: {copilotBrief.product.stock}</span>
+                          )}
+                          {(copilotBrief?.product?.id || copilotBrief?.visiting?.productId) && status === 'connected' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                addProductToQuickOrder({
+                                  id: String(copilotBrief.product?.id || copilotBrief.visiting.productId),
+                                  name: copilotBrief.product?.name || copilotBrief.visiting.productName,
+                                  price: Number(copilotBrief.product?.price || copilotBrief.visiting.productPrice || 0),
+                                  image: copilotBrief.product?.image || copilotBrief.visiting.productImage || ''
+                                });
+                                setCoBrowseTab('order');
+                              }}
+                              style={{ padding: '2px 7px', borderRadius: 5, border: 'none', background: '#10b981', color: '#fff', fontSize: 9.5, fontWeight: 800, cursor: 'pointer' }}
+                            >
+                              + অর্ডারে যোগ
+                            </button>
+                          )}
+                        </div>
+                        {copilotBrief?.visiting?.cartSummary && (
+                          <div style={{ fontSize: 9.5, color: '#a5f3fc', marginTop: 2 }}>🛒 কার্ট: {copilotBrief.visiting.cartSummary}</div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Live Saika Copilot Cheat-Sheet (Courier % + Product Usage/Price) */}
                 {copilotBrief && (
                   <div style={{ marginTop: 6, padding: '7px 9px', borderRadius: 8, background: 'linear-gradient(135deg, rgba(16,185,129,0.1), rgba(139,92,246,0.1))', border: '1px solid rgba(16,185,129,0.3)', fontSize: 10.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -32218,10 +32310,9 @@ function WebCallDialer() {
                         📦 স্টোর অর্ডার: <b>{copilotBrief.customer.totalOrders}</b> (ডেলিভার্ড {copilotBrief.customer.localDelivered}, ক্যান্সেল {copilotBrief.customer.localCancelled})
                       </div>
                     )}
-                    {copilotBrief.product && (
+                    {copilotBrief.product && (copilotBrief.product.howToUse || copilotBrief.product.benefits) && (
                       <div style={{ fontSize: 10, color: '#e2e8f0', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 4, lineHeight: 1.35 }}>
-                        <div><b style={{ color: '#f5d77b' }}>{copilotBrief.product.name}</b> · <b>৳{copilotBrief.product.price}</b> (স্টক: {copilotBrief.product.stock})</div>
-                        {copilotBrief.product.howToUse && <div style={{ color: '#a5f3fc', marginTop: 2 }}>📖 ব্যবহার: {String(copilotBrief.product.howToUse).slice(0, 120)}</div>}
+                        {copilotBrief.product.howToUse && <div style={{ color: '#a5f3fc' }}>📖 ব্যবহার: {String(copilotBrief.product.howToUse).slice(0, 120)}</div>}
                         {copilotBrief.product.benefits && <div style={{ color: '#cbd5e1', marginTop: 1 }}>✨ উপকারিতা: {String(copilotBrief.product.benefits).slice(0, 110)}</div>}
                       </div>
                     )}
@@ -32246,16 +32337,41 @@ function WebCallDialer() {
                       <div style={{ marginTop: 5, fontSize: 10.5, fontWeight: 700, color: coBrowseMsg.startsWith('✅') ? '#34d399' : '#fca5a5' }}>{coBrowseMsg}</div>
                     )}
 
-                    {coBrowseTab === 'product' && target.visitorId && (
-                      <div style={{ marginTop: 6, display: 'flex', gap: 5 }}>
-                        <select value={cbProdId} onChange={(e) => setCbProdId(e.target.value)} style={{ flex: 1, padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }}>
-                          {(copilotBrief?.quickProducts || []).map((p: any) => (
-                            <option key={p.id} value={p.id}>{p.name} (৳{p.price})</option>
-                          ))}
-                        </select>
-                        <button type="button" disabled={coBrowseBusy} onClick={() => pushCoBrowseCard({ kind: 'product', productId: cbProdId })} style={{ padding: '5px 9px', borderRadius: 6, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}>পাঠান</button>
-                      </div>
-                    )}
+                    {coBrowseTab === 'product' && target.visitorId && (() => {
+                      const q = cbProdSearch.trim().toLowerCase();
+                      const list = (copilotBrief?.quickProducts || []).filter((p: any) => !q || String(p.name || '').toLowerCase().includes(q) || String(p.slug || '').toLowerCase().includes(q)).slice(0, 8);
+                      return (
+                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                          <input
+                            value={cbProdSearch}
+                            onChange={(e) => setCbProdSearch(e.target.value)}
+                            placeholder="🔍 প্রোডাক্ট সার্চ করুন (নাম লিখুন)…"
+                            style={{ width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(139,92,246,0.45)', color: '#fff', fontSize: 11, outline: 'none' }}
+                          />
+                          <div style={{ maxHeight: 135, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {list.length === 0 ? (
+                              <div style={{ fontSize: 10.5, color: '#94a3b8', padding: '4px 2px' }}>কোনো প্রোডাক্ট পাওয়া যায়নি</div>
+                            ) : list.map((p: any) => (
+                              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                                {p.image && <img src={p.image} alt={p.name} style={{ width: 28, height: 28, borderRadius: 5, objectFit: 'cover', flexShrink: 0 }} />}
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ fontSize: 10.5, fontWeight: 700, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
+                                  <div style={{ fontSize: 10, color: '#f5d77b', fontWeight: 700 }}>৳{p.price}{p.soldOut ? ' · Stock Out' : ''}</div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={coBrowseBusy}
+                                  onClick={() => pushCoBrowseCard({ kind: 'product', productId: p.id })}
+                                  style={{ padding: '4px 8px', borderRadius: 5, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 10, fontWeight: 800, cursor: 'pointer', flexShrink: 0 }}
+                                >
+                                  পাঠান
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {coBrowseTab === 'coupon' && target.visitorId && (
                       <div style={{ marginTop: 6, display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 4 }}>
@@ -32277,30 +32393,68 @@ function WebCallDialer() {
                       </div>
                     )}
 
-                    {coBrowseTab === 'order' && (
-                      <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
-                          <input value={qoName} onChange={(e) => setQoName(e.target.value)} placeholder="কাস্টমারের নাম" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                          <input value={qoPhone} onChange={(e) => setQoPhone(e.target.value)} placeholder="মোবাইল নম্বর" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
+                    {coBrowseTab === 'order' && (() => {
+                      const q = qoProdSearch.trim().toLowerCase();
+                      const matches = q
+                        ? (copilotBrief?.quickProducts || []).filter((p: any) => !p.soldOut && (String(p.name || '').toLowerCase().includes(q) || String(p.slug || '').toLowerCase().includes(q))).slice(0, 6)
+                        : [];
+                      const delFee = qoArea === 'inside' ? 80 : 130;
+                      const subTotal = qoCartItems.reduce((s, it) => s + Number(it.price || 0) * Math.max(1, it.qty), 0);
+                      return (
+                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                            <input value={qoName} onChange={(e) => setQoName(e.target.value)} placeholder="কাস্টমারের নাম" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
+                            <input value={qoPhone} onChange={(e) => setQoPhone(e.target.value)} placeholder="মোবাইল নম্বর" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 82px', gap: 4 }}>
+                            <input value={qoAddr} onChange={(e) => setQoAddr(e.target.value)} placeholder="সম্পূর্ণ ঠিকানা" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
+                            <select value={qoArea} onChange={(e) => setQoArea(e.target.value as 'inside' | 'outside')} style={{ padding: '5px 4px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10 }}>
+                              <option value="inside">ঢাকা (৳80)</option>
+                              <option value="outside">বাইরে (৳130)</option>
+                            </select>
+                          </div>
+                          {/* Live Search to Add 1 or Multiple Products */}
+                          <input
+                            value={qoProdSearch}
+                            onChange={(e) => setQoProdSearch(e.target.value)}
+                            placeholder="🔍 প্রোডাক্ট সার্চ করে অর্ডারে যোগ করুন…"
+                            style={{ width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(16,185,129,0.45)', color: '#fff', fontSize: 10.5, outline: 'none' }}
+                          />
+                          {matches.length > 0 && (
+                            <div style={{ maxHeight: 115, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, padding: 4, borderRadius: 6, background: '#090712', border: '1px solid rgba(16,185,129,0.3)' }}>
+                              {matches.map((p: any) => (
+                                <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 10.5 }}>
+                                  <span style={{ color: '#e2e8f0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>{p.name} <b style={{ color: '#f5d77b' }}>৳{p.price}</b></span>
+                                  <button type="button" onClick={() => addProductToQuickOrder(p)} style={{ padding: '2px 7px', borderRadius: 5, border: 'none', background: '#10b981', color: '#fff', fontSize: 10, fontWeight: 800, cursor: 'pointer' }}>+ যোগ</button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {/* Selected Cart Items */}
+                          {qoCartItems.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                              {qoCartItems.map((it) => (
+                                <div key={it.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 6px', borderRadius: 6, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.28)', fontSize: 10 }}>
+                                  <span style={{ flex: 1, color: '#fff', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.name}</span>
+                                  <span style={{ color: '#f5d77b', fontWeight: 800 }}>৳{it.price * it.qty}</span>
+                                  <button type="button" onClick={() => setQoCartItems((prev) => prev.map((x) => x.id === it.id ? { ...x, qty: Math.max(1, x.qty - 1) } : x))} style={{ width: 18, height: 18, borderRadius: 4, border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', cursor: 'pointer', fontSize: 11, lineHeight: 1 }}>−</button>
+                                  <span style={{ minWidth: 14, textAlign: 'center', fontWeight: 800, color: '#fff' }}>{it.qty}</span>
+                                  <button type="button" onClick={() => setQoCartItems((prev) => prev.map((x) => x.id === it.id ? { ...x, qty: x.qty + 1 } : x))} style={{ width: 18, height: 18, borderRadius: 4, border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', cursor: 'pointer', fontSize: 11, lineHeight: 1 }}>+</button>
+                                  <button type="button" onClick={() => setQoCartItems((prev) => prev.filter((x) => x.id !== it.id))} style={{ width: 18, height: 18, borderRadius: 4, border: 'none', background: 'rgba(239,68,68,0.25)', color: '#fca5a5', cursor: 'pointer', fontSize: 10, lineHeight: 1 }}>✕</button>
+                                </div>
+                              ))}
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#cbd5e1', padding: '2px 2px 0' }}>
+                                <span>পণ্য ৳{subTotal} + ডেলিভারি ৳{delFee}</span>
+                                <b style={{ color: '#34d399' }}>মোট: ৳{subTotal + delFee}</b>
+                              </div>
+                            </div>
+                          )}
+                          <button type="button" disabled={coBrowseBusy} onClick={submitInCallQuickOrder} style={{ padding: '6px 10px', borderRadius: 7, border: 'none', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}>
+                            {coBrowseBusy ? 'অর্ডার তৈরি হচ্ছে…' : `✅ অর্ডার কনফার্ম (${qoCartItems.length}টি পণ্য · ৳${subTotal > 0 ? subTotal + delFee : 0})`}
+                          </button>
                         </div>
-                        <input value={qoAddr} onChange={(e) => setQoAddr(e.target.value)} placeholder="সম্পূর্ণ ঠিকানা" style={{ padding: '5px 6px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 48px 74px', gap: 4 }}>
-                          <select value={cbProdId} onChange={(e) => setCbProdId(e.target.value)} style={{ padding: '5px 5px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }}>
-                            {(copilotBrief?.quickProducts || []).map((p: any) => (
-                              <option key={p.id} value={p.id}>{p.name} (৳{p.price})</option>
-                            ))}
-                          </select>
-                          <input type="number" min={1} max={10} value={qoQty} onChange={(e) => setQoQty(Number(e.target.value) || 1)} style={{ padding: '5px 4px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10.5 }} />
-                          <select value={qoArea} onChange={(e) => setQoArea(e.target.value as 'inside' | 'outside')} style={{ padding: '5px 4px', borderRadius: 6, background: '#0b0914', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', fontSize: 10 }}>
-                            <option value="inside">ঢাকা (৳80)</option>
-                            <option value="outside">বাইরে (৳130)</option>
-                          </select>
-                        </div>
-                        <button type="button" disabled={coBrowseBusy} onClick={submitInCallQuickOrder} style={{ padding: '6px 10px', borderRadius: 7, border: 'none', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}>
-                          {coBrowseBusy ? 'অর্ডার তৈরি হচ্ছে…' : '✅ ১-ক্লিকে অর্ডার তৈরি ও কাস্টমারকে দেখান'}
-                        </button>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 )}
 
