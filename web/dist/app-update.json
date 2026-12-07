@@ -1,7 +1,7 @@
 {
-  "versionCode": 21,
-  "versionName": "2.7.1",
+  "versionCode": 22,
+  "versionName": "3.0.0",
   "apkUrl": "https://raw.githubusercontent.com/metroomaa-cell/metromaa/main/web/dist/ShakilEcom.apk",
-  "sha256": "638af6029e08776af30295a57791df4e2a8b525498703d75bcd5e352ba8ac810",
-  "releaseNotes": "v2.7.1: Major bugfix release — fixes QR scanner camera permission, login store switcher, TimingBoost admin access, background SMS x-admin-token auth, SSO deep-link sections (#calls/#whatsapp/#fraud), server SMS sync in Nexora Pay, Android Back modal close, camera cleanup, and status badge colors."
+  "sha256": "655c2d86d3edde313d08c0f55304b9ee548b460887097cb10c6d8e8d32d7933d",
+  "releaseNotes": "v3.0.0: Complete Admin Panel by default + 24/7 Native Android Foreground Call Service (receive & make SIP calls even when minimized/locked with native ringtone, full-screen lockscreen alert, and Earpiece/Speakerphone toggle) + 1-tap Store Switcher & background bKash/Nagad SMS auto-verification."
 }

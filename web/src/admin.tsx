@@ -30300,10 +30300,50 @@ function WebCallDialer() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [dialpadOpen, status, dialNumber, matchedContact]);
 
+  const [speakerOn, setSpeakerOn] = useState(false);
+  const hasNativeCallBridge = typeof window !== 'undefined' && typeof (window as any).ShakilNative?.setSpeakerphone === 'function';
   const uaRef = useRef<any>(null);
   const sipStatusRef = useRef<'simulation' | 'connecting' | 'registered' | 'error'>('simulation');
   const statusRef = useRef(status);
-  useEffect(() => { statusRef.current = status; }, [status]);
+  useEffect(() => {
+    statusRef.current = status;
+    const nat = typeof window !== 'undefined' ? (window as any).ShakilNative : null;
+    if (!nat) return;
+    try {
+      if (status === 'connected') {
+        nat.onCallConnected?.(Boolean(speakerOn));
+      } else if (status === 'calling') {
+        nat.onCallConnected?.(Boolean(speakerOn));
+      } else if (status === 'idle' || status === 'ended') {
+        nat.onCallEnded?.();
+        setSpeakerOn(false);
+      }
+    } catch (_) {}
+  }, [status]);
+
+  // Auto-sync logged-in /wp-admin token + Anti-RTO webhookSecret to ShakilEcom background SMS auto-verifier
+  useEffect(() => {
+    const nat = typeof window !== 'undefined' ? (window as any).ShakilNative : null;
+    if (!nat || typeof nat.syncAdminSession !== 'function') return;
+    const tok = getTok();
+    if (!tok) return;
+    aFetch('/admin/advance-guard/stats')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        try {
+          nat.syncAdminSession(window.location.origin, tok, String(d?.config?.webhookSecret || ''));
+        } catch (_) {}
+      })
+      .catch(() => {
+        try { nat.syncAdminSession(window.location.origin, tok, ''); } catch (_) {}
+      });
+  }, []);
+
+  const toggleSpeaker = () => {
+    const next = !speakerOn;
+    setSpeakerOn(next);
+    try { (window as any).ShakilNative?.setSpeakerphone?.(next); } catch (_) {}
+  };
   const stopRecorderPromiseRef = useRef<Promise<void> | null>(null);
   const sipSettingsRef = useRef<any>(null);
   const rtcSessionRef = useRef<any>(null);
@@ -30333,6 +30373,12 @@ function WebCallDialer() {
 
   const notifyIncomingCall = (callerInfo: AdminIPCallTarget) => {
     try {
+      (window as any).ShakilNative?.onIncomingCall?.(
+        String(callerInfo.name || 'Customer'),
+        String(callerInfo.phone || '')
+      );
+    } catch (_) {}
+    try {
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
         const n = new Notification(`📞 Incoming Call: ${callerInfo.name || 'Visitor'}`, {
           body: `${callerInfo.phone || 'Unknown'}${callerInfo.orderId ? ` · Order #${String(callerInfo.orderId).replace('DOT-', '')}` : ''}`,
@@ -30352,6 +30398,12 @@ function WebCallDialer() {
     setSipStatus(st);
     (window as any).__sipStatus = { status: st, ext: ext || '' };
     window.dispatchEvent(new CustomEvent('sip-status-changed', { detail: { status: st, ext: ext || '' } }));
+    try {
+      const nat = (window as any).ShakilNative;
+      if (nat && st === 'registered') {
+        nat.setCallCenterOnline?.(getAdminDomainBrand().name, ext || '');
+      }
+    } catch (_) {}
   };
 
   // Web Audio dual-tone incoming ringtone
@@ -30360,6 +30412,11 @@ function WebCallDialer() {
       clearInterval(ringIntervalRef.current);
       ringIntervalRef.current = null;
     }
+    try {
+      if (statusRef.current !== 'connected' && statusRef.current !== 'calling') {
+        (window as any).ShakilNative?.onCallEnded?.();
+      }
+    } catch (_) {}
   };
 
   const startRingtone = () => {
@@ -32101,7 +32158,7 @@ function WebCallDialer() {
                   </button>
                 </div>
               ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: hasNativeCallBridge ? 'repeat(5, 1fr)' : 'repeat(4, 1fr)', gap: 6, marginBottom: 8 }}>
                   <button
                     type="button"
                     onClick={toggleMute}
@@ -32118,6 +32175,24 @@ function WebCallDialer() {
                   >
                     {muted ? 'MUTED' : 'MUTE'}
                   </button>
+                  {hasNativeCallBridge && (
+                    <button
+                      type="button"
+                      onClick={toggleSpeaker}
+                      style={{
+                        padding: '8px 0',
+                        borderRadius: 8,
+                        background: speakerOn ? 'rgba(16, 185, 129, 0.22)' : 'rgba(255,255,255,0.05)',
+                        border: speakerOn ? '1px solid rgba(16, 185, 129, 0.5)' : '1px solid rgba(255,255,255,0.1)',
+                        color: speakerOn ? '#34d399' : '#cbd5e1',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {speakerOn ? '🔊 SPK' : '📱 EAR'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={toggleHold}

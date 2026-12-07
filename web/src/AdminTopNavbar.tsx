@@ -618,6 +618,32 @@ export function AdminTopNavbar({
           )}
         </div>
 
+        {/* Native ShakilEcom Android App Quick Controls (ONLY visible inside ShakilEcom APK) */}
+        {typeof window !== 'undefined' && typeof (window as any).ShakilNative?.openStoreSwitcher === 'function' && (
+          <>
+            {typeof (window as any).ShakilNative?.isBatteryUnrestricted === 'function' && !(window as any).ShakilNative.isBatteryUnrestricted() && (
+              <button
+                type="button"
+                className="sa-nav-icon-btn"
+                onClick={() => (window as any).ShakilNative?.requestBatteryUnrestricted?.()}
+                title="24/7 ব্যাকগ্রাউন্ড কল রিসিভ চালু করতে Battery Unrestricted অ্যালাউ করুন"
+                style={{ width: 'auto', padding: '0 8px', gap: 4, fontSize: 11, fontWeight: 700, color: '#fbbf24', borderColor: 'rgba(245,158,11,0.45)' }}
+              >
+                <span>🔋</span><span>24/7 Calls</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="sa-nav-icon-btn"
+              onClick={() => (window as any).ShakilNative?.openStoreSwitcher?.()}
+              title="Switch Store / QR Scanner / SMS Ledger"
+              style={{ width: 'auto', padding: '0 8px', gap: 4, fontSize: 11, fontWeight: 700, color: '#e6c580', borderColor: 'rgba(180,142,76,0.45)' }}
+            >
+              <span>🔁</span><span>Store</span>
+            </button>
+          </>
+        )}
+
         {/* Internal Team Messenger with Live Unread & Mentions */}
         <button
           type="button"
