@@ -15119,9 +15119,9 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
           automaticActivityDetection: {
             disabled: false,
             startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
-            endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-            prefixPaddingMs: 120,
-            silenceDurationMs: 550
+            endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+            prefixPaddingMs: 200,
+            silenceDurationMs: 900
           }
         },
         contextWindowCompression: {

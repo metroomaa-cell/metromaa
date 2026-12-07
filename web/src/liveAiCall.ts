@@ -21,6 +21,7 @@ export class LiveAiCallClient {
   private ringCtx: AudioContext | null = null;
   private activeSources: AudioBufferSourceNode[] = [];
   private nextPlayTime = 0;
+  private aiSpeechGuardUntil = 0;
   private muted = false;
   private closed = false;
   private intentionalEnd = false;
@@ -169,6 +170,7 @@ export class LiveAiCallClient {
     this.activeSources = [];
     if (this.playCtx) {
       this.nextPlayTime = this.playCtx.currentTime;
+      this.aiSpeechGuardUntil = this.playCtx.currentTime;
     }
   }
 
@@ -259,34 +261,10 @@ export class LiveAiCallClient {
       this.voiceFilter.Q.value = 0.75;
 
       this.outputGain.connect(this.voiceFilter);
-
-      // Route through a SINGLE exclusive sink (never both MediaStream <audio> and ctx.destination simultaneously)
-      if (typeof this.playCtx.createMediaStreamDestination === 'function') {
-        try {
-          this.outputStreamDest = this.playCtx.createMediaStreamDestination();
-          this.voiceFilter.connect(this.outputStreamDest);
-
-          const audioEl = document.createElement('audio');
-          audioEl.setAttribute('playsinline', '');
-          audioEl.autoplay = true;
-          audioEl.muted = false;
-          audioEl.volume = 1.0;
-          audioEl.srcObject = this.outputStreamDest.stream;
-          audioEl.style.display = 'none';
-          document.body.appendChild(audioEl);
-          this.outputAudioEl = audioEl;
-          this.usingStreamSink = true;
-          audioEl.play().catch(() => {
-            // Strictly tear down stream sink before switching to direct destination so dual playback can never occur
-            this.switchToDirectDestination();
-          });
-        } catch (_) {
-          this.switchToDirectDestination();
-        }
-      } else {
-        this.usingStreamSink = false;
-        this.voiceFilter.connect(this.playCtx.destination);
-      }
+      // Connect directly to AudioContext destination for rock-solid, zero-dropout playback on mobile & desktop.
+      // (MediaStreamDestination + <audio> is only spun up on demand if hardware earpiece setSinkId is requested.)
+      this.usingStreamSink = false;
+      this.voiceFilter.connect(this.playCtx.destination);
     }
   }
 
@@ -373,10 +351,14 @@ export class LiveAiCallClient {
       src.buffer = buf;
       src.connect(this.outputGain || this.playCtx.destination);
       const now = this.playCtx.currentTime;
-      // 85ms jitter buffer lead on fresh speech start prevents micro-stutters on mobile/WiFi networks
-      const startAt = this.nextPlayTime > now + 0.008 ? this.nextPlayTime : now + 0.085;
+      // Smooth 180ms jitter cushion on fresh AI turn start; chain subsequent chunks seamlessly without mid-word gaps
+      const isFreshTurn = this.activeSources.length === 0 && this.nextPlayTime <= now + 0.01;
+      const startAt = isFreshTurn
+        ? now + 0.18
+        : (this.nextPlayTime >= now - 0.005 ? Math.max(now + 0.005, this.nextPlayTime) : now + 0.045);
       src.start(startAt);
       this.nextPlayTime = startAt + buf.duration;
+      this.aiSpeechGuardUntil = this.nextPlayTime + 0.45;
       this.activeSources.push(src);
       src.onended = () => {
         this.activeSources = this.activeSources.filter((x) => x !== src);
@@ -609,27 +591,18 @@ export class LiveAiCallClient {
 
       const src = ctx.createMediaStreamSource(this.micStream);
 
-      // Studio-grade noise suppression pipeline:
-      // 1. High-pass filter to cut out low-frequency AC hum, fan drone, table rumble (< 85 Hz)
+      // Clean high-pass filter only (< 90 Hz cuts fan/AC rumble without pumping speaker echo like a compressor does)
       const hpFilter = ctx.createBiquadFilter();
       hpFilter.type = 'highpass';
-      hpFilter.frequency.value = 85;
+      hpFilter.frequency.value = 90;
 
-      // 2. Dynamics Compressor to normalize voice volume and suppress sudden noise spikes
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-42, ctx.currentTime);
-      compressor.knee.setValueAtTime(30, ctx.currentTime);
-      compressor.ratio.setValueAtTime(10, ctx.currentTime);
-      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
-      compressor.release.setValueAtTime(0.25, ctx.currentTime);
-
-      // Smooth Continuous VAD Pipeline:
-      // Streams real audio when user speaks and clean digital silence during pauses so Gemini 3.8 Live's native VAD
-      // never stalls, never gets cut off mid-sentence, and never hears ambient speaker bleed.
+      // Echo-Safe Continuous VAD Pipeline:
+      // Prevents Saika's own speaker output from triggering false mid-sentence interruptions while keeping user speech crisp.
       let speechHangover = 0;
       let silenceTail = 0;
-      const NOISE_GATE_IDLE = 0.008;
-      const NOISE_GATE_WHILE_AI_SPEAKS = 0.032;
+      let bargeInFrames = 0;
+      const NOISE_GATE_IDLE = 0.012;
+      const NOISE_GATE_WHILE_AI_SPEAKS = 0.085;
       const silentFrameCache = new Map<number, string>();
       const getSilentBase64 = (inLen: number, inRate: number): string => {
         const outLen = Math.max(1, Math.floor(inLen / (inRate / 16000)));
@@ -647,22 +620,41 @@ export class LiveAiCallClient {
         if (this.closed || this.muted || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
         let peak = 0;
+        let sumSq = 0;
         for (let i = 0; i < ch.length; i++) {
           const v = Math.abs(ch[i]);
           if (v > peak) peak = v;
+          sumSq += ch[i] * ch[i];
         }
+        const rms = Math.sqrt(sumSq / ch.length);
 
         this.cb.onVolume?.(peak);
 
-        const aiCurrentlySpeaking = this.activeSources.length > 0;
-        const threshold = aiCurrentlySpeaking ? NOISE_GATE_WHILE_AI_SPEAKS : NOISE_GATE_IDLE;
+        const aiCurrentlySpeaking = this.activeSources.length > 0
+          || (this.playCtx != null && this.playCtx.currentTime < this.aiSpeechGuardUntil);
 
-        if (peak >= threshold) {
-          // ~850ms natural hangover + ~1.2s clean digital silence tail so Gemini 3.8 Live VAD finalizes turns smoothly
-          speechHangover = isHalfChunk ? 20 : 10;
-          silenceTail = isHalfChunk ? 28 : 14;
-        } else if (speechHangover > 0) {
-          speechHangover--;
+        if (aiCurrentlySpeaking) {
+          // Require sustained clear human speech (2+ consecutive frames) to barge in, blocking speaker bleed/clicks
+          if (peak >= NOISE_GATE_WHILE_AI_SPEAKS && rms >= 0.022) {
+            bargeInFrames++;
+          } else {
+            bargeInFrames = 0;
+          }
+          if (bargeInFrames >= (isHalfChunk ? 3 : 2)) {
+            speechHangover = isHalfChunk ? 24 : 12;
+            silenceTail = isHalfChunk ? 30 : 15;
+          } else if (speechHangover > 0) {
+            speechHangover--;
+          }
+        } else {
+          bargeInFrames = 0;
+          if (peak >= NOISE_GATE_IDLE) {
+            // ~1.0s natural hangover + ~1.3s clean silence tail so Bengali phrases & phone numbers never cut mid-way
+            speechHangover = isHalfChunk ? 24 : 12;
+            silenceTail = isHalfChunk ? 30 : 15;
+          } else if (speechHangover > 0) {
+            speechHangover--;
+          }
         }
 
         if (speechHangover > 0) {
@@ -679,7 +671,6 @@ export class LiveAiCallClient {
       silentSink.gain.value = 0;
 
       src.connect(hpFilter);
-      hpFilter.connect(compressor);
 
       // Prefer off-main-thread AudioWorkletNode (half latency, zero mobile UI stutter); auto-fallback to ScriptProcessorNode
       let workletReady = false;
@@ -725,7 +716,7 @@ export class LiveAiCallClient {
               handlePcmFrame(ev.data, true);
             }
           };
-          compressor.connect(node);
+          hpFilter.connect(node);
           node.connect(silentSink);
           silentSink.connect(ctx.destination);
           workletReady = true;
@@ -740,7 +731,7 @@ export class LiveAiCallClient {
         proc.onaudioprocess = (e) => {
           handlePcmFrame(e.inputBuffer.getChannelData(0), false);
         };
-        compressor.connect(proc);
+        hpFilter.connect(proc);
         proc.connect(silentSink);
         silentSink.connect(ctx.destination);
       }
