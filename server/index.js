@@ -1518,7 +1518,26 @@ app.post('/api/orders', async (req, res) => {
   }
 
   const lines = [];
+  const storeCfgForBump = getSettings()?.checkoutCustomizer || {};
   for (const it of items) {
+    // 0. 1-Click Checkout Order Bump Add-On (verified against configured bumpPrice)
+    if (it && (it.isBump === true || it.id === 'checkout-order-bump')) {
+      const scopeCfg = landingPage ? (landingPage.checkoutCustomizer?.landing || storeCfgForBump.landing || storeCfgForBump.store) : (storeCfgForBump.store || storeCfgForBump.landing);
+      const serverBumpPrice = Math.max(0, Number(scopeCfg?.bumpPrice ?? it.price ?? 0) || 0);
+      const bumpTitle = String(scopeCfg?.bumpTitle || it.name || 'Order Bump Add-on').trim().slice(0, 140);
+      if (serverBumpPrice > 0 || bumpTitle) {
+        lines.push({
+          id: 'checkout-order-bump',
+          name: `[Add-on] ${bumpTitle}`,
+          sku: 'ORDER-BUMP',
+          price: serverBumpPrice,
+          qty: 1,
+          subtotal: serverBumpPrice,
+          image: '',
+        });
+      }
+      continue;
+    }
     // 1. Variant offer match from landing page
     if (landingPage && Array.isArray(landingPage.variants) && landingPage.variants.length > 0) {
       const variant = landingPage.variants.find((v) =>

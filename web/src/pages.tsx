@@ -3492,29 +3492,51 @@ export function Checkout() {
   const [thana, setThana] = useState('');
   const [coupon, setCoupon] = useState('');
   const [applied, setApplied] = useState<{ code: string; discount: number } | null>(null);
+  const [bumpAccepted, setBumpAccepted] = useState(false);
   const [cerr, setCerr] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const isSkin = isSkincareSite();
 
   const storeCc = settings?.checkoutCustomizer?.store || {};
-  const storeFields: any[] = Array.isArray(storeCc.fields) && storeCc.fields.length > 0 ? storeCc.fields : [];
+  const rawStoreFields: any[] = Array.isArray(storeCc.fields) && storeCc.fields.length > 0 ? storeCc.fields : [];
+  const storeFields: any[] = useMemo(() => {
+    if (rawStoreFields.length === 0) {
+      return [
+        { id: 'name', label: 'Full Name', placeholder: 'Enter your full name', type: 'text', required: true, enabled: true, width: 'half' },
+        { id: 'phone', label: 'Mobile Number', placeholder: '01XXXXXXXXX', type: 'tel', required: true, enabled: true, width: 'half' },
+        { id: 'district', label: 'District (Zilla)', placeholder: 'Search district…', type: 'select', required: true, enabled: true, width: 'half' },
+        { id: 'thana', label: 'Thana / Upazila', placeholder: 'Search thana…', type: 'select', required: true, enabled: true, width: 'half' },
+        { id: 'address', label: 'Detailed Street Address', placeholder: 'House / Flat / Road, Village, Landmark or Area description', type: 'textarea', required: true, enabled: true, width: 'full' },
+        { id: 'note', label: 'Order Note (Optional)', placeholder: 'Special delivery instructions, timing or landmarks', type: 'text', required: false, enabled: true, width: 'full' },
+      ];
+    }
+    const out: any[] = [];
+    const hasD = rawStoreFields.some((x) => x.id === 'district');
+    const hasT = rawStoreFields.some((x) => x.id === 'thana');
+    for (const item of rawStoreFields) {
+      if (item.id === 'district_thana') {
+        if (!hasD) out.push({ id: 'district', label: 'District (Zilla)', placeholder: 'Search district…', type: 'select', required: item.required !== false, enabled: item.enabled !== false, width: 'half' });
+        if (!hasT) out.push({ id: 'thana', label: 'Thana / Upazila', placeholder: 'Search thana…', type: 'select', required: item.required !== false, enabled: item.enabled !== false, width: 'half' });
+      } else {
+        out.push(item);
+      }
+    }
+    return out;
+  }, [rawStoreFields]);
   const nameFld = storeFields.find((f: any) => f.id === 'name');
   const phoneFld = storeFields.find((f: any) => f.id === 'phone');
-  const altPhoneFld = storeFields.find((f: any) => f.id === 'alt_phone');
-  const legacyDistThanaFld = storeFields.find((f: any) => f.id === 'district_thana');
   const districtFld = storeFields.find((f: any) => f.id === 'district');
   const thanaFld = storeFields.find((f: any) => f.id === 'thana');
   const addrFld = storeFields.find((f: any) => f.id === 'address');
-  const noteFld = storeFields.find((f: any) => f.id === 'note');
   const customExtraFields = storeFields.filter((f: any) => f.enabled && !['name', 'phone', 'alt_phone', 'address', 'district_thana', 'district', 'thana', 'note'].includes(f.id));
 
-  const showDistrict = districtFld ? districtFld.enabled !== false : (legacyDistThanaFld ? legacyDistThanaFld.enabled !== false : true);
-  const reqDistrict = showDistrict && (districtFld ? districtFld.required !== false : (legacyDistThanaFld ? legacyDistThanaFld.required !== false : true));
-  const showThana = thanaFld ? thanaFld.enabled !== false : (legacyDistThanaFld ? legacyDistThanaFld.enabled !== false : true);
-  const reqThana = showThana && (thanaFld ? thanaFld.required !== false : (legacyDistThanaFld ? legacyDistThanaFld.required !== false : true));
-  const showAddress = addrFld ? addrFld.enabled !== false : true;
-  const reqAddress = showAddress && (addrFld ? addrFld.required !== false : true);
+  const showDistrict = districtFld ? districtFld.enabled !== false : false;
+  const reqDistrict = showDistrict && districtFld?.required !== false;
+  const showThana = thanaFld ? thanaFld.enabled !== false : false;
+  const reqThana = showThana && thanaFld?.required !== false;
+  const showAddress = addrFld ? addrFld.enabled !== false : false;
+  const reqAddress = showAddress && addrFld?.required !== false;
 
   useEffect(() => { getSettings().then(setSettings).catch(() => {}); }, []);
   useEffect(() => { if (lines.length) ecBeginCheckout(subtotal, lines.map((l) => ({ id: l.id, name: l.name, price: l.price, qty: l.qty }))); }, []); // eslint-disable-line
@@ -3620,8 +3642,9 @@ export function Checkout() {
   const fullAddress = [f.address.trim(), thana, district].filter(Boolean).join(', ');
   const freeShip = isAllDigital || (settings ? subtotal >= settings.freeShipThreshold : false);
   const delivery = isAllDigital || !settings || freeShip ? 0 : area === 'outside' ? settings.deliveryOutside : settings.deliveryInside;
+  const bumpFee = storeCc.showOrderBump && bumpAccepted ? Math.max(0, Number(storeCc.bumpPrice) || 0) : 0;
   const discount = applied ? Math.min(applied.discount, subtotal) : 0;
-  const grand = Math.max(0, subtotal + delivery - discount);
+  const grand = Math.max(0, subtotal + bumpFee + delivery - discount);
 
   const apply = async (codeOverride?: string) => {
     const codeToTest = (codeOverride || coupon).trim();
@@ -3646,6 +3669,10 @@ export function Checkout() {
 
   const submit = async () => {
     setErr('');
+    if ((nameFld ? (nameFld.enabled !== false && nameFld.required !== false) : true) && f.name.trim().length < 2) {
+      showCheckoutIssue('Please enter your full name', '.checkout-name-input');
+      return;
+    }
     if (!/^01[3-9]\d{8}$/.test(f.phone)) { showCheckoutIssue('Please enter a valid 11-digit Bangladeshi mobile number (01XXXXXXXXX)', '.checkout-phone-input'); return; }
     if (!isAllDigital) {
       if (reqDistrict && !district) { showCheckoutIssue('Please select your District', '.checkout-district-field'); return; }
@@ -3653,21 +3680,37 @@ export function Checkout() {
       if (reqAddress && !f.address.trim()) { showCheckoutIssue('Please enter your street address / delivery location', '.checkout-address-field'); return; }
       if (!fullAddress.trim()) { showCheckoutIssue('Please provide your delivery location', showAddress ? '.checkout-address-field' : (showDistrict ? '.checkout-district-field' : '.checkout-thana-field')); return; }
     }
+    for (const cf of customExtraFields) {
+      if (cf.required && !String(extraValues[cf.id] || '').trim()) {
+        showCheckoutIssue(`Please fill in ${cf.label}`, `.checkout-extra-${cf.id}`);
+        return;
+      }
+    }
     setBusy(true);
     try {
+      const orderItems: any[] = lines.map((l) => ({
+        id: l.id.startsWith('mm-') ? l.id.split('-').slice(0, 2).join('-') : (l.id.includes('-') ? l.id.split('-')[0] : l.id),
+        productId: l.id.startsWith('mm-') ? l.id.split('-').slice(0, 2).join('-') : (l.id.includes('-') ? l.id.split('-')[0] : l.id),
+        qty: l.qty,
+        size: l.size,
+        color: l.color,
+        variantId: l.variantId,
+        name: l.name,
+        price: l.price,
+        image: l.image,
+        isDigital: (l as any).isDigital,
+      }));
+      if (storeCc.showOrderBump && bumpAccepted) {
+        orderItems.push({
+          id: 'checkout-order-bump',
+          isBump: true,
+          name: storeCc.bumpTitle || 'Order Bump Add-on',
+          price: Math.max(0, Number(storeCc.bumpPrice) || 0),
+          qty: 1,
+        });
+      }
       const res = await placeOrder({
-        items: lines.map((l) => ({
-          id: l.id.startsWith('mm-') ? l.id.split('-').slice(0, 2).join('-') : (l.id.includes('-') ? l.id.split('-')[0] : l.id),
-          productId: l.id.startsWith('mm-') ? l.id.split('-').slice(0, 2).join('-') : (l.id.includes('-') ? l.id.split('-')[0] : l.id),
-          qty: l.qty,
-          size: l.size,
-          color: l.color,
-          variantId: l.variantId,
-          name: l.name,
-          price: l.price,
-          image: l.image,
-          isDigital: (l as any).isDigital,
-        })),
+        items: orderItems,
         customer: {
           ...f,
           note: [
@@ -3745,8 +3788,8 @@ export function Checkout() {
           <p className="pc-section-kicker">
             {getStoreBrand()} • SECURE ORDER CHECKOUT
           </p>
-          <h1 className="serif" style={{ fontSize: 'clamp(28px, 3.4vw, 40px)', fontWeight: 500, color: '#1f3147', margin: '6px 0 10px' }}>
-            {tr('Finalize Your Order', language)}
+          <h1 className="serif" style={{ fontSize: 'clamp(26px, 3.2vw, 38px)', fontWeight: 500, color: '#1f3147', margin: '6px 0 10px' }}>
+            {storeCc.headerTitle ? tr(storeCc.headerTitle, language) : tr('Finalize Your Order', language)}
           </h1>
           <p style={{ color: '#6b645c', fontSize: 14, maxWidth: 520, margin: '0 auto' }}>
             {tr('Cash on delivery is available. Parcel inspection depends on the courier’s policy; contact us before ordering if inspection is important to you.', language)}
@@ -3792,60 +3835,15 @@ export function Checkout() {
               </div>
             )}
 
-            {/* Box 1: Contact Details */}
-            <div className="cobox">
-              <div className="pc-corner-tr" />
-              <div className="pc-corner-bl" />
-              <div className="cobox-h">
-                <span className="cobox-n">1</span>
-                <span>{storeCc.sectionTitleBilling || tr('Contact & Personal Details', language)}</span>
-              </div>
-              <div className="cobox-b">
-                <div>
-                  <label>{nameFld?.label ? tr(nameFld.label, language) : tr('Full Name *', language)}</label>
-                  <input className="field" value={f.name} onChange={set('name')} placeholder={nameFld ? (nameFld.placeholder !== undefined ? (nameFld.placeholder ? tr(nameFld.placeholder, language) : '') : tr('Enter your full name', language)) : tr('Enter your full name', language)} />
-                  {nameFld?.helper && <div className="fieldhint">{nameFld.helper}</div>}
+            {/* Dynamic Ordered Checkout Form (1:1 synced with Admin Checkout Studio) */}
+            {isAllDigital ? (
+              <div className="cobox">
+                <div className="pc-corner-tr" />
+                <div className="pc-corner-bl" />
+                <div className="cobox-h">
+                  <span className="cobox-n">1</span>
+                  <span>{tr('Instant Digital Fulfillment', language)}</span>
                 </div>
-                <div>
-                  <label>{phoneFld?.label ? tr(phoneFld.label, language) : tr('Mobile Number *', language)}</label>
-                  <input
-                    className="field checkout-phone-input"
-                    value={f.phone}
-                    onChange={(e) => setF((s) => ({ ...s, phone: e.target.value.replace(/\D/g, '').slice(0, 11) }))}
-                    placeholder={phoneFld ? (phoneFld.placeholder !== undefined ? (phoneFld.placeholder ? tr(phoneFld.placeholder, language) : '') : '01XXXXXXXXX') : '01XXXXXXXXX'}
-                    inputMode="tel"
-                    maxLength={11}
-                  />
-                  {f.phone.length > 0 && !/^01[3-9]\d{8}$/.test(f.phone) && (
-                    <div className="fieldhint">{tr('Please enter a valid 11-digit mobile number (e.g. 017XXXXXXXX)', language)}</div>
-                  )}
-                </div>
-                {altPhoneFld?.enabled && (
-                  <div>
-                    <label>{altPhoneFld?.label ? tr(altPhoneFld.label, language) : tr('Alternative Phone (Optional)', language)}</label>
-                    <input
-                      className="field"
-                      value={altPhone}
-                      onChange={(e) => setAltPhone(e.target.value.replace(/\D/g, '').slice(0, 11))}
-                      placeholder={altPhoneFld.placeholder !== undefined ? (altPhoneFld.placeholder ? tr(altPhoneFld.placeholder, language) : '') : ''}
-                      inputMode="tel"
-                      maxLength={11}
-                    />
-                    {altPhoneFld?.helper && <div className="fieldhint">{altPhoneFld.helper}</div>}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Box 2: Delivery Address / Digital Delivery */}
-            <div className="cobox">
-              <div className="pc-corner-tr" />
-              <div className="pc-corner-bl" />
-              <div className="cobox-h">
-                <span className="cobox-n">2</span>
-                <span>{storeCc.sectionTitleShipping || tr(isAllDigital ? 'Instant Digital Fulfillment' : 'Shipping & Doorstep Delivery Address', language)}</span>
-              </div>
-              {isAllDigital ? (
                 <div className="cobox-b">
                   <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '14px 16px', marginBottom: 14 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#166534', fontWeight: 700, fontSize: 13.5 }}>
@@ -3859,68 +3857,222 @@ export function Checkout() {
                     </p>
                   </div>
                   <div>
+                    <label>{nameFld?.label ? tr(nameFld.label, language) : tr('Full Name *', language)}</label>
+                    <input className="field checkout-name-input" value={f.name} onChange={set('name')} placeholder={tr('Enter your full name', language)} />
+                  </div>
+                  <div>
+                    <label>{phoneFld?.label ? tr(phoneFld.label, language) : tr('Mobile Number *', language)}</label>
+                    <input className="field checkout-phone-input" value={f.phone} onChange={(e) => setF((s) => ({ ...s, phone: e.target.value.replace(/\D/g, '').slice(0, 11) }))} placeholder="01XXXXXXXXX" inputMode="tel" maxLength={11} />
+                  </div>
+                  <div>
                     <label>{tr('Email Address (for download delivery & invoice) *', language)}</label>
                     <input className="field" type="email" value={f.email || ''} onChange={set('email')} placeholder="yourname@gmail.com" />
                   </div>
-                  <div style={{ marginTop: 12 }}>
+                  <div>
                     <label>{tr('Order Note (Optional)', language)}</label>
                     <input className="field" value={f.note} onChange={set('note')} placeholder="WhatsApp instructions or special notes" />
                   </div>
                 </div>
-              ) : (
-                <div className="cobox-b">
-                  {(showDistrict || showThana) && (
-                    <div
-                      className={showDistrict && showThana && districtFld?.width !== 'full' && thanaFld?.width !== 'full' ? 'corow' : undefined}
-                      style={!(showDistrict && showThana && districtFld?.width !== 'full' && thanaFld?.width !== 'full') ? { display: 'flex', flexDirection: 'column', gap: 12 } : undefined}
-                    >
-                      {showDistrict && (
-                        <div className="checkout-district-field">
-                          <label>
-                            {districtFld?.label ? tr(districtFld.label, language) : tr('District (Zilla)', language)}
-                            {reqDistrict ? ' *' : ''}
-                          </label>
-                          <SearchSelect
-                            value={district}
-                            onChange={pickDistrict}
-                            options={districts}
-                            placeholder={districtFld?.placeholder ? tr(districtFld.placeholder, language) : tr('Search district…', language)}
-                          />
-                          {districtFld?.helper && <div className="fieldhint">{districtFld.helper}</div>}
-                        </div>
-                      )}
-                      {showThana && (
-                        <div className="checkout-thana-field">
-                          <label>
-                            {thanaFld?.label ? tr(thanaFld.label, language) : tr('Thana / Upazila', language)}
-                            {reqThana ? ' *' : ''}
-                          </label>
-                          <SearchSelect
-                            value={thanaDisplayValue}
-                            onChange={pickThana}
-                            options={thanas}
-                            placeholder={showDistrict ? (district ? (thanaFld?.placeholder ? tr(thanaFld.placeholder, language) : tr('Search thana…', language)) : tr('Select district first', language)) : (thanaFld?.placeholder ? tr(thanaFld.placeholder, language) : tr('Search thana / upazila…', language))}
-                            disabled={showDistrict && !district}
-                          />
-                          {thanaFld?.helper && <div className="fieldhint">{thanaFld.helper}</div>}
-                        </div>
-                      )}
-                    </div>
-                  )}
+              </div>
+            ) : (
+              <>
+                <div className="cobox">
+                  <div className="pc-corner-tr" />
+                  <div className="pc-corner-bl" />
+                  <div className="cobox-h">
+                    <span className="cobox-n">1</span>
+                    <span>{storeCc.sectionTitleBilling || tr('Billing & Delivery Details', language)}</span>
+                  </div>
+                  <div className="cobox-b">
+                    <div className="co-dyn-grid">
+                      {storeFields.filter((fld: any) => fld.enabled !== false).map((fld: any) => {
+                        const isHalf = fld.width === 'half' && fld.type !== 'textarea';
+                        const spanClass = isHalf ? 'co-col-half' : 'co-col-full';
 
-                  {showAddress && (
-                    <div className="checkout-address-field">
-                      <label>
-                        {addrFld?.label ? tr(addrFld.label, language) : tr('Detailed Street Address', language)}
-                        {reqAddress ? ' *' : ''}
-                      </label>
-                      <textarea className="field" value={f.address} onChange={set('address')} placeholder={addrFld ? (addrFld.placeholder !== undefined ? (addrFld.placeholder ? tr(addrFld.placeholder, language) : '') : tr('House / Flat / Road, Village, Landmark or Area description', language)) : tr('House / Flat / Road, Village, Landmark or Area description', language)} />
-                      {addrFld?.helper && <div className="fieldhint">{addrFld.helper}</div>}
-                    </div>
-                  )}
+                        if (fld.id === 'name') {
+                          return (
+                            <div key={fld.id} className={spanClass}>
+                              <label>
+                                {fld.label ? tr(fld.label, language) : tr('Full Name', language)}
+                                {fld.required !== false ? ' *' : ''}
+                              </label>
+                              <input
+                                className="field checkout-name-input"
+                                value={f.name}
+                                onChange={set('name')}
+                                placeholder={fld.placeholder !== undefined ? (fld.placeholder ? tr(fld.placeholder, language) : '') : tr('Enter your full name', language)}
+                              />
+                              {fld.helper && <div className="fieldhint">{fld.helper}</div>}
+                            </div>
+                          );
+                        }
 
-                  <div>
-                    <label>{tr('Delivery Zone', language)}</label>
+                        if (fld.id === 'phone') {
+                          return (
+                            <div key={fld.id} className={spanClass}>
+                              <label>
+                                {fld.label ? tr(fld.label, language) : tr('Mobile Number', language)}
+                                {fld.required !== false ? ' *' : ''}
+                              </label>
+                              <input
+                                className="field checkout-phone-input"
+                                value={f.phone}
+                                onChange={(e) => setF((s) => ({ ...s, phone: e.target.value.replace(/\D/g, '').slice(0, 11) }))}
+                                placeholder={fld.placeholder !== undefined ? (fld.placeholder ? tr(fld.placeholder, language) : '') : '01XXXXXXXXX'}
+                                inputMode="tel"
+                                maxLength={11}
+                              />
+                              {f.phone.length > 0 && !/^01[3-9]\d{8}$/.test(f.phone) ? (
+                                <div className="fieldhint">{tr('Please enter a valid 11-digit mobile number (e.g. 017XXXXXXXX)', language)}</div>
+                              ) : fld.helper ? (
+                                <div className="fieldhint">{fld.helper}</div>
+                              ) : null}
+                            </div>
+                          );
+                        }
+
+                        if (fld.id === 'alt_phone') {
+                          return (
+                            <div key={fld.id} className={spanClass}>
+                              <label>
+                                {fld.label ? tr(fld.label, language) : tr('Alternative Phone (Optional)', language)}
+                                {fld.required ? ' *' : ''}
+                              </label>
+                              <input
+                                className="field"
+                                value={altPhone}
+                                onChange={(e) => setAltPhone(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                                placeholder={fld.placeholder !== undefined ? (fld.placeholder ? tr(fld.placeholder, language) : '') : ''}
+                                inputMode="tel"
+                                maxLength={11}
+                              />
+                              {fld.helper && <div className="fieldhint">{fld.helper}</div>}
+                            </div>
+                          );
+                        }
+
+                        if (fld.id === 'district') {
+                          return (
+                            <div key={fld.id} className={`${spanClass} checkout-district-field`}>
+                              <label>
+                                {fld.label ? tr(fld.label, language) : tr('District (Zilla)', language)}
+                                {reqDistrict ? ' *' : ''}
+                              </label>
+                              <SearchSelect
+                                value={district}
+                                onChange={pickDistrict}
+                                options={districts}
+                                placeholder={fld.placeholder ? tr(fld.placeholder, language) : tr('Search district…', language)}
+                              />
+                              {fld.helper && <div className="fieldhint">{fld.helper}</div>}
+                            </div>
+                          );
+                        }
+
+                        if (fld.id === 'thana') {
+                          return (
+                            <div key={fld.id} className={`${spanClass} checkout-thana-field`}>
+                              <label>
+                                {fld.label ? tr(fld.label, language) : tr('Thana / Upazila', language)}
+                                {reqThana ? ' *' : ''}
+                              </label>
+                              <SearchSelect
+                                value={thanaDisplayValue}
+                                onChange={pickThana}
+                                options={thanas}
+                                placeholder={showDistrict ? (district ? (fld.placeholder ? tr(fld.placeholder, language) : tr('Search thana…', language)) : tr('Select district first', language)) : (fld.placeholder ? tr(fld.placeholder, language) : tr('Search thana / upazila…', language))}
+                                disabled={showDistrict && !district}
+                              />
+                              {fld.helper && <div className="fieldhint">{fld.helper}</div>}
+                            </div>
+                          );
+                        }
+
+                        if (fld.id === 'address') {
+                          return (
+                            <div key={fld.id} className={`${spanClass} checkout-address-field`}>
+                              <label>
+                                {fld.label ? tr(fld.label, language) : tr('Detailed Street Address', language)}
+                                {reqAddress ? ' *' : ''}
+                              </label>
+                              <textarea
+                                className="field"
+                                value={f.address}
+                                onChange={set('address')}
+                                placeholder={fld.placeholder !== undefined ? (fld.placeholder ? tr(fld.placeholder, language) : '') : tr('House / Flat / Road, Village, Landmark or Area description', language)}
+                              />
+                              {fld.helper && <div className="fieldhint">{fld.helper}</div>}
+                            </div>
+                          );
+                        }
+
+                        if (fld.id === 'note') {
+                          return (
+                            <div key={fld.id} className={spanClass}>
+                              <label>
+                                {fld.label ? tr(fld.label, language) : tr('Order Note (Optional)', language)}
+                                {fld.required ? ' *' : ''}
+                              </label>
+                              <input
+                                className="field"
+                                value={f.note}
+                                onChange={set('note')}
+                                placeholder={fld.placeholder !== undefined ? (fld.placeholder ? tr(fld.placeholder, language) : '') : tr('Special delivery instructions, timing or landmarks', language)}
+                              />
+                              {fld.helper && <div className="fieldhint">{fld.helper}</div>}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={fld.id} className={`${spanClass} checkout-extra-${fld.id}`}>
+                            <label>
+                              {fld.label} {fld.required ? ' *' : ''}
+                            </label>
+                            {fld.type === 'select' && fld.options && fld.options.length > 0 ? (
+                              <select
+                                className="field"
+                                value={extraValues[fld.id] || ''}
+                                onChange={(e) => setExtraValues({ ...extraValues, [fld.id]: e.target.value })}
+                              >
+                                <option value="">{fld.placeholder || `Select ${fld.label}`}</option>
+                                {fld.options.map((opt: string, i: number) => (
+                                  <option key={i} value={opt}>{opt}</option>
+                                ))}
+                              </select>
+                            ) : fld.type === 'textarea' ? (
+                              <textarea
+                                className="field"
+                                value={extraValues[fld.id] || ''}
+                                onChange={(e) => setExtraValues({ ...extraValues, [fld.id]: e.target.value })}
+                                placeholder={fld.placeholder !== undefined ? fld.placeholder : ''}
+                              />
+                            ) : (
+                              <input
+                                className="field"
+                                type={fld.type === 'number' ? 'number' : fld.type === 'tel' ? 'tel' : 'text'}
+                                value={extraValues[fld.id] || ''}
+                                onChange={(e) => setExtraValues({ ...extraValues, [fld.id]: e.target.value })}
+                                placeholder={fld.placeholder !== undefined ? fld.placeholder : ''}
+                              />
+                            )}
+                            {fld.helper && <div className="fieldhint">{fld.helper}</div>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Box 2: Delivery Zone & Shipping Method */}
+                <div className="cobox">
+                  <div className="pc-corner-tr" />
+                  <div className="pc-corner-bl" />
+                  <div className="cobox-h">
+                    <span className="cobox-n">2</span>
+                    <span>{storeCc.sectionTitleShipping || tr('Shipping Method & Delivery Zone', language)}</span>
+                  </div>
+                  <div className="cobox-b">
                     <div className="area">
                       <button type="button" className={'areaopt' + (area === 'inside' ? ' on' : '')} onClick={() => setArea('inside')}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
@@ -3946,44 +4098,9 @@ export function Checkout() {
                       </button>
                     </div>
                   </div>
-
-                  <div>
-                    <label>{noteFld?.label ? tr(noteFld.label, language) : tr('Order Note (Optional)', language)}</label>
-                    <input className="field" value={f.note} onChange={set('note')} placeholder={noteFld ? (noteFld.placeholder !== undefined ? (noteFld.placeholder ? tr(noteFld.placeholder, language) : '') : tr('Special delivery instructions, timing or landmarks', language)) : tr('Special delivery instructions, timing or landmarks', language)} />
-                    {noteFld?.helper && <div className="fieldhint">{noteFld.helper}</div>}
-                  </div>
-
-                  {/* Dynamic Custom Fields */}
-                  {customExtraFields.map((cf: any) => (
-                    <div key={cf.id} style={{ marginTop: 12 }}>
-                      <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-                        {cf.label} {cf.required && '*'}
-                      </label>
-                      {cf.type === 'select' && cf.options && cf.options.length > 0 ? (
-                        <select
-                          className="field"
-                          value={extraValues[cf.id] || ''}
-                          onChange={(e) => setExtraValues({ ...extraValues, [cf.id]: e.target.value })}
-                        >
-                          <option value="">{cf.placeholder || `Select ${cf.label}`}</option>
-                          {cf.options.map((opt: string, i: number) => (
-                            <option key={i} value={opt}>{opt}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          className="field"
-                          type={cf.type === 'number' ? 'number' : cf.type === 'tel' ? 'tel' : 'text'}
-                          value={extraValues[cf.id] || ''}
-                          onChange={(e) => setExtraValues({ ...extraValues, [cf.id]: e.target.value })}
-                          placeholder={cf.placeholder !== undefined ? cf.placeholder : ''}
-                        />
-                      )}
-                    </div>
-                  ))}
                 </div>
-              )}
-            </div>
+              </>
+            )}
           </div>
 
           {/* Right: Summary Box */}
@@ -4049,23 +4166,58 @@ export function Checkout() {
               </div>
             )}
 
-            <div className="couponbox">
-              <input
-                className="field"
-                placeholder="Discount / Promo code"
-                value={coupon}
-                onChange={(e) => setCoupon(e.target.value)}
-              />
-              <button type="button" className="btn" onClick={() => apply()}>
-                APPLY
-              </button>
-            </div>
-            {cerr && <div className="fieldhint" style={{ marginBottom: 10 }}>{cerr}</div>}
+            {storeCc.showCoupon !== false && (
+              <>
+                <div className="couponbox">
+                  <input
+                    className="field"
+                    placeholder={storeCc.couponPlaceholder || 'Discount / Promo code'}
+                    value={coupon}
+                    onChange={(e) => setCoupon(e.target.value)}
+                  />
+                  <button type="button" className="btn" onClick={() => apply()}>
+                    {storeCc.couponBtnText || 'APPLY'}
+                  </button>
+                </div>
+                {cerr && <div className="fieldhint" style={{ marginBottom: 10 }}>{cerr}</div>}
+              </>
+            )}
+
+            {/* 1-Click Order Bump Offer (Synced 1:1 with Admin Studio) */}
+            {storeCc.showOrderBump && (
+              <div style={{ marginBottom: 14, padding: '11px 13px', background: '#fffbeb', borderRadius: 8, border: '2px dashed #f59e0b' }}>
+                <div style={{ fontSize: 11.5, fontWeight: 800, color: '#b45309', marginBottom: 5 }}>
+                  {storeCc.bumpHeadline || '🔥 বিশেষ অফার! এই অর্ডারে এক ক্লিকে যোগ করুন:'}
+                </div>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={bumpAccepted}
+                    onChange={(e) => setBumpAccepted(e.target.checked)}
+                    style={{ marginTop: 3, width: 17, height: 17, accentColor: '#d97706', flexShrink: 0 }}
+                  />
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#92400e' }}>
+                      {storeCc.bumpTitle || 'প্রিমিয়াম গিফট বক্স'} (+৳{storeCc.bumpPrice || 190})
+                    </div>
+                    {storeCc.bumpDescription && (
+                      <div style={{ fontSize: 11.5, color: '#b45309', marginTop: 2 }}>{storeCc.bumpDescription}</div>
+                    )}
+                  </div>
+                </label>
+              </div>
+            )}
 
             <div className="sl">
               <span>Subtotal</span>
               <span>{taka(subtotal)}</span>
             </div>
+            {bumpFee > 0 && (
+              <div className="sl" style={{ color: '#b45309', fontWeight: 600 }}>
+                <span>{storeCc.bumpTitle || 'Order Bump Add-on'}</span>
+                <span>+{taka(bumpFee)}</span>
+              </div>
+            )}
             <div className="sl">
               <span>Delivery Charge {isAllDigital ? '(Instant Digital Delivery)' : freeShip ? '(Free)' : `(${area === 'inside' ? 'Inside Dhaka' : 'Outside Dhaka'})`}</span>
               <span>{delivery === 0 ? 'FREE' : taka(delivery)}</span>
@@ -4124,14 +4276,89 @@ export function Checkout() {
 
             {storeCc.showTrustBadges !== false && (
               <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: '#6b645c', textAlign: 'center' }}>
-                <div>{storeCc.trustBadge1 || '🔒 Secure Checkout · No Advance Payment Required'}</div>
-                <div>{storeCc.trustBadge2 || '🚚 Fast Doorstep Delivery Across Bangladesh'}</div>
-                <div>{storeCc.trustBadge3 || tr('Courier inspection policy applies', language)}</div>
+                {[
+                  storeCc.trustBadge1 || '🔒 Secure Checkout · No Advance Payment Required',
+                  storeCc.trustBadge2 || '🚚 Fast Doorstep Delivery Across Bangladesh',
+                  storeCc.trustBadge3 || tr('Courier inspection policy applies', language),
+                  storeCc.trustBadge4 || '',
+                ].filter(Boolean).map((badge, i) => (
+                  <div key={i}>{badge}</div>
+                ))}
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {/* Mobile Sticky Order Bar (Synced with Checkout Studio) */}
+      {storeCc.stickyMobileButton !== false && (
+        <div className="co-mobile-sticky-bar">
+          <div>
+            <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>{tr('Total Payable', language)}</div>
+            <strong style={{ fontSize: 15, color: '#1f3147' }}>{taka(grand)}</strong>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={submit}
+            style={{
+              flex: 1,
+              padding: '12px 14px',
+              borderRadius: 8,
+              border: 'none',
+              background: storeCc.buttonColor || '#1f3147',
+              color: storeCc.buttonTextColor || '#ffffff',
+              fontWeight: 800,
+              fontSize: 13,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {busy ? tr('PROCESSING…', language) : (storeCc.stickyButtonText || storeCc.buttonText || tr('Confirm Order (COD)', language))}
+          </button>
+        </div>
+      )}
+
+      <style>{`
+        .co-dyn-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 14px;
+        }
+        .co-col-half { grid-column: span 1; }
+        .co-col-full { grid-column: 1 / -1; }
+        @media (max-width: 640px) {
+          .co-dyn-grid { grid-template-columns: 1fr; }
+          .co-col-half { grid-column: 1 / -1; }
+        }
+        .co-mobile-sticky-bar {
+          display: none;
+        }
+        @media (max-width: 768px) {
+          .checkout-page { padding-bottom: 112px !important; }
+          .co-mobile-sticky-bar {
+            display: flex;
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 900;
+            padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+            background: rgba(250, 248, 245, 0.96);
+            backdrop-filter: blur(10px);
+            border-top: 1px solid rgba(180, 150, 100, 0.4);
+            box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.1);
+            align-items: center;
+            gap: 12px;
+          }
+        }
+        @keyframes saPulsePreview {
+          0%, 100% { transform: scale(1); }
+          50% { transform: scale(1.018); }
+        }
+      `}</style>
     </div>
   );
 }

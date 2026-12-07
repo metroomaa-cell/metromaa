@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
-import { placeOrder, getSettings, taka, getDeviceId, isSkincareSite, getTrafficAttribution } from './api';
+import { placeOrder, getSettings, validateCoupon, taka, getDeviceId, isSkincareSite, getTrafficAttribution } from './api';
 import { dl, ecView, ecAdd, ecBeginCheckout, ecPurchase, pushUserData, initFB, initTikTok, initGTM, initGA4, setAllowedLandingPixels } from './analytics';
 import { go } from './cart';
 import { WhatsAppIcon } from './icons';
@@ -147,6 +147,11 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
   const [district, setDistrict] = useState('');
   const [thana, setThana] = useState('');
   const [orderNote, setOrderNote] = useState('');
+  const [bumpAccepted, setBumpAccepted] = useState(false);
+  const [couponCode, setCouponCode] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(null);
+  const [couponErr, setCouponErr] = useState('');
+  const [countdownSecs, setCountdownSecs] = useState<number | null>(null);
   const [extraValues, setExtraValues] = useState<Record<string, string>>({});
   const [phoneNum, setPhoneNum] = useState('');
   const [waNum, setWaNum] = useState('');
@@ -323,12 +328,39 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
   const currentQty = qty[currentItem.id] || 1;
   const subtotal = Number(currentItem.price || 0) * currentQty;
 
-  // Dynamic Delivery Charge Calculation
+  // Dynamic Delivery Charge, Bump, Coupon & Total Calculation
+  const landingCcConfig = (cfg as any)?.checkoutCustomizer?.landing || storeSettings?.checkoutCustomizer?.landing || storeSettings?.checkoutCustomizer?.store || {};
   const isFreeDelivery = Boolean(cfg?.freeDelivery === true);
   const delInside = Number(cfg?.deliveryInside ?? cfg?.customDeliveryInside ?? storeDelInside ?? 80);
   const delOutside = Number(cfg?.deliveryOutside ?? cfg?.customDeliveryOutside ?? storeDelOutside ?? 130);
   const shippingCost = isFreeDelivery ? 0 : shippingZone === 'inside' ? delInside : delOutside;
-  const total = subtotal + shippingCost;
+  const bumpCost = landingCcConfig.showOrderBump && bumpAccepted ? Math.max(0, Number(landingCcConfig.bumpPrice) || 0) : 0;
+  const couponDiscount = appliedCoupon ? Math.min(appliedCoupon.discount, subtotal) : 0;
+  const total = Math.max(0, subtotal + bumpCost + shippingCost - couponDiscount);
+
+  // Live ticking countdown timer when enabled in Checkout Studio
+  useEffect(() => {
+    if (!landingCcConfig.showOfferTimer) return;
+    const mins = Math.max(1, Number(landingCcConfig.timerMinutes) || 15);
+    setCountdownSecs((prev) => (prev == null ? mins * 60 : prev));
+    const timer = setInterval(() => {
+      setCountdownSecs((prev) => (prev == null ? mins * 60 : prev > 0 ? prev - 1 : mins * 60));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [landingCcConfig.showOfferTimer, landingCcConfig.timerMinutes]);
+
+  const applyLandingCoupon = async () => {
+    const code = couponCode.trim();
+    if (!code) return;
+    setCouponErr('');
+    try {
+      const res = await validateCoupon(code, subtotal, phone);
+      setAppliedCoupon(res);
+    } catch (e: any) {
+      setAppliedCoupon(null);
+      setCouponErr(e?.message || 'কুপন কোডটি সঠিক নয়');
+    }
+  };
 
   // Ref to ensure InitiateCheckout and ViewContent fire cleanly without duplicates
   const checkoutTrackedRef = useRef(false);
@@ -479,18 +511,38 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
   }, [name, phone, address, district, thana, currentItem, currentQty, slug, selectedColor, cfg, shippingZone, isFreeDelivery, shippingCost]);
 
   const bdDistricts = useMemo(() => Object.keys(BD_GEO).sort(), []);
-  const landingCcConfig = (cfg as any)?.checkoutCustomizer?.landing || storeSettings?.checkoutCustomizer?.landing || storeSettings?.checkoutCustomizer?.store || {};
-  const landingFieldsConfig: any[] = Array.isArray(landingCcConfig.fields) && landingCcConfig.fields.length > 0 ? landingCcConfig.fields : [];
-  const legacyDistThanaFldCfg = landingFieldsConfig.find((f: any) => f.id === 'district_thana');
+  const rawLandingFieldsConfig: any[] = Array.isArray(landingCcConfig.fields) && landingCcConfig.fields.length > 0 ? landingCcConfig.fields : [];
+  const landingFieldsConfig: any[] = useMemo(() => {
+    if (rawLandingFieldsConfig.length === 0) {
+      return [
+        { id: 'name', label: 'আপনার নাম', placeholder: 'আপনার সম্পূর্ণ নাম লিখুন', type: 'text', required: true, enabled: true, width: 'full' },
+        { id: 'address', label: 'আপনার সম্পূর্ণ ঠিকানা', placeholder: 'জেলা, থানা, এলাকা ও বাসার ঠিকানা লিখুন', type: 'textarea', required: true, enabled: true, width: 'full' },
+        { id: 'phone', label: 'আপনার ফোন নাম্বার', placeholder: '01XXXXXXXXX', type: 'tel', required: true, enabled: true, width: 'full' },
+      ];
+    }
+    const out: any[] = [];
+    const hasD = rawLandingFieldsConfig.some((x) => x.id === 'district');
+    const hasT = rawLandingFieldsConfig.some((x) => x.id === 'thana');
+    for (const item of rawLandingFieldsConfig) {
+      if (item.id === 'district_thana') {
+        if (!hasD) out.push({ id: 'district', label: 'জেলা (District)', placeholder: 'জেলা নির্বাচন করুন', type: 'select', required: item.required !== false, enabled: item.enabled !== false, width: 'half' });
+        if (!hasT) out.push({ id: 'thana', label: 'থানা / উপজেলা (Thana)', placeholder: 'থানা / উপজেলা নির্বাচন করুন', type: 'select', required: item.required !== false, enabled: item.enabled !== false, width: 'half' });
+      } else {
+        out.push(item);
+      }
+    }
+    return out;
+  }, [rawLandingFieldsConfig]);
   const districtFldCfg = landingFieldsConfig.find((f: any) => f.id === 'district');
   const thanaFldCfg = landingFieldsConfig.find((f: any) => f.id === 'thana');
   const addrFldCfg = landingFieldsConfig.find((f: any) => f.id === 'address');
-  const showLandingDistrict = districtFldCfg ? districtFldCfg.enabled !== false : (legacyDistThanaFldCfg ? legacyDistThanaFldCfg.enabled !== false : false);
-  const reqLandingDistrict = showLandingDistrict && (districtFldCfg ? districtFldCfg.required !== false : (legacyDistThanaFldCfg ? legacyDistThanaFldCfg.required !== false : true));
-  const showLandingThana = thanaFldCfg ? thanaFldCfg.enabled !== false : (legacyDistThanaFldCfg ? legacyDistThanaFldCfg.enabled !== false : false);
-  const reqLandingThana = showLandingThana && (thanaFldCfg ? thanaFldCfg.required !== false : (legacyDistThanaFldCfg ? legacyDistThanaFldCfg.required !== false : true));
-  const showLandingAddress = addrFldCfg ? addrFldCfg.enabled !== false : true;
-  const reqLandingAddress = showLandingAddress && (addrFldCfg ? addrFldCfg.required !== false : true);
+  const customExtraFieldsCfg = landingFieldsConfig.filter((f: any) => f.enabled !== false && !['name', 'phone', 'alt_phone', 'address', 'district_thana', 'district', 'thana', 'note'].includes(f.id));
+  const showLandingDistrict = districtFldCfg ? districtFldCfg.enabled !== false : false;
+  const reqLandingDistrict = showLandingDistrict && districtFldCfg?.required !== false;
+  const showLandingThana = thanaFldCfg ? thanaFldCfg.enabled !== false : false;
+  const reqLandingThana = showLandingThana && thanaFldCfg?.required !== false;
+  const showLandingAddress = addrFldCfg ? addrFldCfg.enabled !== false : false;
+  const reqLandingAddress = showLandingAddress && addrFldCfg?.required !== false;
   const combinedLandingAddress = [address.trim(), thana, district].filter(Boolean).join(', ');
 
   const handleOrder = async (e: React.FormEvent) => {
@@ -517,6 +569,12 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
       setError('অনুগ্রহ করে আপনার ঠিকানা, জেলা বা থানা প্রদান করুন');
       return;
     }
+    for (const cf of customExtraFieldsCfg) {
+      if (cf.required && !String(extraValues[cf.id] || '').trim()) {
+        setError(`অনুগ্রহ করে "${cf.label}" পূরণ করুন`);
+        return;
+      }
+    }
     const phoneCheck = cleanAndValidateBDPhone(phone);
     if (!phoneCheck.isValid) {
       setError(phoneCheck.error || 'অনুগ্রহ করে সঠিক ১১ ডিজিটের বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)');
@@ -528,19 +586,29 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
 
     setLoading(true);
     try {
+      const orderItems: any[] = [
+        {
+          id: currentItem.id,
+          name: currentItem.title,
+          sku: currentItem.sku || cfg?.sku || '',
+          price: currentItem.price,
+          qty: currentQty,
+          image: currentItem.image || cfg?.heroImage,
+          color: selectedColor || '',
+          variantTitle: selectedColor ? `রং: ${selectedColor}` : currentItem.title,
+        },
+      ];
+      if (landingCcConfig.showOrderBump && bumpAccepted) {
+        orderItems.push({
+          id: 'checkout-order-bump',
+          isBump: true,
+          name: landingCcConfig.bumpTitle || 'Order Bump Add-on',
+          price: Math.max(0, Number(landingCcConfig.bumpPrice) || 0),
+          qty: 1,
+        });
+      }
       const res = await placeOrder({
-        items: [
-          {
-            id: currentItem.id,
-            name: currentItem.title,
-            sku: currentItem.sku || cfg?.sku || '',
-            price: currentItem.price,
-            qty: currentQty,
-            image: currentItem.image || cfg?.heroImage,
-            color: selectedColor || '',
-            variantTitle: selectedColor ? `রং: ${selectedColor}` : currentItem.title,
-          },
-        ],
+        items: orderItems,
         customer: {
           name: name.trim(),
           phone: cleanPhone,
@@ -553,6 +621,7 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
           address: combinedLandingAddress,
           district: district || '',
           thana: thana || '',
+          coupon: appliedCoupon?.code,
           area: shippingZone,
           landing: cfg?.slug || slug,
           source: getTrafficAttribution().channel || 'direct',
@@ -1136,16 +1205,11 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
   };
 
   const renderCheckoutForm = () => {
-    const landingCc = (cfg as any)?.checkoutCustomizer?.landing || storeSettings?.checkoutCustomizer?.landing || storeSettings?.checkoutCustomizer?.store || {};
-    const landingFields: any[] = Array.isArray(landingCc.fields) && landingCc.fields.length > 0 ? landingCc.fields : [];
-    const nameFld = landingFields.find((f: any) => f.id === 'name');
-    const phoneFld = landingFields.find((f: any) => f.id === 'phone');
-    const altPhoneFld = landingFields.find((f: any) => f.id === 'alt_phone');
-    const districtFld = landingFields.find((f: any) => f.id === 'district');
-    const thanaFld = landingFields.find((f: any) => f.id === 'thana');
-    const addrFld = landingFields.find((f: any) => f.id === 'address');
-    const noteFld = landingFields.find((f: any) => f.id === 'note');
-    const customExtraFields = landingFields.filter((f: any) => f.enabled && !['name', 'phone', 'alt_phone', 'address', 'district_thana', 'district', 'thana', 'note'].includes(f.id));
+    const landingCc = landingCcConfig;
+    const landingFields: any[] = landingFieldsConfig;
+    const timerDisplay = countdownSecs != null
+      ? `${String(Math.floor(countdownSecs / 60)).padStart(2, '0')}:${String(countdownSecs % 60).padStart(2, '0')}`
+      : `${String(landingCc.timerMinutes || 15).padStart(2, '0')}:00`;
 
     return (
       <section className="ll-sec ll-sec-light ll-sec-order" id="order">
@@ -1154,7 +1218,7 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
             <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '10px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#dc2626', fontSize: 13, fontWeight: 700 }}>
               <span>{landingCc.timerHeadline || '🔥 বিশেষ অফার শেষ হতে বাকি:'}</span>
               <span style={{ background: '#dc2626', color: '#fff', padding: '2px 8px', borderRadius: 4, fontVariantNumeric: 'tabular-nums' }}>
-                {landingCc.timerMinutes || 15}:00
+                {timerDisplay}
               </span>
             </div>
           )}
@@ -1282,224 +1346,243 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
               )}
             </div>
 
-            {/* Billing Details */}
+            {/* Billing Details (1:1 Dynamic Field Order & Layout Synced with Checkout Studio) */}
             <div className="ll-card ll-billing-details-wrap">
               <h3 className="ll-checkout-heading">{landingCc.sectionTitleBilling || 'Billing details'}</h3>
 
-              <div className="ll-field-group">
-                <label className="ll-label">
-                  {nameFld?.label || 'আপনার নাম'} <span className="ll-req">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  className="ll-input"
-                  placeholder={nameFld ? (nameFld.placeholder !== undefined ? nameFld.placeholder : 'আপনার সম্পূর্ণ নাম লিখুন') : 'আপনার সম্পূর্ণ নাম লিখুন'}
-                  value={name}
-                  onFocus={triggerInitiateCheckout}
-                  onChange={(e) => setName(e.target.value)}
-                />
-                {nameFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{nameFld.helper}</small>}
-              </div>
+              <div className="ll-dyn-grid">
+                {landingFields.filter((fld: any) => fld.enabled !== false).map((fld: any) => {
+                  const isHalf = fld.width === 'half' && fld.type !== 'textarea';
+                  const colClass = isHalf ? 'll-col-half' : 'll-col-full';
 
-              {(showLandingDistrict || showLandingThana) && (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: (showLandingDistrict && showLandingThana && districtFld?.width !== 'full' && thanaFld?.width !== 'full') ? 'repeat(auto-fit, minmax(150px, 1fr))' : '1fr',
-                    gap: 12,
-                    marginBottom: 14,
-                  }}
-                >
-                  {showLandingDistrict && (
-                    <div className="ll-field-group" style={{ marginBottom: 0 }}>
-                      <label className="ll-label">
-                        {districtFld?.label || 'জেলা (District)'} {reqLandingDistrict && <span className="ll-req">*</span>}
-                      </label>
-                      <select
-                        className="ll-input"
-                        required={reqLandingDistrict}
-                        value={district}
-                        onFocus={triggerInitiateCheckout}
-                        onChange={(e) => {
-                          const d = e.target.value;
-                          setDistrict(d);
-                          setThana('');
-                          if (d) setShippingZone(d === 'Dhaka' ? 'inside' : 'outside');
-                        }}
-                      >
-                        <option value="">{districtFld?.placeholder || 'জেলা নির্বাচন করুন'}</option>
-                        {bdDistricts.map((d) => (
-                          <option key={d} value={d}>{d}</option>
-                        ))}
-                      </select>
-                      {districtFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{districtFld.helper}</small>}
-                    </div>
-                  )}
-
-                  {showLandingThana && (
-                    <div className="ll-field-group" style={{ marginBottom: 0 }}>
-                      <label className="ll-label">
-                        {thanaFld?.label || 'থানা / উপজেলা (Thana)'} {reqLandingThana && <span className="ll-req">*</span>}
-                      </label>
-                      {showLandingDistrict ? (
-                        <select
+                  if (fld.id === 'name') {
+                    return (
+                      <div key={fld.id} className={`ll-field-group ${colClass}`} style={{ marginBottom: 0 }}>
+                        <label className="ll-label">
+                          {fld.label || 'আপনার নাম'} {fld.required !== false && <span className="ll-req">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          required={fld.required !== false}
                           className="ll-input"
-                          required={reqLandingThana}
-                          disabled={!district}
-                          value={thana}
+                          placeholder={fld.placeholder !== undefined ? fld.placeholder : 'আপনার সম্পূর্ণ নাম লিখুন'}
+                          value={name}
                           onFocus={triggerInitiateCheckout}
-                          onChange={(e) => setThana(e.target.value)}
-                        >
-                          <option value="">
-                            {district ? (thanaFld?.placeholder || 'থানা / উপজেলা নির্বাচন করুন') : 'আগে জেলা নির্বাচন করুন'}
-                          </option>
-                          {(district ? (BD_GEO[district] || []) : []).map((t) => (
-                            <option key={t} value={t}>{t}</option>
-                          ))}
-                        </select>
-                      ) : (
+                          onChange={(e) => setName(e.target.value)}
+                        />
+                        {fld.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{fld.helper}</small>}
+                      </div>
+                    );
+                  }
+
+                  if (fld.id === 'phone') {
+                    return (
+                      <div key={fld.id} className={`ll-field-group ${colClass}`} style={{ marginBottom: 0 }}>
+                        <label className="ll-label" htmlFor="ll-phone-input">
+                          {fld.label || 'আপনার ফোন নাম্বার'} {fld.required !== false && <span className="ll-req">*</span>}
+                        </label>
+                        <div className="ll-phone-input-wrap">
+                          <div className="ll-phone-flag" aria-hidden="true">
+                            <span className="ll-flag-icon">🇧🇩</span>
+                            <span className="ll-country-code">+88</span>
+                          </div>
+                          <input
+                            id="ll-phone-input"
+                            type="tel"
+                            required={fld.required !== false}
+                            inputMode="numeric"
+                            autoComplete="tel"
+                            maxLength={11}
+                            className={`ll-input ll-phone-input ${phoneValidation.state === 'valid' ? 'll-input-valid' : phoneValidation.state === 'invalid' ? 'll-input-invalid' : ''}`}
+                            placeholder={fld.placeholder !== undefined ? fld.placeholder : '01XXXXXXXXX'}
+                            value={phone}
+                            onFocus={triggerInitiateCheckout}
+                            onChange={(e) => handlePhoneChange(e.target.value)}
+                          />
+                        </div>
+                        {phoneValidation.state !== 'empty' ? (
+                          <div className={`ll-phone-helper ${phoneValidation.state === 'valid' ? 'valid' : phoneValidation.state === 'invalid' ? 'error' : 'info'}`}>
+                            <span>{phoneValidation.message}</span>
+                          </div>
+                        ) : fld.helper ? (
+                          <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{fld.helper}</small>
+                        ) : null}
+                      </div>
+                    );
+                  }
+
+                  if (fld.id === 'alt_phone') {
+                    return (
+                      <div key={fld.id} className={`ll-field-group ${colClass}`} style={{ marginBottom: 0 }}>
+                        <label className="ll-label">
+                          {fld.label || 'বিকল্প মোবাইল নম্বর (ঐচ্ছিক)'} {fld.required && <span className="ll-req">*</span>}
+                        </label>
+                        <input
+                          type="tel"
+                          required={!!fld.required}
+                          inputMode="numeric"
+                          maxLength={11}
+                          className="ll-input"
+                          placeholder={fld.placeholder !== undefined ? fld.placeholder : ''}
+                          value={altPhone}
+                          onChange={(e) => setAltPhone(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                        />
+                        {fld.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{fld.helper}</small>}
+                      </div>
+                    );
+                  }
+
+                  if (fld.id === 'district') {
+                    return (
+                      <div key={fld.id} className={`ll-field-group ${colClass}`} style={{ marginBottom: 0 }}>
+                        <label className="ll-label">
+                          {fld.label || 'জেলা (District)'} {reqLandingDistrict && <span className="ll-req">*</span>}
+                        </label>
                         <select
                           className="ll-input"
-                          required={reqLandingThana}
-                          value={thana && district ? `${district}|||${thana}` : ''}
+                          required={reqLandingDistrict}
+                          value={district}
                           onFocus={triggerInitiateCheckout}
                           onChange={(e) => {
-                            const raw = e.target.value;
-                            if (!raw) { setThana(''); setDistrict(''); return; }
-                            const [d, t] = raw.split('|||');
-                            setDistrict(d || '');
-                            setThana(t || '');
+                            const d = e.target.value;
+                            setDistrict(d);
+                            setThana('');
                             if (d) setShippingZone(d === 'Dhaka' ? 'inside' : 'outside');
                           }}
                         >
-                          <option value="">{thanaFld?.placeholder || 'থানা / উপজেলা নির্বাচন করুন'}</option>
+                          <option value="">{fld.placeholder || 'জেলা নির্বাচন করুন'}</option>
                           {bdDistricts.map((d) => (
-                            <optgroup key={d} label={d}>
-                              {(BD_GEO[d] || []).map((t) => (
-                                <option key={`${d}-${t}`} value={`${d}|||${t}`}>{t} ({d})</option>
-                              ))}
-                            </optgroup>
+                            <option key={d} value={d}>{d}</option>
                           ))}
                         </select>
+                        {fld.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{fld.helper}</small>}
+                      </div>
+                    );
+                  }
+
+                  if (fld.id === 'thana') {
+                    return (
+                      <div key={fld.id} className={`ll-field-group ${colClass}`} style={{ marginBottom: 0 }}>
+                        <label className="ll-label">
+                          {fld.label || 'থানা / উপজেলা (Thana)'} {reqLandingThana && <span className="ll-req">*</span>}
+                        </label>
+                        {showLandingDistrict ? (
+                          <select
+                            className="ll-input"
+                            required={reqLandingThana}
+                            disabled={!district}
+                            value={thana}
+                            onFocus={triggerInitiateCheckout}
+                            onChange={(e) => setThana(e.target.value)}
+                          >
+                            <option value="">
+                              {district ? (fld.placeholder || 'থানা / উপজেলা নির্বাচন করুন') : 'আগে জেলা নির্বাচন করুন'}
+                            </option>
+                            {(district ? (BD_GEO[district] || []) : []).map((t) => (
+                              <option key={t} value={t}>{t}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <select
+                            className="ll-input"
+                            required={reqLandingThana}
+                            value={thana && district ? `${district}|||${thana}` : ''}
+                            onFocus={triggerInitiateCheckout}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (!raw) { setThana(''); setDistrict(''); return; }
+                              const [d, t] = raw.split('|||');
+                              setDistrict(d || '');
+                              setThana(t || '');
+                              if (d) setShippingZone(d === 'Dhaka' ? 'inside' : 'outside');
+                            }}
+                          >
+                            <option value="">{fld.placeholder || 'থানা / উপজেলা নির্বাচন করুন'}</option>
+                            {bdDistricts.map((d) => (
+                              <optgroup key={d} label={d}>
+                                {(BD_GEO[d] || []).map((t) => (
+                                  <option key={`${d}-${t}`} value={`${d}|||${t}`}>{t} ({d})</option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+                        )}
+                        {fld.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{fld.helper}</small>}
+                      </div>
+                    );
+                  }
+
+                  if (fld.id === 'address') {
+                    return (
+                      <div key={fld.id} className={`ll-field-group ${colClass}`} style={{ marginBottom: 0 }}>
+                        <label className="ll-label">
+                          {fld.label || 'আপনার সম্পূর্ণ ঠিকানা'} {reqLandingAddress && <span className="ll-req">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          required={reqLandingAddress}
+                          className="ll-input"
+                          placeholder={fld.placeholder !== undefined ? fld.placeholder : 'জেলা, থানা, এলাকা ও বাসার ঠিকানা লিখুন'}
+                          value={address}
+                          onFocus={triggerInitiateCheckout}
+                          onChange={(e) => setAddress(e.target.value)}
+                        />
+                        {fld.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{fld.helper}</small>}
+                      </div>
+                    );
+                  }
+
+                  if (fld.id === 'note') {
+                    return (
+                      <div key={fld.id} className={`ll-field-group ${colClass}`} style={{ marginBottom: 0 }}>
+                        <label className="ll-label">
+                          {fld.label || 'অর্ডার নোট (ঐচ্ছিক)'} {fld.required && <span className="ll-req">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          required={!!fld.required}
+                          className="ll-input"
+                          placeholder={fld.placeholder !== undefined ? fld.placeholder : ''}
+                          value={orderNote}
+                          onChange={(e) => setOrderNote(e.target.value)}
+                        />
+                        {fld.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{fld.helper}</small>}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={fld.id} className={`ll-field-group ${colClass}`} style={{ marginBottom: 0 }}>
+                      <label className="ll-label">
+                        {fld.label} {fld.required && <span className="ll-req">*</span>}
+                      </label>
+                      {fld.type === 'select' && fld.options && fld.options.length > 0 ? (
+                        <select
+                          className="ll-input"
+                          required={!!fld.required}
+                          value={extraValues[fld.id] || ''}
+                          onChange={(e) => setExtraValues({ ...extraValues, [fld.id]: e.target.value })}
+                        >
+                          <option value="">{fld.placeholder || `Select ${fld.label}`}</option>
+                          {fld.options.map((opt: string, i: number) => (
+                            <option key={i} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type={fld.type === 'number' ? 'number' : fld.type === 'tel' ? 'tel' : 'text'}
+                          required={!!fld.required}
+                          className="ll-input"
+                          placeholder={fld.placeholder !== undefined ? fld.placeholder : ''}
+                          value={extraValues[fld.id] || ''}
+                          onChange={(e) => setExtraValues({ ...extraValues, [fld.id]: e.target.value })}
+                        />
                       )}
-                      {thanaFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{thanaFld.helper}</small>}
+                      {fld.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{fld.helper}</small>}
                     </div>
-                  )}
-                </div>
-              )}
-
-              {showLandingAddress && (
-                <div className="ll-field-group">
-                  <label className="ll-label">
-                    {addrFld?.label || 'আপনার সম্পূর্ণ ঠিকানা'} {reqLandingAddress && <span className="ll-req">*</span>}
-                  </label>
-                  <input
-                    type="text"
-                    required={reqLandingAddress}
-                    className="ll-input"
-                    placeholder={addrFld ? (addrFld.placeholder !== undefined ? addrFld.placeholder : 'জেলা, থানা, এলাকা ও বাসার ঠিকানা লিখুন') : 'জেলা, থানা, এলাকা ও বাসার ঠিকানা লিখুন'}
-                    value={address}
-                    onFocus={triggerInitiateCheckout}
-                    onChange={(e) => setAddress(e.target.value)}
-                  />
-                  {addrFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{addrFld.helper}</small>}
-                </div>
-              )}
-
-              <div className="ll-field-group">
-                <label className="ll-label" htmlFor="ll-phone-input">
-                  {phoneFld?.label || 'আপনার ফোন নাম্বার'} <span className="ll-req">*</span>
-                </label>
-                <div className="ll-phone-input-wrap">
-                  <div className="ll-phone-flag" aria-hidden="true">
-                    <span className="ll-flag-icon">🇧🇩</span>
-                    <span className="ll-country-code">+88</span>
-                  </div>
-                  <input
-                    id="ll-phone-input"
-                    type="tel"
-                    required
-                    inputMode="numeric"
-                    autoComplete="tel"
-                    maxLength={11}
-                    className={`ll-input ll-phone-input ${phoneValidation.state === 'valid' ? 'll-input-valid' : phoneValidation.state === 'invalid' ? 'll-input-invalid' : ''}`}
-                    placeholder={phoneFld ? (phoneFld.placeholder !== undefined ? phoneFld.placeholder : '01XXXXXXXXX') : '01XXXXXXXXX'}
-                    value={phone}
-                    onFocus={triggerInitiateCheckout}
-                    onChange={(e) => handlePhoneChange(e.target.value)}
-                  />
-                </div>
-                {phoneValidation.state !== 'empty' && (
-                  <div className={`ll-phone-helper ${phoneValidation.state === 'valid' ? 'valid' : phoneValidation.state === 'invalid' ? 'error' : 'info'}`}>
-                    <span>{phoneValidation.message}</span>
-                  </div>
-                )}
+                  );
+                })}
               </div>
-
-              {altPhoneFld?.enabled && (
-                <div className="ll-field-group" style={{ marginTop: 12 }}>
-                  <label className="ll-label">
-                    {altPhoneFld.label || 'বিকল্প মোবাইল নম্বর (ঐচ্ছিক)'}
-                  </label>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    maxLength={11}
-                    className="ll-input"
-                    placeholder={altPhoneFld.placeholder !== undefined ? altPhoneFld.placeholder : ''}
-                    value={altPhone}
-                    onChange={(e) => setAltPhone(e.target.value.replace(/\D/g, '').slice(0, 11))}
-                  />
-                  {altPhoneFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{altPhoneFld.helper}</small>}
-                </div>
-              )}
-
-              {noteFld?.enabled && (
-                <div className="ll-field-group" style={{ marginTop: 12 }}>
-                  <label className="ll-label">
-                    {noteFld.label || 'অর্ডার নোট (ঐচ্ছিক)'} {noteFld.required && <span className="ll-req">*</span>}
-                  </label>
-                  <input
-                    type="text"
-                    required={!!noteFld.required}
-                    className="ll-input"
-                    placeholder={noteFld.placeholder !== undefined ? noteFld.placeholder : ''}
-                    value={orderNote}
-                    onChange={(e) => setOrderNote(e.target.value)}
-                  />
-                  {noteFld?.helper && <small style={{ display: 'block', fontSize: 11, color: '#6b7280', marginTop: 4 }}>{noteFld.helper}</small>}
-                </div>
-              )}
-
-              {/* Dynamic Custom Fields */}
-              {customExtraFields.map((cf: any) => (
-                <div key={cf.id} className="ll-field-group" style={{ marginTop: 12 }}>
-                  <label className="ll-label">
-                    {cf.label} {cf.required && <span className="ll-req">*</span>}
-                  </label>
-                  {cf.type === 'select' && cf.options && cf.options.length > 0 ? (
-                    <select
-                      className="ll-input"
-                      value={extraValues[cf.id] || ''}
-                      onChange={(e) => setExtraValues({ ...extraValues, [cf.id]: e.target.value })}
-                    >
-                      <option value="">{cf.placeholder || `Select ${cf.label}`}</option>
-                      {cf.options.map((opt: string, i: number) => (
-                        <option key={i} value={opt}>{opt}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type={cf.type === 'number' ? 'number' : cf.type === 'tel' ? 'tel' : 'text'}
-                      className="ll-input"
-                      placeholder={cf.placeholder !== undefined ? cf.placeholder : ''}
-                      value={extraValues[cf.id] || ''}
-                      onChange={(e) => setExtraValues({ ...extraValues, [cf.id]: e.target.value })}
-                    />
-                  )}
-                </div>
-              ))}
             </div>
 
             {/* Shipping */}
@@ -1600,6 +1683,18 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
                     <th>Subtotal</th>
                     <td style={{ textAlign: 'right' }}>{taka(subtotal)}</td>
                   </tr>
+                  {bumpCost > 0 && (
+                    <tr>
+                      <th style={{ color: '#b45309' }}>{landingCc.bumpTitle || 'Order Bump Add-on'}</th>
+                      <td style={{ textAlign: 'right', color: '#b45309', fontWeight: 700 }}>+{taka(bumpCost)}</td>
+                    </tr>
+                  )}
+                  {couponDiscount > 0 && (
+                    <tr>
+                      <th style={{ color: '#059669' }}>কুপন ছাড় ({appliedCoupon?.code})</th>
+                      <td style={{ textAlign: 'right', color: '#059669', fontWeight: 700 }}>−{taka(couponDiscount)}</td>
+                    </tr>
+                  )}
                   <tr>
                     <th>Shipment</th>
                     <td style={{ textAlign: 'right' }}>
@@ -1616,6 +1711,31 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
                   </tr>
                 </tfoot>
               </table>
+
+              {/* Optional Promo / Coupon Box (Synced with Checkout Studio) */}
+              {landingCc.showCoupon && (
+                <div style={{ margin: '12px 0 14px' }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="text"
+                      className="ll-input"
+                      style={{ flex: 1 }}
+                      placeholder={landingCc.couponPlaceholder || 'কুপন কোড লিখুন (যদি থাকে)...'}
+                      value={couponCode}
+                      onChange={(e) => setCouponCode(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={applyLandingCoupon}
+                      style={{ padding: '0 16px', borderRadius: 10, border: 'none', background: '#1e293b', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer', flexShrink: 0 }}
+                    >
+                      {landingCc.couponBtnText || 'প্রয়োগ করুন'}
+                    </button>
+                  </div>
+                  {couponErr && <div style={{ fontSize: 12, color: '#dc2626', marginTop: 4 }}>{couponErr}</div>}
+                  {appliedCoupon && <div style={{ fontSize: 12, color: '#059669', fontWeight: 700, marginTop: 4 }}>✓ কুপন "{appliedCoupon.code}" প্রয়োগ হয়েছে (−{taka(couponDiscount)})</div>}
+                </div>
+              )}
 
               {/* 1-Click Order Bump Offer */}
             {landingCc.showOrderBump && (
@@ -1642,19 +1762,21 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
               </div>
             )}
 
-            {/* Payment Method */}
+            {/* Payment Method (Synced with Checkout Studio) */}
               <div className="ll-payment-method">
                 <div className="ll-payment-title">
                   <input type="radio" checked readOnly id="pay-cod" />
-                  <label htmlFor="pay-cod">ক্যাশ অন ডেলিভারি</label>
+                  <label htmlFor="pay-cod">{landingCc.paymentTitle || 'ক্যাশ অন ডেলিভারি (Cash on Delivery)'}</label>
                 </div>
-                <div className="ll-payment-desc">পন্য হাতে পেয়ে মূল্য পরিশোধ করুন।</div>
+                <div className="ll-payment-desc">{landingCc.paymentDescription || 'পন্য হাতে পেয়ে মূল্য পরিশোধ করুন।'}</div>
               </div>
 
-              {/* Privacy disclaimer */}
-              <p className="ll-privacy-notice">
-                Your personal data will be used to process your order, support your experience throughout this website, and for other purposes described in our privacy policy.
-              </p>
+              {/* Privacy disclaimer (Synced with Checkout Studio) */}
+              {landingCc.showPrivacyNotice !== false && (
+                <p className="ll-privacy-notice">
+                  {landingCc.privacyDisclaimer || '🔒 আপনার ব্যক্তিগত তথ্যের সর্বোচ্চ গোপনীয়তা রক্ষা করা হয়।'}
+                </p>
+              )}
 
               {error && <div className="ll-form-error">{error}</div>}
 
@@ -1675,8 +1797,8 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
                   {loading
                     ? 'অর্ডার প্রসেস হচ্ছে...'
                     : (landingCc.buttonText
-                        ? `${landingCc.buttonText}  ${total}.00 ৳`
-                        : `Place Order  ${total}.00 ৳`)}
+                        ? `${landingCc.buttonText} · ${taka(total)}`
+                        : `অর্ডার কনফার্ম করুন · ${taka(total)}`)}
                 </span>
                 {landingCc.buttonSubtitle && (
                   <span style={{ display: 'block', fontSize: 11, fontWeight: 500, opacity: 0.9, marginTop: 2 }}>
@@ -1687,15 +1809,94 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
 
               {landingCc.showTrustBadges !== false && (
                 <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: '#4b5563', textAlign: 'center' }}>
-                  <div>{landingCc.trustBadge1 || '🔒 ১০০% নিরাপদ ক্যাশ অন ডেলিভারি (কোনো অগ্রিম টাকা ছাড়াই)'}</div>
-                  <div>{landingCc.trustBadge2 || '🚚 সারা দেশে ২-৩ দিনে দ্রুত ও নিশ্চিত হোম ডেলিভারি'}</div>
-                  <div>{landingCc.trustBadge3 || '📦 পার্সেল রিসিভ করার সময় চেক করে নেওয়ার সুযোগ'}</div>
+                  {[
+                    landingCc.trustBadge1 || '🔒 ১০০% নিরাপদ ক্যাশ অন ডেলিভারি (কোনো অগ্রিম টাকা ছাড়াই)',
+                    landingCc.trustBadge2 || '🚚 সারা দেশে ২-৩ দিনে দ্রুত ও নিশ্চিত হোম ডেলিভারি',
+                    landingCc.trustBadge3 || '📦 পার্সেল রিসিভ করার সময় চেক করে নেওয়ার সুযোগ',
+                    landingCc.trustBadge4 || '',
+                  ].filter(Boolean).map((badge, i) => (
+                    <div key={i}>{badge}</div>
+                  ))}
                 </div>
               )}
             </div>
           </form>
         </div>
       </div>
+
+      {/* Mobile Sticky Order Bar (Synced with Checkout Studio) */}
+      {landingCc.stickyMobileButton !== false && (
+        <div className="ll-mobile-sticky-bar">
+          <div>
+            <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>সর্বমোট</div>
+            <strong style={{ fontSize: 15, color: '#0f172a' }}>{taka(total)}</strong>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const btn = document.getElementById('place_order') as HTMLButtonElement | null;
+              if (name.trim() && phone.trim()) {
+                btn?.click();
+              } else {
+                document.getElementById('order')?.scrollIntoView({ behavior: 'smooth' });
+              }
+            }}
+            style={{
+              flex: 1,
+              padding: '12px 14px',
+              borderRadius: 10,
+              border: 'none',
+              background: landingCc.buttonColor || primaryHex,
+              color: landingCc.buttonTextColor || '#ffffff',
+              fontWeight: 800,
+              fontSize: 13,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {landingCc.stickyButtonText || landingCc.buttonText || 'ক্যাশ অন ডেলিভারিতে অর্ডার করুন'}
+          </button>
+        </div>
+      )}
+
+      <style>{`
+        .ll-dyn-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 14px;
+        }
+        .ll-col-half { grid-column: span 1; }
+        .ll-col-full { grid-column: 1 / -1; }
+        @media (max-width: 640px) {
+          .ll-dyn-grid { grid-template-columns: 1fr; }
+          .ll-col-half { grid-column: 1 / -1; }
+        }
+        .ll-mobile-sticky-bar { display: none; }
+        @media (max-width: 768px) {
+          .ll-sec-order { padding-bottom: 92px !important; }
+          .ll-mobile-sticky-bar {
+            display: flex;
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 900;
+            padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+            background: rgba(255, 255, 255, 0.96);
+            backdrop-filter: blur(10px);
+            border-top: 1px solid #e2e8f0;
+            box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.1);
+            align-items: center;
+            gap: 12px;
+          }
+        }
+        @keyframes saPulsePreview {
+          0%, 100% { transform: scale(1); }
+          50% { transform: scale(1.018); }
+        }
+      `}</style>
     </section>
   );
 };

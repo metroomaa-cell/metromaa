@@ -17,6 +17,7 @@ import { AdminSecuritySessionsPanel } from './AdminSecuritySessionsPanel';
 import { SaikaAiAdmin, type SaikaSection } from './SaikaAiAdmin';
 import { EcomDriveDashboard } from './EcomDriveDashboard';
 import { SmartAdvanceGuardAdmin } from './SmartAdvanceGuardAdmin';
+import { BD_GEO } from './bd-geo';
 
 const KEY = 'dot_admin';
 // adminTranslate and t are imported from ./language
@@ -15482,8 +15483,15 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
   const adminLanguage = useStoreLanguage();
   const isEn = adminLanguage === 'en';
   const defaultFields = isEn ? DEFAULT_CHECKOUT_FIELDS_EN : DEFAULT_CHECKOUT_FIELDS_BN;
+  const domainBrand = getAdminDomainBrand();
   const [scope, setScope] = useState<'store' | 'landing'>('store');
-  const [previewDevice, setPreviewDevice] = useState<'mobile' | 'desktop'>('mobile');
+  const [editorTab, setEditorTab] = useState<'fields' | 'cta' | 'conversion' | 'trust'>('fields');
+  const [previewDevice, setPreviewDevice] = useState<'mobile' | 'desktop'>('desktop');
+  const [previewDistrict, setPreviewDistrict] = useState('Dhaka');
+  const [previewThana, setPreviewThana] = useState('Dhanmondi');
+  const [previewZone, setPreviewZone] = useState<'inside' | 'outside'>('inside');
+  const [previewBumpChecked, setPreviewBumpChecked] = useState(true);
+  const [previewPkgQty, setPreviewPkgQty] = useState(1);
   const [showAddFieldModal, setShowAddFieldModal] = useState(false);
   const [newField, setNewField] = useState<Partial<CheckoutFieldConfig>>({
     id: '',
@@ -15843,55 +15851,216 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
   // Delivery Fees exclusively from Store Settings
   const insideFee = Number(f?.deliveryInside ?? 60);
   const outsideFee = Number(f?.deliveryOutside ?? 120);
+  const previewBasePrice = 1450 * previewPkgQty;
+  const previewShipping = previewZone === 'inside' ? insideFee : outsideFee;
+  const previewBumpAmt = showOrderBump && previewBumpChecked ? (Number(bumpPrice) || 0) : 0;
+  const previewGrandTotal = previewBasePrice + previewShipping + previewBumpAmt;
+  const previewHasDistrict = rawFields.some((x) => x.id === 'district' && x.enabled);
+  const previewDistricts = useMemo(() => Object.keys(BD_GEO).sort(), []);
+  const previewThanas = previewDistrict ? (BD_GEO[previewDistrict] || []) : [];
+
+  const renderPreviewField = (fld: CheckoutFieldConfig, isStoreTheme: boolean) => {
+    const colSpan = (previewDevice === 'desktop' && fld.width === 'half') ? 'span 1' : '1 / -1';
+    const labelStyle: React.CSSProperties = {
+      display: 'block',
+      fontSize: 11.5,
+      fontWeight: 600,
+      color: isStoreTheme ? '#1f3147' : '#334155',
+      marginBottom: 4,
+    };
+    const inputStyle: React.CSSProperties = {
+      width: '100%',
+      height: 37,
+      padding: '0 10px',
+      borderRadius: isStoreTheme ? 4 : 8,
+      border: isStoreTheme ? '1px solid rgba(180, 150, 100, 0.42)' : '1.5px solid #d1d5db',
+      background: '#ffffff',
+      color: '#0f172a',
+      fontSize: 12,
+      boxSizing: 'border-box',
+    };
+
+    if (fld.id === 'district') {
+      return (
+        <div key={fld.id} style={{ gridColumn: colSpan }}>
+          <label style={labelStyle}>
+            {adminTranslate(fld.label)} {fld.required && <span style={{ color: '#dc2626' }}>*</span>}
+          </label>
+          <select
+            value={previewDistrict}
+            onChange={(e) => {
+              const d = e.target.value;
+              setPreviewDistrict(d);
+              setPreviewThana((BD_GEO[d] || [])[0] || '');
+              if (d) setPreviewZone(d === 'Dhaka' ? 'inside' : 'outside');
+            }}
+            style={inputStyle}
+          >
+            <option value="">{fld.placeholder || (isEn ? 'Select District' : 'জেলা নির্বাচন করুন')}</option>
+            {previewDistricts.map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+          {fld.helper && <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 3 }}>{adminTranslate(fld.helper)}</small>}
+        </div>
+      );
+    }
+
+    if (fld.id === 'thana') {
+      return (
+        <div key={fld.id} style={{ gridColumn: colSpan }}>
+          <label style={labelStyle}>
+            {adminTranslate(fld.label)} {fld.required && <span style={{ color: '#dc2626' }}>*</span>}
+          </label>
+          {previewHasDistrict ? (
+            <select
+              value={previewThana}
+              disabled={!previewDistrict}
+              onChange={(e) => setPreviewThana(e.target.value)}
+              style={inputStyle}
+            >
+              <option value="">{previewDistrict ? (fld.placeholder || (isEn ? 'Select Thana' : 'থানা নির্বাচন করুন')) : (isEn ? 'Select district first' : 'আগে জেলা নির্বাচন করুন')}</option>
+              {previewThanas.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          ) : (
+            <select
+              value={previewThana && previewDistrict ? `${previewDistrict}|||${previewThana}` : ''}
+              onChange={(e) => {
+                const [d, t] = String(e.target.value || '').split('|||');
+                setPreviewDistrict(d || '');
+                setPreviewThana(t || '');
+                if (d) setPreviewZone(d === 'Dhaka' ? 'inside' : 'outside');
+              }}
+              style={inputStyle}
+            >
+              <option value="">{fld.placeholder || (isEn ? 'Select Thana / Upazila' : 'থানা / উপজেলা নির্বাচন করুন')}</option>
+              {previewDistricts.slice(0, 12).map((d) => (
+                <optgroup key={d} label={d}>
+                  {(BD_GEO[d] || []).map((t) => <option key={`${d}-${t}`} value={`${d}|||${t}`}>{t} ({d})</option>)}
+                </optgroup>
+              ))}
+            </select>
+          )}
+          {fld.helper && <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 3 }}>{adminTranslate(fld.helper)}</small>}
+        </div>
+      );
+    }
+
+    if (fld.id === 'phone' && !isStoreTheme) {
+      return (
+        <div key={fld.id} style={{ gridColumn: colSpan }}>
+          <label style={labelStyle}>
+            {adminTranslate(fld.label)} {fld.required && <span style={{ color: '#dc2626' }}>*</span>}
+          </label>
+          <div style={{ display: 'flex', alignItems: 'center', border: '1.5px solid #d1d5db', borderRadius: 8, background: '#fff', overflow: 'hidden', height: 37 }}>
+            <span style={{ padding: '0 9px', background: '#f8fafc', borderRight: '1px solid #e2e8f0', fontSize: 11.5, fontWeight: 700, color: '#334155', height: '100%', display: 'flex', alignItems: 'center', gap: 4 }}>
+              🇧🇩 +88
+            </span>
+            <input
+              readOnly
+              placeholder={fld.placeholder !== undefined ? (fld.placeholder ? adminTranslate(fld.placeholder) : '') : '01XXXXXXXXX'}
+              style={{ flex: 1, height: '100%', padding: '0 10px', border: 'none', outline: 'none', fontSize: 12, color: '#0f172a', background: 'transparent' }}
+            />
+          </div>
+          {fld.helper && <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 3 }}>{adminTranslate(fld.helper)}</small>}
+        </div>
+      );
+    }
+
+    if (fld.type === 'select') {
+      return (
+        <div key={fld.id} style={{ gridColumn: colSpan }}>
+          <label style={labelStyle}>
+            {adminTranslate(fld.label)} {fld.required && <span style={{ color: '#dc2626' }}>*</span>}
+          </label>
+          <select style={inputStyle} defaultValue="">
+            <option value="">{fld.placeholder || 'Select option'}</option>
+            {(fld.options || []).map((opt, i) => <option key={i} value={opt}>{opt}</option>)}
+          </select>
+          {fld.helper && <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 3 }}>{adminTranslate(fld.helper)}</small>}
+        </div>
+      );
+    }
+
+    if (fld.type === 'textarea') {
+      return (
+        <div key={fld.id} style={{ gridColumn: '1 / -1' }}>
+          <label style={labelStyle}>
+            {adminTranslate(fld.label)} {fld.required && <span style={{ color: '#dc2626' }}>*</span>}
+          </label>
+          <textarea
+            readOnly
+            rows={2}
+            placeholder={fld.placeholder !== undefined ? (fld.placeholder ? adminTranslate(fld.placeholder) : '') : ''}
+            style={{ ...inputStyle, height: 'auto', padding: '8px 10px', resize: 'none' }}
+          />
+          {fld.helper && <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 3 }}>{adminTranslate(fld.helper)}</small>}
+        </div>
+      );
+    }
+
+    return (
+      <div key={fld.id} style={{ gridColumn: colSpan }}>
+        <label style={labelStyle}>
+          {adminTranslate(fld.label)} {fld.required && <span style={{ color: '#dc2626' }}>*</span>}
+        </label>
+        <input
+          readOnly
+          placeholder={fld.placeholder !== undefined ? (fld.placeholder ? adminTranslate(fld.placeholder) : '') : ''}
+          style={inputStyle}
+        />
+        {fld.helper && <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 3 }}>{adminTranslate(fld.helper)}</small>}
+      </div>
+    );
+  };
 
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      {/* Banner & Scope Switcher */}
+    <div style={{ display: 'grid', gap: 18 }}>
+      {/* Pro Studio Header & Scope Switcher */}
       <div
         className="sa-card"
         style={{
-          padding: '22px 24px',
-          background: 'linear-gradient(135deg, #151221 0%, #1e1730 100%)',
-          border: '1px solid rgba(139, 92, 246, 0.25)',
+          padding: '18px 22px',
+          background: 'linear-gradient(135deg, #100e1b 0%, #19152b 55%, #12101e 100%)',
+          border: '1px solid rgba(212, 175, 55, 0.28)',
+          boxShadow: '0 12px 32px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,235,175,0.14)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: 16,
+          gap: 14,
         }}
       >
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 6, background: 'rgba(139, 92, 246, 0.2)', color: '#a78bfa', border: '1px solid rgba(139, 92, 246, 0.4)' }}>
-              CARTFLOWS PRO
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 4 }}>
+            <span style={{ fontSize: 10.5, fontWeight: 800, padding: '3px 9px', borderRadius: 999, background: 'rgba(212, 175, 55, 0.16)', color: '#f6dc93', border: '1px solid rgba(212, 175, 55, 0.42)', letterSpacing: '0.06em' }}>
+              CHECKOUT STUDIO PRO
             </span>
-            <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800, color: '#fff' }}>
-              {adminTranslate("Checkout Customizer")}
+            <h2 style={{ margin: 0, fontSize: 18.5, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
+              {domainBrand.name} — {adminTranslate("Checkout Customizer")}
             </h2>
           </div>
-          <p style={{ margin: 0, fontSize: 13, color: '#94a3b8' }}>
-            {adminTranslate("Checkout & Landing Page Experience")} — {scope === 'store' ? adminTranslate("Main Store Checkout") : adminTranslate("Landing Page Funnel")}
+          <p style={{ margin: 0, fontSize: 12.5, color: '#94a3b8' }}>
+            {adminTranslate("এখানে যা এডিট করবেন, সরাসরি আসল চেকআউট পেজে ১:১ লাইভ দেখাবে — সেভ করতে উপরের Save বাটনে ক্লিক করুন")}
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', background: '#0b0914', padding: 4, borderRadius: 10, border: '1px solid rgba(255,255,255,0.1)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', background: '#090811', padding: 4, borderRadius: 11, border: '1px solid rgba(255,255,255,0.09)' }}>
             <button
               type="button"
               onClick={() => setScope('store')}
               style={{
-                padding: '8px 18px',
+                padding: '7px 15px',
                 borderRadius: 8,
-                border: 'none',
+                border: scope === 'store' ? '1px solid rgba(212,175,55,0.45)' : '1px solid transparent',
                 cursor: 'pointer',
-                fontWeight: 600,
-                fontSize: 13,
+                fontWeight: 700,
+                fontSize: 12.5,
                 display: 'flex',
                 alignItems: 'center',
-                gap: 8,
+                gap: 7,
                 transition: 'all 0.2s',
-                background: scope === 'store' ? '#8b5cf6' : 'transparent',
-                color: scope === 'store' ? '#fff' : '#94a3b8',
+                background: scope === 'store' ? 'linear-gradient(135deg, rgba(212,175,55,0.22), rgba(212,175,55,0.08))' : 'transparent',
+                color: scope === 'store' ? '#f6dc93' : '#94a3b8',
               }}
             >
               <span>🏪 {adminTranslate("Main Store Checkout")}</span>
@@ -15900,18 +16069,18 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
               type="button"
               onClick={() => setScope('landing')}
               style={{
-                padding: '8px 18px',
+                padding: '7px 15px',
                 borderRadius: 8,
-                border: 'none',
+                border: scope === 'landing' ? '1px solid rgba(139,92,246,0.5)' : '1px solid transparent',
                 cursor: 'pointer',
-                fontWeight: 600,
-                fontSize: 13,
+                fontWeight: 700,
+                fontSize: 12.5,
                 display: 'flex',
                 alignItems: 'center',
-                gap: 8,
+                gap: 7,
                 transition: 'all 0.2s',
-                background: scope === 'landing' ? '#8b5cf6' : 'transparent',
-                color: scope === 'landing' ? '#fff' : '#94a3b8',
+                background: scope === 'landing' ? 'linear-gradient(135deg, rgba(139,92,246,0.28), rgba(139,92,246,0.1))' : 'transparent',
+                color: scope === 'landing' ? '#ddd6fe' : '#94a3b8',
               }}
             >
               <span>🚀 {adminTranslate("Landing Page Funnel")}</span>
@@ -15923,11 +16092,11 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
             onClick={syncToOtherScope}
             title={adminTranslate("Copy settings to the other scope")}
             style={{
-              padding: '8px 14px',
-              borderRadius: 8,
-              border: '1px solid rgba(139, 92, 246, 0.4)',
-              background: 'rgba(139, 92, 246, 0.15)',
-              color: '#c4b5fd',
+              padding: '8px 13px',
+              borderRadius: 9,
+              border: '1px solid rgba(255,255,255,0.14)',
+              background: 'rgba(255,255,255,0.05)',
+              color: '#e2e8f0',
               fontSize: 12,
               fontWeight: 600,
               cursor: 'pointer',
@@ -15938,16 +16107,87 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
           >
             <span>⇄ {adminTranslate("Sync to")} {scope === 'store' ? adminTranslate("Landing") : adminTranslate("Store")}</span>
           </button>
+
+          <a
+            href={scope === 'store' ? '/checkout' : '/'}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              padding: '8px 13px',
+              borderRadius: 9,
+              border: '1px solid rgba(52, 211, 153, 0.35)',
+              background: 'rgba(16, 185, 129, 0.12)',
+              color: '#6ee7b7',
+              fontSize: 12,
+              fontWeight: 700,
+              textDecoration: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+            }}
+          >
+            <span>↗ {adminTranslate("Live Checkout")}</span>
+          </a>
         </div>
       </div>
 
-      {/* Main Grid: Settings on Left, Interactive Preview on Right */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))', gap: 20, alignItems: 'start' }}>
-        {/* Left Column: Customization Controls */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {/* Main Split Studio: Clean 4-Tab Editor on Left, Real Interactive Checkout Preview on Right */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(420px, 1fr) minmax(440px, 1.12fr)', gap: 20, alignItems: 'start' }}>
+        {/* Left Column: Organized Tabbed Editor */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* 4-Tab Studio Control Bar */}
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, 1fr)',
+            gap: 5,
+            padding: 5,
+            borderRadius: 12,
+            background: '#0d0b16',
+            border: '1px solid rgba(255,255,255,0.08)',
+          }}>
+            {[
+              { id: 'fields' as const, label: isEn ? 'Fields' : 'ফিল্ডসমূহ', icon: '📋', count: rawFields.filter((x) => x.enabled).length },
+              { id: 'cta' as const, label: isEn ? 'CTA & Bar' : 'বাটন ও স্টাইল', icon: '🎨' },
+              { id: 'conversion' as const, label: isEn ? 'Bump & Promo' : 'বাম্প ও অফার', icon: '🔥' },
+              { id: 'trust' as const, label: isEn ? 'Copy & Trust' : 'হেডিং ও ট্রাস্ট', icon: '🛡️' },
+            ].map((tb) => {
+              const active = editorTab === tb.id;
+              return (
+                <button
+                  key={tb.id}
+                  type="button"
+                  onClick={() => setEditorTab(tb.id)}
+                  style={{
+                    padding: '9px 6px',
+                    borderRadius: 9,
+                    border: active ? '1px solid rgba(212,175,55,0.42)' : '1px solid transparent',
+                    background: active ? 'linear-gradient(180deg, rgba(212,175,55,0.18), rgba(212,175,55,0.06))' : 'transparent',
+                    color: active ? '#f6dc93' : '#94a3b8',
+                    fontSize: 11.5,
+                    fontWeight: active ? 700 : 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 5,
+                    transition: 'all 0.18s',
+                  }}
+                >
+                  <span>{tb.icon}</span>
+                  <span>{tb.label}</span>
+                  {tb.count !== undefined && (
+                    <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 999, background: active ? 'rgba(212,175,55,0.25)' : 'rgba(255,255,255,0.08)', color: active ? '#f6dc93' : '#cbd5e1' }}>
+                      {tb.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-          {/* CARD 1: WORDPRESS CARTFLOWS DYNAMIC FIELDS MANAGER */}
-          <div className="sa-card" style={{ padding: 22, background: '#13111c', border: '1px solid rgba(139, 92, 246, 0.25)' }}>
+          {/* TAB 1: DYNAMIC FIELDS MANAGER */}
+          {editorTab === 'fields' && (
+          <div className="sa-card" style={{ padding: 20, background: '#13111c', border: '1px solid rgba(139, 92, 246, 0.22)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 18 }}>📋</span>
@@ -16348,9 +16588,11 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
               ))}
             </div>
           </div>
+          )}
 
-          {/* CARD 2: BUTTON & CTA CUSTOMIZATION */}
-          <div className="sa-card" style={{ padding: 22, background: '#13111c' }}>
+          {/* TAB 2: BUTTON, CTA & MOBILE STICKY BAR */}
+          {editorTab === 'cta' && (
+          <div className="sa-card" style={{ padding: 20, background: '#13111c', border: '1px solid rgba(212,175,55,0.22)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
               <span style={{ fontSize: 18 }}>🎯</span>
               <div>
@@ -16439,23 +16681,65 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
                 />
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <label style={{ fontSize: 12, color: '#94a3b8' }}>{adminTranslate("Button Text Color")}:</label>
+                  <input
+                    type="color"
+                    value={btnTextColor}
+                    onChange={(e) => updateVal('buttonTextColor', e.target.value)}
+                    style={{ width: 32, height: 32, borderRadius: 6, border: 'none', cursor: 'pointer', background: 'none' }}
+                  />
+                  <input
+                    type="text"
+                    value={btnTextColor}
+                    onChange={(e) => updateVal('buttonTextColor', e.target.value)}
+                    style={{ width: 84, height: 32, padding: '0 8px', background: '#0f0c1b', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, color: '#fff', fontSize: 12 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    id="btnPulseToggle"
+                    checked={btnPulse}
+                    onChange={(e) => updateVal('buttonPulse', e.target.checked)}
+                    style={{ width: 16, height: 16, cursor: 'pointer' }}
+                  />
+                  <label htmlFor="btnPulseToggle" style={{ fontSize: 12.5, color: '#e2e8f0', cursor: 'pointer' }}>
+                    {adminTranslate("Enable continuous pulsing animation (High Attention)")}
+                  </label>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                <div>
+                  <label style={{ fontSize: 13, color: '#e2e8f0', fontWeight: 600 }}>{adminTranslate("Mobile Sticky Order Button")}</label>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>{adminTranslate("Fixed bottom floating order button for mobile visitors")}</div>
+                </div>
                 <input
                   type="checkbox"
-                  id="btnPulseToggle"
-                  checked={btnPulse}
-                  onChange={(e) => updateVal('buttonPulse', e.target.checked)}
-                  style={{ width: 16, height: 16, cursor: 'pointer' }}
+                  checked={stickyMobileButton}
+                  onChange={(e) => updateVal('stickyMobileButton', e.target.checked)}
+                  style={{ width: 17, height: 17, cursor: 'pointer' }}
                 />
-                <label htmlFor="btnPulseToggle" style={{ fontSize: 13, color: '#e2e8f0', cursor: 'pointer' }}>
-                  {adminTranslate("Enable continuous pulsing animation (High Attention)")}
-                </label>
               </div>
+
+              {stickyMobileButton && (
+                <input
+                  type="text"
+                  value={stickyButtonText}
+                  onChange={(e) => updateVal('stickyButtonText', e.target.value)}
+                  placeholder="e.g. অর্ডার কনফার্ম করুন (ক্যাশ অন ডেলিভারি)"
+                  style={{ width: '100%', height: 36, padding: '0 12px', background: '#0f0c1b', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 6, color: '#fff', fontSize: 12.5 }}
+                />
+              )}
             </div>
           </div>
+          )}
 
-          {/* CARD 3: TRUST BADGES & GUARANTEE POLICY */}
-          <div className="sa-card" style={{ padding: 22, background: '#13111c' }}>
+          {/* TAB 4: TRUST BADGES & HEADINGS */}
+          {editorTab === 'trust' && (
+          <div className="sa-card" style={{ padding: 20, background: '#13111c' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 18 }}>🛡️</span>
@@ -16505,10 +16789,11 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
               </div>
             )}
           </div>
+          )}
 
-          {/* CARD 4: LANDING PAGE SPECIAL (TIMER & SCARCITY) */}
-          {scope === 'landing' && (
-            <div className="sa-card" style={{ padding: 22, background: '#13111c' }}>
+          {/* TAB 3: CONVERSION (TIMER, SCARCITY, ORDER BUMP, COUPON) */}
+          {editorTab === 'conversion' && scope === 'landing' && (
+            <div className="sa-card" style={{ padding: 20, background: '#13111c' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
                 <span style={{ fontSize: 18 }}>⏳</span>
                 <div>
@@ -16568,8 +16853,9 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
             </div>
           )}
 
-          {/* CARD 5: SECTION HEADINGS & PRIVACY NOTICE */}
-          <div className="sa-card" style={{ padding: 22, background: '#13111c' }}>
+          {/* CARD 5: SECTION HEADINGS & PRIVACY NOTICE (in Trust & Copy tab) */}
+          {editorTab === 'trust' && (
+          <div className="sa-card" style={{ padding: 20, background: '#13111c' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
               <span style={{ fontSize: 18 }}>🏷️</span>
               <div>
@@ -16669,9 +16955,11 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
               </div>
             </div>
           </div>
+          )}
 
-          {/* CARD 6: 1-CLICK ORDER BUMP OFFER */}
-          <div className="sa-card" style={{ padding: 22, background: '#13111c' }}>
+          {/* CARD 6: 1-CLICK ORDER BUMP OFFER (in Conversion tab) */}
+          {editorTab === 'conversion' && (
+          <div className="sa-card" style={{ padding: 20, background: '#13111c' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 18 }}>🎁</span>
@@ -16735,9 +17023,11 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
               </div>
             )}
           </div>
+          )}
 
-          {/* CARD 7: PROMO / COUPON BOX & MOBILE STICKY CTA */}
-          <div className="sa-card" style={{ padding: 22, background: '#13111c' }}>
+          {/* CARD 7: PROMO / COUPON BOX (in Conversion tab) */}
+          {editorTab === 'conversion' && (
+          <div className="sa-card" style={{ padding: 20, background: '#13111c' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
               <span style={{ fontSize: 18 }}>🎟️</span>
               <div>
@@ -16778,33 +17068,11 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
                   />
                 </div>
               )}
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                <div>
-                  <label style={{ fontSize: 13, color: '#e2e8f0', fontWeight: 600 }}>{adminTranslate("Mobile Sticky Order Button")}</label>
-                  <div style={{ fontSize: 11, color: '#94a3b8' }}>{adminTranslate("Fixed bottom floating order button for mobile visitors")}</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={stickyMobileButton}
-                  onChange={(e) => updateVal('stickyMobileButton', e.target.checked)}
-                  style={{ width: 17, height: 17, cursor: 'pointer' }}
-                />
-              </div>
-
-              {stickyMobileButton && (
-                <input
-                  type="text"
-                  value={stickyButtonText}
-                  onChange={(e) => updateVal('stickyButtonText', e.target.value)}
-                  placeholder="e.g. অর্ডার কনফার্ম করুন (ক্যাশ অন ডেলিভারি)"
-                  style={{ width: '100%', height: 36, padding: '0 12px', background: '#0f0c1b', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 6, color: '#fff', fontSize: 12.5 }}
-                />
-              )}
             </div>
           </div>
+          )}
 
-          {/* CARD 8: DELIVERY RATES (EXCLUSIVE TO STORE SETTINGS) */}
+          {/* CARD 8: DELIVERY RATES (ALWAYS VISIBLE QUICK REFERENCE) */}
           <div className="sa-card" style={{ padding: 20, background: '#13111c', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -16844,28 +17112,30 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
           </div>
         </div>
 
-        {/* Right Column: Live Interactive Simulation Preview */}
-        <div style={{ position: 'sticky', top: 20 }}>
-          <div className="sa-card" style={{ padding: 20, background: '#0e0c17', border: '1px solid rgba(255,255,255,0.12)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>👁️ {adminTranslate("Live Preview")}</span>
-                <span style={{ fontSize: 10.5, background: 'rgba(52, 211, 153, 0.15)', color: '#34d399', padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>
-                  CARTFLOWS LIVE
+        {/* Right Column: TRUE 1:1 Interactive Real Checkout Live Preview */}
+        <div style={{ position: 'sticky', top: 18 }}>
+          <div className="sa-card" style={{ padding: 16, background: '#0c0b14', border: '1px solid rgba(212,175,55,0.22)', boxShadow: '0 18px 46px rgba(0,0,0,0.45)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#34d399', boxShadow: '0 0 8px #34d399' }} />
+                <span style={{ fontSize: 13.5, fontWeight: 800, color: '#fff' }}>{adminTranslate("Real Checkout Live Preview")}</span>
+                <span style={{ fontSize: 10, background: 'rgba(212,175,55,0.16)', color: '#f6dc93', border: '1px solid rgba(212,175,55,0.34)', padding: '2px 7px', borderRadius: 999, fontWeight: 700 }}>
+                  {scope === 'store' ? 'LUXURY STOREFRONT' : 'LANDING FUNNEL'}
                 </span>
               </div>
-              <div style={{ display: 'flex', background: '#181427', borderRadius: 6, padding: 2 }}>
+              <div style={{ display: 'flex', background: '#161324', borderRadius: 8, padding: 3, border: '1px solid rgba(255,255,255,0.08)' }}>
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('mobile')}
                   style={{
                     border: 'none',
                     padding: '4px 10px',
-                    borderRadius: 4,
+                    borderRadius: 6,
                     fontSize: 11,
+                    fontWeight: 700,
                     cursor: 'pointer',
-                    background: previewDevice === 'mobile' ? '#8b5cf6' : 'transparent',
-                    color: previewDevice === 'mobile' ? '#fff' : '#94a3b8',
+                    background: previewDevice === 'mobile' ? '#d4af37' : 'transparent',
+                    color: previewDevice === 'mobile' ? '#0b0d16' : '#94a3b8',
                   }}
                 >
                   📱 Mobile
@@ -16876,11 +17146,12 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
                   style={{
                     border: 'none',
                     padding: '4px 10px',
-                    borderRadius: 4,
+                    borderRadius: 6,
                     fontSize: 11,
+                    fontWeight: 700,
                     cursor: 'pointer',
-                    background: previewDevice === 'desktop' ? '#8b5cf6' : 'transparent',
-                    color: previewDevice === 'desktop' ? '#fff' : '#94a3b8',
+                    background: previewDevice === 'desktop' ? '#d4af37' : 'transparent',
+                    color: previewDevice === 'desktop' ? '#0b0d16' : '#94a3b8',
                   }}
                 >
                   💻 Desktop
@@ -16888,343 +17159,394 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
               </div>
             </div>
 
-            {/* Simulated Frame */}
+            {/* Simulated Real Browser Frame */}
             <div
               style={{
-                background: '#ffffff',
+                background: scope === 'store' ? '#f3f0ec' : '#f8fafc',
                 color: '#0f172a',
-                borderRadius: 14,
+                borderRadius: 16,
                 overflow: 'hidden',
-                boxShadow: '0 12px 36px rgba(0,0,0,0.4)',
-                border: '1px solid rgba(0,0,0,0.1)',
+                boxShadow: '0 20px 50px rgba(0,0,0,0.55)',
+                border: '1px solid rgba(255,255,255,0.12)',
                 margin: '0 auto',
-                maxWidth: previewDevice === 'mobile' ? 360 : 540,
+                maxWidth: previewDevice === 'mobile' ? 375 : '100%',
                 transition: 'max-width 0.25s ease',
                 position: 'relative',
               }}
             >
-              {/* Device Header Bar */}
-              <div style={{ background: '#f8fafc', padding: '8px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11, color: '#64748b' }}>
-                <span style={{ fontWeight: 600 }}>{scope === 'store' ? 'store.com/checkout' : 'store.com/landing/order'}</span>
-                <span>🔒 SSL 256-Bit</span>
+              {/* Authentic Browser Chrome Bar */}
+              <div style={{ background: '#11131d', padding: '8px 13px', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef4444' }} />
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f59e0b' }} />
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981' }} />
+                </div>
+                <div style={{ flex: 1, maxWidth: 270, background: 'rgba(255,255,255,0.07)', borderRadius: 999, padding: '3px 10px', fontSize: 10.5, color: '#cbd5e1', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  🔒 {domainBrand.domain}{scope === 'store' ? '/checkout' : '/page/offer#order'}
+                </div>
+                <span style={{ fontSize: 9.5, fontWeight: 700, color: '#6ee7b7' }}>LIVE</span>
               </div>
 
-              {/* Offer Timer Banner if Landing */}
-              {showTimer && (
-                <div style={{ background: '#fef2f2', borderBottom: '1px solid #fecaca', padding: '8px 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, color: '#dc2626', fontSize: 12, fontWeight: 700 }}>
-                  <span>{timerHeadline}</span>
-                  <span style={{ background: '#dc2626', color: '#fff', padding: '1px 6px', borderRadius: 4, fontVariantNumeric: 'tabular-nums' }}>
-                    {timerMins}:00
-                  </span>
-                </div>
-              )}
-
-              {/* Scarcity Banner if Landing */}
-              {showScarcity && (
-                <div style={{ background: '#fffbeb', borderBottom: '1px solid #fef3c7', padding: '6px 12px', textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#b45309' }}>
-                  {scarcityText}
-                </div>
-              )}
-
-              {/* Simulated Form Body */}
-              <div style={{ padding: '18px 16px' }}>
-                <h4 style={{ margin: '0 0 14px', fontSize: 14.5, fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.4 }}>
-                  {adminTranslate(headerTitle)}
-                </h4>
-
-                {/* Section Title Billing */}
-                <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 10, paddingBottom: 4, borderBottom: '2px solid #e2e8f0' }}>
-                  {adminTranslate(sectionTitleBilling)}
-                </div>
-
-                {/* Render Fields in Grid */}
-                <div style={{ display: 'grid', gridTemplateColumns: previewDevice === 'mobile' ? '1fr' : 'repeat(2, 1fr)', gap: 10 }}>
-                  {rawFields.filter((fld) => fld.enabled).map((fld) => {
-                    const colSpan = (previewDevice === 'desktop' && fld.width === 'half') ? 'span 1' : '1 / -1';
-
-                    if (fld.id === 'district') {
-                      return (
-                        <div key={fld.id} style={{ gridColumn: colSpan }}>
-                          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                            {adminTranslate(fld.label)} {fld.required && '*'}
-                          </label>
-                          <select disabled style={{ width: '100%', height: 36, padding: '0 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12 }}>
-                            <option>{fld.placeholder || (isEn ? 'Dhaka' : 'ঢাকা (Dhaka)')}</option>
-                          </select>
-                          {fld.helper && (
-                            <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 2 }}>{adminTranslate(fld.helper)}</small>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    if (fld.id === 'thana') {
-                      return (
-                        <div key={fld.id} style={{ gridColumn: colSpan }}>
-                          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                            {adminTranslate(fld.label)} {fld.required && '*'}
-                          </label>
-                          <select disabled style={{ width: '100%', height: 36, padding: '0 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12 }}>
-                            <option>{fld.placeholder || (isEn ? 'Dhanmondi' : 'ধানমন্ডি (Dhanmondi)')}</option>
-                          </select>
-                          {fld.helper && (
-                            <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 2 }}>{adminTranslate(fld.helper)}</small>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    if (fld.id === 'district_thana') {
-                      return (
-                        <div key={fld.id} style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                          <div>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                              {isEn ? 'District' : 'জেলা (District)'} {fld.required && '*'}
-                            </label>
-                            <select disabled style={{ width: '100%', height: 36, padding: '0 6px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 11.5 }}>
-                              <option>{isEn ? 'Dhaka' : 'ঢাকা (Dhaka)'}</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                              {isEn ? 'Thana / Area' : 'থানা / এরিয়া'} {fld.required && '*'}
-                            </label>
-                            <select disabled style={{ width: '100%', height: 36, padding: '0 6px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 11.5 }}>
-                              <option>{isEn ? 'Dhanmondi' : 'ধানমন্ডি (Dhanmondi)'}</option>
-                            </select>
-                          </div>
-                          {fld.helper && (
-                            <small style={{ gridColumn: '1 / -1', fontSize: 10, color: '#64748b', marginTop: -4 }}>{adminTranslate(fld.helper)}</small>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    if (fld.type === 'select') {
-                      return (
-                        <div key={fld.id} style={{ gridColumn: colSpan }}>
-                          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                            {adminTranslate(fld.label)} {fld.required && '*'}
-                          </label>
-                          <select disabled style={{ width: '100%', height: 36, padding: '0 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12 }}>
-                            {(fld.options && fld.options.length ? fld.options : [fld.placeholder || 'Select option']).map((opt, i) => (
-                              <option key={i}>{opt}</option>
-                            ))}
-                          </select>
-                          {fld.helper && (
-                            <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 2 }}>{adminTranslate(fld.helper)}</small>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    if (fld.type === 'textarea') {
-                      return (
-                        <div key={fld.id} style={{ gridColumn: '1 / -1' }}>
-                          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                            {adminTranslate(fld.label)} {fld.required && '*'}
-                          </label>
-                          <textarea
-                            readOnly
-                            rows={2}
-                            placeholder={fld.placeholder !== undefined ? (fld.placeholder ? adminTranslate(fld.placeholder) : '') : ''}
-                            style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, resize: 'none' }}
-                          />
-                          {fld.helper && (
-                            <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 2 }}>{adminTranslate(fld.helper)}</small>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div key={fld.id} style={{ gridColumn: colSpan }}>
-                        <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                          {adminTranslate(fld.label)} {fld.required && '*'}
-                        </label>
-                        <input
-                          readOnly
-                          placeholder={fld.placeholder !== undefined ? (fld.placeholder ? adminTranslate(fld.placeholder) : '') : ''}
-                          style={{ width: '100%', height: 36, padding: '0 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12 }}
-                        />
-                        {fld.helper && (
-                          <small style={{ display: 'block', fontSize: 10, color: '#64748b', marginTop: 2 }}>{adminTranslate(fld.helper)}</small>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Section Title Products */}
-                <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 8 }}>
-                    {adminTranslate(sectionTitleProducts)}
+              {/* Scrollable Real Checkout Viewport */}
+              <div style={{ maxHeight: 'calc(100vh - 205px)', overflowY: 'auto' }}>
+                {/* Landing Offer Timer & Scarcity Banners */}
+                {showTimer && (
+                  <div style={{ background: '#fef2f2', borderBottom: '1px solid #fecaca', padding: '8px 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, color: '#dc2626', fontSize: 11.5, fontWeight: 700 }}>
+                    <span>{timerHeadline}</span>
+                    <span style={{ background: '#dc2626', color: '#fff', padding: '2px 7px', borderRadius: 4, fontVariantNumeric: 'tabular-nums' }}>
+                      {String(timerMins).padStart(2, '0')}:00
+                    </span>
                   </div>
-                  <div style={{ padding: '8px 10px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-                    <span>{adminTranslate('Smart Watch Pro (1×)')}</span>
-                    <strong>৳১,৪৫০</strong>
-                  </div>
-                </div>
-
-                {/* 1-Click Order Bump Offer Box */}
-                {showOrderBump && (
-                  <div style={{ marginTop: 12, padding: '10px 12px', background: '#fffbeb', borderRadius: 8, border: '2px dashed #f59e0b' }}>
-                    <div style={{ fontSize: 11, fontWeight: 800, color: '#b45309', marginBottom: 4 }}>
-                      {bumpHeadline}
-                    </div>
-                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
-                      <input type="checkbox" defaultChecked style={{ marginTop: 3, accentColor: '#d97706' }} />
-                      <div>
-                        <div style={{ fontSize: 12.5, fontWeight: 700, color: '#92400e' }}>
-                          {bumpTitle} (+৳{bumpPrice})
-                        </div>
-                        <div style={{ fontSize: 11, color: '#b45309', marginTop: 2 }}>
-                          {bumpDescription}
-                        </div>
-                      </div>
-                    </label>
+                )}
+                {showScarcity && (
+                  <div style={{ background: '#fffbeb', borderBottom: '1px solid #fef3c7', padding: '6px 12px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: '#b45309' }}>
+                    {scarcityText}
                   </div>
                 )}
 
-                {/* Section Title Shipping */}
-                <div style={{ marginTop: 14 }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>
-                    {adminTranslate(sectionTitleShipping)}
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <div style={{ padding: '8px 10px', borderRadius: 6, border: '2px solid #16a34a', background: '#f0fdf4', fontSize: 11.5, fontWeight: 600, color: '#166534' }}>
-                      <span>{adminTranslate('✓ Inside Dhaka')}</span>
-                      <div style={{ fontSize: 10.5, color: '#15803d' }}>৳{insideFee}</div>
+                {scope === 'store' ? (
+                  /* === REAL LUXURY STOREFRONT CHECKOUT PREVIEW === */
+                  <div style={{ padding: previewDevice === 'mobile' ? '14px 12px 18px' : '18px 16px 22px' }}>
+                    {/* Luxury Store Header */}
+                    <div style={{ textAlign: 'center', marginBottom: 14 }}>
+                      <div style={{ fontSize: 9.5, letterSpacing: '0.16em', color: '#8c7d6b', fontWeight: 700, textTransform: 'uppercase' }}>
+                        {domainBrand.name} • SECURE ORDER CHECKOUT
+                      </div>
+                      <h4 style={{ margin: '5px 0 4px', fontSize: 16.5, fontWeight: 600, color: '#1f3147', fontFamily: 'Georgia, serif', lineHeight: 1.3 }}>
+                        {adminTranslate(headerTitle)}
+                      </h4>
                     </div>
-                    <div style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, color: '#475569' }}>
-                      <span>{adminTranslate('Outside Dhaka')}</span>
-                      <div style={{ fontSize: 10.5, color: '#64748b' }}>৳{outsideFee}</div>
-                    </div>
-                  </div>
-                </div>
 
-                {/* Coupon Box Preview */}
-                {showCoupon && (
-                  <div style={{ marginTop: 12, display: 'flex', gap: 6 }}>
-                    <input
-                      disabled
-                      placeholder={couponPlaceholder}
-                      style={{ flex: 1, height: 34, padding: '0 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 11.5 }}
-                    />
+                    {/* 2-Column on Desktop / 1-Column on Mobile */}
+                    <div style={{ display: 'grid', gridTemplateColumns: previewDevice === 'desktop' ? '1.15fr 0.85fr' : '1fr', gap: 14, alignItems: 'start' }}>
+                      {/* Left: Luxury Ivory Form Box */}
+                      <div style={{ background: '#FAF8F5', border: '1px solid rgba(180, 150, 100, 0.45)', borderRadius: 4, padding: 14, boxShadow: '0 4px 16px rgba(0,0,0,0.03)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, paddingBottom: 8, borderBottom: '1px solid rgba(180,150,100,0.28)' }}>
+                          <span style={{ width: 22, height: 22, borderRadius: '50%', background: '#1f3147', color: '#f6dc93', fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>1</span>
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1f3147' }}>{adminTranslate(sectionTitleBilling)}</span>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: previewDevice === 'mobile' ? '1fr' : 'repeat(2, 1fr)', gap: 10 }}>
+                          {rawFields.filter((fld) => fld.enabled).map((fld) => renderPreviewField(fld, true))}
+                        </div>
+
+                        {/* Interactive Delivery Zone Selector */}
+                        <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid rgba(180,150,100,0.24)' }}>
+                          <div style={{ fontSize: 12, fontWeight: 700, color: '#1f3147', marginBottom: 7 }}>
+                            {adminTranslate(sectionTitleShipping)}
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewZone('inside')}
+                              style={{
+                                padding: '9px 10px',
+                                borderRadius: 4,
+                                textAlign: 'left',
+                                cursor: 'pointer',
+                                border: previewZone === 'inside' ? '1.5px solid #1f3147' : '1px solid rgba(180,150,100,0.4)',
+                                background: previewZone === 'inside' ? '#1f3147' : '#fff',
+                                color: previewZone === 'inside' ? '#FAF8F5' : '#1f3147',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 700 }}>
+                                <span>{adminTranslate('Inside Dhaka')}</span>
+                                <span style={{ color: previewZone === 'inside' ? '#f6dc93' : '#1f3147' }}>৳{insideFee}</span>
+                              </div>
+                              <div style={{ fontSize: 9.5, opacity: 0.78, marginTop: 2 }}>24–48 Hours</div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewZone('outside')}
+                              style={{
+                                padding: '9px 10px',
+                                borderRadius: 4,
+                                textAlign: 'left',
+                                cursor: 'pointer',
+                                border: previewZone === 'outside' ? '1.5px solid #1f3147' : '1px solid rgba(180,150,100,0.4)',
+                                background: previewZone === 'outside' ? '#1f3147' : '#fff',
+                                color: previewZone === 'outside' ? '#FAF8F5' : '#1f3147',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 700 }}>
+                                <span>{adminTranslate('Outside Dhaka')}</span>
+                                <span style={{ color: previewZone === 'outside' ? '#f6dc93' : '#1f3147' }}>৳{outsideFee}</span>
+                              </div>
+                              <div style={{ fontSize: 9.5, opacity: 0.78, marginTop: 2 }}>64 Districts</div>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right: Luxury Order Summary Box */}
+                      <div style={{ background: '#FAF8F5', border: '1px solid rgba(180, 150, 100, 0.45)', borderRadius: 4, padding: 14, boxShadow: '0 4px 16px rgba(0,0,0,0.03)' }}>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#1f3147', marginBottom: 10, paddingBottom: 7, borderBottom: '1px solid rgba(180,150,100,0.28)' }}>
+                          {adminTranslate(sectionTitleProducts)} (1)
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 10px', background: '#fff', border: '1px solid rgba(180,150,100,0.25)', borderRadius: 4, fontSize: 11.5, marginBottom: 10 }}>
+                          <span style={{ fontWeight: 600, color: '#1f3147' }}>Signature Product × 1</span>
+                          <strong style={{ color: '#1f3147' }}>৳{previewBasePrice.toLocaleString()}</strong>
+                        </div>
+
+                        {showCoupon && (
+                          <div style={{ display: 'flex', gap: 5, marginBottom: 10 }}>
+                            <input
+                              disabled
+                              placeholder={couponPlaceholder}
+                              style={{ flex: 1, height: 33, padding: '0 9px', borderRadius: 4, border: '1px solid rgba(180,150,100,0.4)', background: '#fff', fontSize: 11 }}
+                            />
+                            <button type="button" disabled style={{ padding: '0 10px', height: 33, borderRadius: 4, border: 'none', background: '#1f3147', color: '#f6dc93', fontSize: 10.5, fontWeight: 700 }}>
+                              {couponBtnText}
+                            </button>
+                          </div>
+                        )}
+
+                        {showOrderBump && (
+                          <div style={{ marginBottom: 10, padding: '9px 10px', background: '#fffbeb', borderRadius: 6, border: '1.5px dashed #f59e0b' }}>
+                            <div style={{ fontSize: 10.5, fontWeight: 800, color: '#b45309', marginBottom: 4 }}>{bumpHeadline}</div>
+                            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 7, cursor: 'pointer' }}>
+                              <input type="checkbox" checked={previewBumpChecked} onChange={(e) => setPreviewBumpChecked(e.target.checked)} style={{ marginTop: 2, accentColor: '#d97706' }} />
+                              <div>
+                                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#92400e' }}>{bumpTitle} (+৳{bumpPrice})</div>
+                                <div style={{ fontSize: 10, color: '#b45309', marginTop: 1 }}>{bumpDescription}</div>
+                              </div>
+                            </label>
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: '#475569', padding: '8px 0', borderTop: '1px solid rgba(180,150,100,0.22)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span>Subtotal</span><span>৳{previewBasePrice.toLocaleString()}</span>
+                          </div>
+                          {previewBumpAmt > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#b45309', fontWeight: 600 }}>
+                              <span>Add-on Offer</span><span>+৳{previewBumpAmt}</span>
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span>Delivery ({previewZone === 'inside' ? 'Dhaka' : 'Outside'})</span><span>৳{previewShipping}</span>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 6, marginTop: 2, borderTop: '1px solid rgba(180,150,100,0.35)', fontSize: 13.5, fontWeight: 800, color: '#1f3147' }}>
+                            <span>Total Payable</span><span>৳{previewGrandTotal.toLocaleString()}</span>
+                          </div>
+                        </div>
+
+                        <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 4, background: '#fff', border: '1px solid rgba(180,150,100,0.3)', fontSize: 10.5, color: '#334155' }}>
+                          <strong>💵 {adminTranslate(paymentTitle)}</strong> — {adminTranslate(paymentDescription)}
+                        </div>
+
+                        {showPrivacyNotice && (
+                          <div style={{ marginTop: 7, textAlign: 'center', fontSize: 10, color: '#64748b' }}>
+                            {adminTranslate(privacyDisclaimer)}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          style={{
+                            width: '100%',
+                            marginTop: 10,
+                            padding: '12px 14px',
+                            borderRadius: 6,
+                            border: 'none',
+                            background: btnColor,
+                            color: btnTextColor,
+                            fontWeight: 800,
+                            fontSize: 13,
+                            cursor: 'pointer',
+                            boxShadow: '0 6px 20px ' + btnColor + '55',
+                            animation: btnPulse ? 'saPulsePreview 1.8s infinite' : 'none',
+                          }}
+                        >
+                          <span>{adminTranslate(btnText)} · ৳{previewGrandTotal.toLocaleString()}</span>
+                          {btnSub && <span style={{ display: 'block', fontSize: 10, opacity: 0.9, fontWeight: 500, marginTop: 2 }}>{adminTranslate(btnSub)}</span>}
+                        </button>
+
+                        {showBadges && (
+                          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 10.5, color: '#524b43' }}>
+                            {[badge1, badge2, badge3, badge4].filter(Boolean).map((b, i) => (
+                              <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                <span style={{ color: '#16a34a', fontWeight: 800 }}>✓</span>
+                                <span>{adminTranslate(b)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  /* === REAL HIGH-CONVERTING LANDING PAGE FUNNEL PREVIEW === */
+                  <div style={{ padding: '16px 14px 20px', maxWidth: 480, margin: '0 auto' }}>
+                    <h4 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 800, color: '#0f172a', textAlign: 'center', lineHeight: 1.35 }}>
+                      {adminTranslate(headerTitle)}
+                    </h4>
+
+                    {/* Package Selector Card */}
+                    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1e293b', marginBottom: 8 }}>
+                        {adminTranslate(sectionTitleProducts)}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                        {[1, 2].map((q) => (
+                          <div
+                            key={q}
+                            onClick={() => setPreviewPkgQty(q)}
+                            style={{
+                              padding: '9px 11px',
+                              borderRadius: 9,
+                              border: previewPkgQty === q ? `2px solid ${btnColor}` : '1.5px solid #e2e8f0',
+                              background: previewPkgQty === q ? '#fff5f5' : '#fff',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              cursor: 'pointer',
+                              fontSize: 12,
+                            }}
+                          >
+                            <span style={{ fontWeight: 700, color: '#0f172a' }}>
+                              <input type="radio" checked={previewPkgQty === q} readOnly style={{ marginRight: 7, accentColor: btnColor }} />
+                              {q === 1 ? '১ পিস সিঙ্গেল প্যাক' : '২ পিস কম্বো অফার (Popular)'}
+                            </span>
+                            <strong style={{ color: btnColor }}>৳{(1450 * q).toLocaleString()}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Billing Card */}
+                    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1e293b', marginBottom: 10, paddingBottom: 5, borderBottom: '1px solid #e2e8f0' }}>
+                        {adminTranslate(sectionTitleBilling)}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: previewDevice === 'mobile' ? '1fr' : 'repeat(2, 1fr)', gap: 10 }}>
+                        {rawFields.filter((fld) => fld.enabled).map((fld) => renderPreviewField(fld, false))}
+                      </div>
+                    </div>
+
+                    {/* Shipping Zone Card */}
+                    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1e293b', marginBottom: 8 }}>
+                        {adminTranslate(sectionTitleShipping)}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                        <div
+                          onClick={() => setPreviewZone('inside')}
+                          style={{ padding: '9px 12px', borderRadius: 9, border: previewZone === 'inside' ? `2px solid ${btnColor}` : '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', fontSize: 12 }}
+                        >
+                          <span style={{ fontWeight: 700 }}><input type="radio" checked={previewZone === 'inside'} readOnly style={{ marginRight: 7, accentColor: btnColor }} />ঢাকার ভেতরে (Inside Dhaka)</span>
+                          <strong style={{ color: btnColor }}>৳{insideFee}</strong>
+                        </div>
+                        <div
+                          onClick={() => setPreviewZone('outside')}
+                          style={{ padding: '9px 12px', borderRadius: 9, border: previewZone === 'outside' ? `2px solid ${btnColor}` : '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', fontSize: 12 }}
+                        >
+                          <span style={{ fontWeight: 700 }}><input type="radio" checked={previewZone === 'outside'} readOnly style={{ marginRight: 7, accentColor: btnColor }} />ঢাকার বাইরে (Outside Dhaka)</span>
+                          <strong style={{ color: btnColor }}>৳{outsideFee}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Order Summary + Bump + Coupon + CTA */}
+                    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 12 }}>
+                      {showCoupon && (
+                        <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                          <input disabled placeholder={couponPlaceholder} style={{ flex: 1, height: 34, padding: '0 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 11.5 }} />
+                          <button type="button" disabled style={{ padding: '0 12px', height: 34, borderRadius: 7, border: 'none', background: '#1e293b', color: '#fff', fontSize: 11, fontWeight: 700 }}>{couponBtnText}</button>
+                        </div>
+                      )}
+
+                      {showOrderBump && (
+                        <div style={{ marginBottom: 10, padding: '10px 11px', background: '#fffbeb', borderRadius: 9, border: '2px dashed #f59e0b' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: '#b45309', marginBottom: 4 }}>{bumpHeadline}</div>
+                          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+                            <input type="checkbox" checked={previewBumpChecked} onChange={(e) => setPreviewBumpChecked(e.target.checked)} style={{ marginTop: 2, accentColor: '#d97706' }} />
+                            <div>
+                              <div style={{ fontSize: 12, fontWeight: 700, color: '#92400e' }}>{bumpTitle} (+৳{bumpPrice})</div>
+                              <div style={{ fontSize: 10.5, color: '#b45309', marginTop: 1 }}>{bumpDescription}</div>
+                            </div>
+                          </label>
+                        </div>
+                      )}
+
+                      <div style={{ padding: '9px 11px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', marginBottom: 10 }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>💵 {adminTranslate(paymentTitle)}</div>
+                        <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 2 }}>{adminTranslate(paymentDescription)}</div>
+                      </div>
+
+                      {showPrivacyNotice && (
+                        <div style={{ fontSize: 10.5, color: '#64748b', textAlign: 'center', marginBottom: 10 }}>{adminTranslate(privacyDisclaimer)}</div>
+                      )}
+
+                      <button
+                        type="button"
+                        style={{
+                          width: '100%',
+                          padding: '13px 16px',
+                          borderRadius: 10,
+                          border: 'none',
+                          background: btnColor,
+                          color: btnTextColor,
+                          fontWeight: 800,
+                          fontSize: 14,
+                          cursor: 'pointer',
+                          boxShadow: '0 6px 20px ' + btnColor + '55',
+                          animation: btnPulse ? 'saPulsePreview 1.8s infinite' : 'none',
+                        }}
+                      >
+                        <span>{adminTranslate(btnText)} · ৳{previewGrandTotal.toLocaleString()}</span>
+                        {btnSub && <span style={{ display: 'block', fontSize: 10.5, opacity: 0.9, fontWeight: 500, marginTop: 2 }}>{adminTranslate(btnSub)}</span>}
+                      </button>
+
+                      {showBadges && (
+                        <div style={{ marginTop: 11, padding: '9px 11px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                          {[badge1, badge2, badge3, badge4].filter(Boolean).map((b, i) => (
+                            <div key={i} style={{ fontSize: 11, color: '#334155', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
+                              <span style={{ color: '#16a34a', fontWeight: 800 }}>✓</span>
+                              <span>{adminTranslate(b)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Mobile Sticky Order Bar Simulation */}
+                {previewDevice === 'mobile' && stickyMobileButton && (
+                  <div style={{ position: 'sticky', bottom: 0, left: 0, right: 0, padding: '10px 14px', background: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(8px)', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, boxShadow: '0 -6px 18px rgba(0,0,0,0.08)' }}>
+                    <div>
+                      <div style={{ fontSize: 10, color: '#64748b' }}>{adminTranslate('Total')}</div>
+                      <strong style={{ fontSize: 13.5, color: '#0f172a' }}>৳{previewGrandTotal.toLocaleString()}</strong>
+                    </div>
                     <button
                       type="button"
-                      disabled
-                      style={{ padding: '0 12px', height: 34, borderRadius: 6, border: 'none', background: '#334155', color: '#fff', fontSize: 11, fontWeight: 700 }}
+                      style={{
+                        flex: 1,
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        border: 'none',
+                        background: btnColor,
+                        color: btnTextColor,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
                     >
-                      {couponBtnText}
+                      {stickyButtonText}
                     </button>
                   </div>
                 )}
-
-                {/* Payment Option */}
-                <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #cbd5e1' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: '#1e293b' }}>
-                    <span>💵</span>
-                    <span>{adminTranslate(paymentTitle)}</span>
-                  </div>
-                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 3 }}>
-                    {adminTranslate(paymentDescription)}
-                  </div>
-                </div>
-
-                {/* Styled Live CTA Button */}
-                <div style={{ marginTop: 14 }}>
-                  <button
-                    type="button"
-                    style={{
-                      width: '100%',
-                      padding: '13px 16px',
-                      borderRadius: 8,
-                      border: 'none',
-                      background: btnColor,
-                      color: btnTextColor,
-                      fontWeight: 700,
-                      fontSize: 14.5,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 2,
-                      boxShadow: '0 6px 20px ' + btnColor + '55',
-                      animation: btnPulse ? 'saPulsePreview 1.8s infinite' : 'none',
-                      transition: 'all 0.2s',
-                    }}
-                  >
-                    <span>{adminTranslate(btnText)} · ৳{1450 + insideFee + (showOrderBump ? Number(bumpPrice) : 0)}</span>
-                    {btnSub && <span style={{ fontSize: 10.5, opacity: 0.9, fontWeight: 500 }}>{adminTranslate(btnSub)}</span>}
-                  </button>
-                </div>
-
-                {/* Privacy Notice */}
-                {showPrivacyNotice && (
-                  <div style={{ marginTop: 10, textAlign: 'center', fontSize: 11, color: '#64748b', lineHeight: 1.4 }}>
-                    {adminTranslate(privacyDisclaimer)}
-                  </div>
-                )}
-
-                {/* Trust Badges */}
-                {showBadges && (
-                  <div style={{ marginTop: 12, padding: '10px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ fontSize: 11, color: '#166534', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                      <span>✓</span>
-                      <span>{adminTranslate(badge1)}</span>
-                    </div>
-                    <div style={{ fontSize: 11, color: '#0369a1', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                      <span>✓</span>
-                      <span>{adminTranslate(badge2)}</span>
-                    </div>
-                    <div style={{ fontSize: 11, color: '#475569', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span>✓</span>
-                      <span>{adminTranslate(badge3)}</span>
-                    </div>
-                    <div style={{ fontSize: 11, color: '#6d28d9', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span>✓</span>
-                      <span>{adminTranslate(badge4)}</span>
-                    </div>
-                  </div>
-                )}
               </div>
-
-              {/* Mobile Sticky Order Bar Simulation */}
-              {previewDevice === 'mobile' && stickyMobileButton && (
-                <div style={{ position: 'sticky', bottom: 0, left: 0, right: 0, padding: '10px 14px', background: 'rgba(255, 255, 255, 0.95)', backdropFilter: 'blur(6px)', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, boxShadow: '0 -4px 12px rgba(0,0,0,0.08)' }}>
-                  <div>
-                    <div style={{ fontSize: 10, color: '#64748b' }}>{adminTranslate('Total')}</div>
-                    <strong style={{ fontSize: 13, color: '#0f172a' }}>৳{1450 + insideFee + (showOrderBump ? Number(bumpPrice) : 0)}</strong>
-                  </div>
-                  <button
-                    type="button"
-                    style={{
-                      flex: 1,
-                      padding: '9px 12px',
-                      borderRadius: 6,
-                      border: 'none',
-                      background: btnColor,
-                      color: btnTextColor,
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {stickyButtonText}
-                  </button>
-                </div>
-              )}
             </div>
 
             <style>{`
               @keyframes saPulsePreview {
                 0%, 100% { transform: scale(1); }
-                50% { transform: scale(1.025); box-shadow: 0 10px 28px rgba(0,0,0,0.25); }
+                50% { transform: scale(1.022); box-shadow: 0 10px 28px rgba(0,0,0,0.25); }
               }
             `}</style>
           </div>
