@@ -5460,15 +5460,22 @@ select.field:disabled{opacity:.5;cursor:not-allowed}
   border-radius: 13px 13px 0 0 !important;
   position: relative !important;
   overflow: hidden !important;
-  padding: 14px 12px 6px !important;
+  padding: 4px !important;
   border-bottom: 1px solid rgba(180, 142, 76, 0.14) !important;
 }
 .product-card .pc-image {
-  border-radius: 6px !important;
+  border-radius: 10px !important;
+  transform: scale(1) !important;
   transition: transform 0.4s ease !important;
 }
+.product-card .pc-image.pc-image-secondary {
+  top: 4px !important;
+  left: 4px !important;
+  width: calc(100% - 8px) !important;
+  height: calc(100% - 8px) !important;
+}
 .product-card:hover .pc-image {
-  transform: scale(1.04) !important;
+  transform: scale(1.03) !important;
 }
 .product-card .pc-badge-save {
   border-radius: 20px !important;
