@@ -8,12 +8,16 @@
     "dev": "node --watch index.js"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "@whiskeysockets/baileys": "^7.0.0-rc14",
     "cors": "^2.8.5",
     "express": "^4.19.2",
+    "mailparser": "^3.15.0",
+    "node-edge-tts": "^1.2.12",
     "nodemailer": "^6.9.14",
     "pino": "^10.4.0",
     "qrcode": "^1.5.4",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "ws": "^8.18.0"
   }
 }

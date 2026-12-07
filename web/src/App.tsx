@@ -1328,6 +1328,24 @@ function SmartWhatsAppChat() {
           });
           setAiOrderEditing(false);
           setAiOrderSavedMsg('');
+        } else if (payload.kind === 'advance_payment' && payload.advance) {
+          if (payload.order) {
+            setAiOrderCard(payload.order);
+            setAiOrderDraft({
+              name: String(payload.order.customerName || ''),
+              phone: String(payload.order.customerPhone || ''),
+              address: String(payload.order.address || '')
+            });
+            setAiOrderEditing(false);
+            setAiOrderSavedMsg('');
+          }
+          import('./advanceDialog').then(({ openAdvancePaymentDialog }) => {
+            openAdvancePaymentDialog(payload.advance).then((res) => {
+              if (res?.verified) {
+                setAiOrderSavedMsg(isBn ? '✅ অগ্রিম পেমেন্ট ভেরিফাই হয়েছে!' : '✅ Advance payment verified!');
+              }
+            }).catch(() => {});
+          }).catch(() => {});
         }
       },
       onTransfer: () => {

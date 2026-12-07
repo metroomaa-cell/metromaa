@@ -4376,21 +4376,31 @@ Return strictly valid JSON with this exact structure:
   "suggestedAction": "1 concise sentence recommending what staff should do next"
 }`;
 
-    const resp = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: [
-        prompt,
-        {
-          inlineData: {
-            mimeType,
-            data: audioBuf.toString('base64')
+    let resp = null;
+    let lastAuditErr = null;
+    for (const auditModel of ['gemini-3.8-flash', 'gemini-3.5-flash-lite']) {
+      try {
+        resp = await ai.models.generateContent({
+          model: auditModel,
+          contents: [
+            prompt,
+            {
+              inlineData: {
+                mimeType,
+                data: audioBuf.toString('base64')
+              }
+            }
+          ],
+          config: {
+            responseMimeType: 'application/json'
           }
-        }
-      ],
-      config: {
-        responseMimeType: 'application/json'
+        });
+        break;
+      } catch (e) {
+        lastAuditErr = e;
       }
-    });
+    }
+    if (!resp) throw lastAuditErr || new Error('Gemini call audio analysis failed');
 
     const parsed = JSON.parse(resp.text || '{}');
     const aiAuditObj = {
@@ -9303,7 +9313,6 @@ export const CURRENT_GEMINI_FLASH_MODELS = [
   'gemini-3.6-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
 ];
 
 export async function verifyGeminiApiKeyLive(rawKey) {
@@ -9323,13 +9332,13 @@ export async function verifyGeminiApiKeyLive(rawKey) {
     if (listResp.ok) {
       const data = await listResp.json().catch(() => ({}));
       const models = Array.isArray(data?.models) ? data.models.map(m => (m?.name || '').replace(/^models\//, '')) : [];
-      const matched = models.find(m => m === 'gemini-2.5-flash' || m === 'gemini-3.8-flash' || m === 'gemini-3.7-flash') || 'gemini-2.5-flash';
+      const matched = models.find(m => m === 'gemini-3.8-flash' || m === 'gemini-3.7-flash' || m === 'gemini-3.6-flash' || m === 'gemini-3.5-flash') || 'gemini-3.8-flash';
       return { ok: true, model: matched, availableModels: models.length ? models : CURRENT_GEMINI_FLASH_MODELS };
     }
 
     if (listResp.status === 429) {
       // HTTP 429 proves Google accepted and authenticated the API Key!
-      return { ok: true, model: 'gemini-2.5-flash', quotaNote: true, availableModels: CURRENT_GEMINI_FLASH_MODELS };
+      return { ok: true, model: 'gemini-3.8-flash', quotaNote: true, availableModels: CURRENT_GEMINI_FLASH_MODELS };
     }
 
     const errJson = await listResp.json().catch(() => ({}));
@@ -9345,7 +9354,7 @@ export async function verifyGeminiApiKeyLive(rawKey) {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ping' }] }], generationConfig: { maxOutputTokens: 5 } }),
@@ -9354,7 +9363,7 @@ export async function verifyGeminiApiKeyLive(rawKey) {
     clearTimeout(timer);
 
     if (r.ok || r.status === 429) {
-      return { ok: true, model: 'gemini-2.5-flash', availableModels: CURRENT_GEMINI_FLASH_MODELS };
+      return { ok: true, model: 'gemini-3.8-flash', availableModels: CURRENT_GEMINI_FLASH_MODELS };
     }
     const errJson = await r.json().catch(() => ({}));
     const msg = errJson?.error?.message || '';
@@ -9375,10 +9384,12 @@ export function getUnifiedSaikaControlConfig() {
   const rawPref = sc.preferredModel || '';
   const retiredPrefs = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash'];
   const effectiveModel = rawPref && !retiredPrefs.includes(rawPref) ? rawPref : 'gemini-3.8-flash';
+  const allowedLiveModels = ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking'];
+  const effectiveLiveModel = allowedLiveModels.includes(sc.liveVoiceModel) ? sc.liveVoiceModel : 'gemini-3.8-live';
   return {
     assistantName: sc.assistantName || 'Saika (সাইকা)',
     preferredModel: effectiveModel,
-    liveVoiceModel: sc.liveVoiceModel || 'gemini-3.8-live',
+    liveVoiceModel: effectiveLiveModel,
     liveVoiceName: ['Aoede', 'Leda', 'Kore', 'Zephyr', 'Puck'].includes(sc.liveVoiceName) ? sc.liveVoiceName : 'Leda',
     ttsVoiceName: sc.ttsVoiceName || 'bn-BD-NabanitaNeural',
     showFloatingOrb: sc.showFloatingOrb !== false,
@@ -11624,24 +11635,27 @@ function executeAiCallTool(name, args, session) {
       }
     };
     // Auto-send WhatsApp Order Receipt + Usage Guide via connected Business WhatsApp (non-blocking)
-    try {
-      const sfTrain = getSaikaStorefrontTraining();
-      if (sfTrain.autoWhatsappAfterVoiceOrder !== false) {
-        const brandObj = resolveStoreBrand();
-        const sName = getSettings()?.storeName || brandObj.name;
-        const firstProd = (getCatalog()?.products || []).find((p) => String(p.id) === String(orderItems[0]?.id));
-        const kb = getCachedProductKnowledge(firstProd);
-        const itemsText = orderItems.map((i) => `• ${i.name} × ${i.qty} — ৳${i.subtotal}`).join('\n');
-        const routineParts = [];
-        if (kb?.howToUse) routineParts.push(`📖 *ব্যবহারের নিয়ম:* ${kb.howToUse}`);
-        if (kb?.resultsTimeline) routineParts.push(`⏳ *রেজাল্ট টাইমলাইন:* ${kb.resultsTimeline}`);
-        if (kb?.layeringGuide) routineParts.push(`✨ *কম্বিনেশন টিপস:* ${kb.layeringGuide}`);
-        if (kb?.safetyNotes) routineParts.push(`⚠️ *সতর্কতা:* ${kb.safetyNotes}`);
-        const usageLine = routineParts.length ? `\n\n${routineParts.join('\n')}` : '';
-        const waMsg = `আসসালামু আলাইকুম ${cName}! 🌸\n*${sName}*-এ আপনার ভয়েস কল অর্ডারটি সফলভাবে গৃহীত হয়েছে।\n\n🧾 *অর্ডার আইডি:* #${created.id}\n📦 *পণ্যসমূহ:*\n${itemsText}\n🚚 *ডেলিভারি চার্জ:* ৳${delivery}\n💰 *সর্বমোট (ক্যাশ অন ডেলিভারি):* ৳${total}\n📍 *ঠিকানা:* ${cAddr}${usageLine}\n\nআমাদের টিম দ্রুত আপনার পার্সেলটি পাঠিয়ে দেবে। যেকোনো প্রয়োজনে এই নম্বরে রিপ্লাই দিন!`;
-        sendBaileysMessage(cPhone, waMsg, created.id, 'ai_voice_order_confirm').catch(() => {});
-      }
-    } catch (_) {}
+    if (!session?._deferVoiceOrderWa) {
+      try {
+        const sfTrain = getSaikaStorefrontTraining();
+        if (sfTrain.autoWhatsappAfterVoiceOrder !== false) {
+          const brandObj = resolveStoreBrand();
+          const sName = getSettings()?.storeName || brandObj.name;
+          const firstProd = (getCatalog()?.products || []).find((p) => String(p.id) === String(orderItems[0]?.id));
+          const kb = getCachedProductKnowledge(firstProd);
+          const itemsText = orderItems.map((i) => `• ${i.name} × ${i.qty} — ৳${i.subtotal}`).join('\n');
+          const routineParts = [];
+          if (kb?.howToUse) routineParts.push(`📖 *ব্যবহারের নিয়ম:* ${kb.howToUse}`);
+          if (kb?.resultsTimeline) routineParts.push(`⏳ *রেজাল্ট টাইমলাইন:* ${kb.resultsTimeline}`);
+          if (kb?.layeringGuide) routineParts.push(`✨ *কম্বিনেশন টিপস:* ${kb.layeringGuide}`);
+          if (kb?.safetyNotes) routineParts.push(`⚠️ *সতর্কতা:* ${kb.safetyNotes}`);
+          const usageLine = routineParts.length ? `\n\n${routineParts.join('\n')}` : '';
+          const waMsg = `আসসালামু আলাইকুম ${cName}! 🌸\n*${sName}*-এ আপনার ভয়েস কল অর্ডারটি সফলভাবে গৃহীত হয়েছে।\n\n🧾 *অর্ডার আইডি:* #${created.id}\n📦 *পণ্যসমূহ:*\n${itemsText}\n🚚 *ডেলিভারি চার্জ:* ৳${delivery}\n💰 *সর্বমোট (ক্যাশ অন ডেলিভারি):* ৳${total}\n📍 *ঠিকানা:* ${cAddr}${usageLine}\n\nআমাদের টিম দ্রুত আপনার পার্সেলটি পাঠিয়ে দেবে। যেকোনো প্রয়োজনে এই নম্বরে রিপ্লাই দিন!`;
+          sendBaileysMessage(cPhone, waMsg, created.id, 'ai_voice_order_confirm').catch(() => {});
+          session.postCallWaSent = true;
+        }
+      } catch (_) {}
+    }
     actions.push({ tool: 'create_new_order', orderId: created.id, itemCount: orderItems.length, delivery, total });
     return {
       result: {
@@ -12475,6 +12489,140 @@ async function executeAiCallToolAsync(name, args, session) {
       actions
     };
   }
+  if (name === 'create_new_order') {
+    session._deferVoiceOrderWa = true;
+    let syncOut;
+    try {
+      syncOut = executeAiCallTool(name, args, session);
+    } finally {
+      delete session._deferVoiceOrderWa;
+    }
+    if (syncOut?.result?.ok && syncOut.result.orderCreated && syncOut.result.orderId && !syncOut.result.duplicatePrevented) {
+      const orderId = syncOut.result.orderId;
+      const cPhone = session.customerPhone || '';
+      const cName = session.customerName || 'Customer';
+      const cAddr = session.customerAddress || '';
+      const orderItems = Array.isArray(syncOut.result.items) ? syncOut.result.items : [];
+      const delivery = Number(syncOut.result.delivery || 0);
+      const total = Number(syncOut.result.total || 0);
+      const area = syncOut.result.area || 'outside';
+
+      const advDecision = await evaluateAdvancePolicy({
+        phone: cPhone,
+        area,
+        deliveryFee: delivery,
+        total,
+        settings: getSettings() || {}
+      }).catch(() => null);
+
+      const brandObj = resolveStoreBrand();
+      const sName = getSettings()?.storeName || brandObj.name;
+      const sfTrain = getSaikaStorefrontTraining();
+
+      if (advDecision?.blocked) {
+        updateOrder(orderId, {
+          status: 'hold',
+          adminNote: 'Smart Advance Guard: High-risk voice order placed on hold for staff review'
+        });
+        session.pendingVisual = null;
+        session.finalOutcome = 'hold';
+        syncOut.result.status = 'hold';
+        syncOut.result.advanceBlocked = true;
+        syncOut.result.message = `Order ${orderId} was placed on hold for manual verification by our support team. Politely tell the customer in Bengali that their order request #${orderId} has been noted and our team will call them back shortly to verify and confirm. Never accuse or blame the customer.`;
+        return syncOut;
+      }
+
+      if (advDecision?.required && Number(advDecision.amount || 0) > 0) {
+        const advAmount = Number(advDecision.amount || 0);
+        const codDue = Math.max(0, Number(advDecision.codDue ?? (total - advAmount)));
+        const advPayload = {
+          required: true,
+          tier: advDecision.tier,
+          amount: advAmount,
+          paidAmount: 0,
+          courierRate: advDecision.courierRate,
+          totalParcels: advDecision.totalParcels,
+          localDelivered: advDecision.localDelivered,
+          localCancelled: advDecision.localCancelled,
+          reason: advDecision.reason,
+          status: 'awaiting',
+          method: '',
+          trxId: '',
+          senderPhone: '',
+          verifiedAt: '',
+          verifiedBy: ''
+        };
+        updateOrder(orderId, {
+          status: 'awaiting_advance',
+          codDue,
+          advance: advPayload
+        });
+        session.finalOutcome = 'awaiting_advance';
+        const prevOrderCard = session.pendingVisual?.order || {
+          id: orderId,
+          sessionId: session.sessionId,
+          customerName: cName,
+          customerPhone: cPhone,
+          address: cAddr,
+          area,
+          items: orderItems.map((i) => ({ name: i.name, qty: i.qty, price: i.price })),
+          delivery,
+          total
+        };
+        session.pendingVisual = {
+          kind: 'advance_payment',
+          order: { ...prevOrderCard, status: 'awaiting_advance', advanceAmount: advAmount, codDue },
+          advance: {
+            orderId,
+            total,
+            advanceAmount: advAmount,
+            codDue,
+            tier: advDecision.tier,
+            customerPhone: cPhone,
+            paymentMethods: advDecision.paymentMethods || [],
+            noteBn: advDecision.noteBn || '',
+            noteEn: advDecision.noteEn || ''
+          }
+        };
+        syncOut.result.status = 'awaiting_advance';
+        syncOut.result.advanceRequired = true;
+        syncOut.result.advanceAmount = advAmount;
+        syncOut.result.codDue = codDue;
+        syncOut.result.paymentMethods = advDecision.paymentMethods || [];
+        syncOut.result.message = `Order ${orderId} is saved and awaiting a small ${advAmount} BDT advance payment to confirm dispatch (remaining ${codDue} BDT will be Cash on Delivery). The bKash/Nagad advance payment dialog is now open on the customer's screen! Politely and respectfully explain in Bengali (never mention fraud or low delivery rate) that to confirm dispatch, only ${advAmount} taka advance via bKash/Nagad is needed on the payment box shown on their screen, and the remaining ${codDue} taka is Cash on Delivery.`;
+
+        if (sfTrain.autoWhatsappAfterVoiceOrder !== false) {
+          try {
+            const pmLines = (advDecision.paymentMethods || []).map((pm) => `• *${pm.labelBn || pm.label}:* ${pm.number} (${pm.accountType || 'Personal'})`).join('\n');
+            const itemsText = orderItems.map((i) => `• ${i.name} × ${i.qty} — ৳${i.subtotal}`).join('\n');
+            const waMsg = `আসসালামু আলাইকুম ${cName}! 🌸\n*${sName}*-এ আপনার ভয়েস কল অর্ডারটি সংরক্ষিত হয়েছে।\n\n🧾 *অর্ডার আইডি:* #${orderId}\n📦 *পণ্যসমূহ:*\n${itemsText}\n💰 *মোট বিল:* ৳${total}\n💳 *কনফার্মেশন অগ্রিম:* ৳${advAmount}\n🚚 *বাকি ক্যাশ অন ডেলিভারি:* ৳${codDue}\n${pmLines ? `\n📲 *পেমেন্ট নম্বর:*\n${pmLines}\n` : ''}\nঅগ্রিম ৳${advAmount} সেন্ড মানি করে TrxID-টি এখানে রিপ্লাই দিন বা স্ক্রিনের বক্সে সাবমিট করুন — সাথে সাথেই আপনার পার্সেল কনফার্ম হয়ে যাবে!`;
+            sendBaileysMessage(cPhone, waMsg, orderId, 'ai_voice_order_advance').catch(() => {});
+            session.postCallWaSent = true;
+          } catch (_) {}
+        }
+        return syncOut;
+      }
+
+      // Safe / ৳0 advance COD order -> send normal WhatsApp Order Receipt + Usage Guide
+      if (sfTrain.autoWhatsappAfterVoiceOrder !== false) {
+        try {
+          const firstProd = (getCatalog()?.products || []).find((p) => String(p.id) === String(orderItems[0]?.id));
+          const kb = getCachedProductKnowledge(firstProd);
+          const itemsText = orderItems.map((i) => `• ${i.name} × ${i.qty} — ৳${i.subtotal}`).join('\n');
+          const routineParts = [];
+          if (kb?.howToUse) routineParts.push(`📖 *ব্যবহারের নিয়ম:* ${kb.howToUse}`);
+          if (kb?.resultsTimeline) routineParts.push(`⏳ *রেজাল্ট টাইমলাইন:* ${kb.resultsTimeline}`);
+          if (kb?.layeringGuide) routineParts.push(`✨ *কম্বিনেশন টিপস:* ${kb.layeringGuide}`);
+          if (kb?.safetyNotes) routineParts.push(`⚠️ *সতর্কতা:* ${kb.safetyNotes}`);
+          const usageLine = routineParts.length ? `\n\n${routineParts.join('\n')}` : '';
+          const waMsg = `আসসালামু আলাইকুম ${cName}! 🌸\n*${sName}*-এ আপনার ভয়েস কল অর্ডারটি সফলভাবে গৃহীত হয়েছে।\n\n🧾 *অর্ডার আইডি:* #${orderId}\n📦 *পণ্যসমূহ:*\n${itemsText}\n🚚 *ডেলিভারি চার্জ:* ৳${delivery}\n💰 *সর্বমোট (ক্যাশ অন ডেলিভারি):* ৳${total}\n📍 *ঠিকানা:* ${cAddr}${usageLine}\n\nআমাদের টিম দ্রুত আপনার পার্সেলটি পাঠিয়ে দেবে। যেকোনো প্রয়োজনে এই নম্বরে রিপ্লাই দিন!`;
+          sendBaileysMessage(cPhone, waMsg, orderId, 'ai_voice_order_confirm').catch(() => {});
+          session.postCallWaSent = true;
+        } catch (_) {}
+      }
+    }
+    return syncOut;
+  }
   return executeAiCallTool(name, args, session);
 }
 
@@ -12580,7 +12728,7 @@ STRICT BEHAVIOR RULES:
   }
   contents.push({ role: 'user', parts: [{ text: userMessage }] });
 
-  const models = ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash'];
+  const models = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
   const allActions = [];
   let lastGeminiError = '';
 
@@ -14390,6 +14538,35 @@ if (WebSocketServer) {
         } catch (err) {
           console.error('[AI Call Save Error]:', err?.message || err);
         }
+
+        // Post-call WhatsApp inquiry follow-up (if caller shared a valid BD phone & discussed a product, but didn't place an order yet)
+        try {
+          const cleanPh = cleanBDPhone(s.customerPhone || '');
+          const sfTrain = getSaikaStorefrontTraining();
+          if (
+            !s.aiCreatedOrderId &&
+            !s.postCallWaSent &&
+            /^01[3-9]\d{8}$/.test(cleanPh) &&
+            sfTrain.autoWhatsappAfterVoiceOrder !== false &&
+            getWhatsAppLiveStatus()?.status === 'connected'
+          ) {
+            const catalogProducts = (getCatalog()?.products || []).filter((p) => p && !p.deleted && p.status !== 'draft' && p.status !== 'archived');
+            const targetProd = (s.activeProductSlug && catalogProducts.find((p) => String(p.slug || '').toLowerCase() === String(s.activeProductSlug).toLowerCase()))
+              || (s.interestedProduct && catalogProducts.find((p) => normalizeAiMatch(p.name).includes(normalizeAiMatch(s.interestedProduct))))
+              || (s.activeProductName && catalogProducts.find((p) => normalizeAiMatch(p.name) === normalizeAiMatch(s.activeProductName)))
+              || null;
+            if (targetProd) {
+              const brandObj = resolveStoreBrand();
+              const sName = getSettings()?.storeName || brandObj.name;
+              const domain = brandObj.domain || 'secrate.shop';
+              const prodUrl = `https://${domain}/product/${targetProd.slug}`;
+              const greetingName = s.customerName && s.customerName !== 'Customer' ? ` ${s.customerName}` : '';
+              const waFollowup = `আসসালামু আলাইকুম${greetingName}! 🌸 *${sName}* থেকে সাইকা বলছি। একটু আগে আমাদের সাথে কথা বলার জন্য ধন্যবাদ!\n\n🛍️ *${targetProd.name}*\n💰 *দাম:* ৳${targetProd.price}\n🔗 *অর্ডার লিংক:* ${prodUrl}\n\nযেকোনো প্রশ্ন থাকলে বা অর্ডার কনফার্ম করতে চাইলে এখানে রিপ্লাই দিন!`;
+              sendBaileysMessage(cleanPh, waFollowup, null, 'ai_voice_postcall_followup').catch(() => {});
+              s.postCallWaSent = true;
+            }
+          }
+        } catch (_) {}
       }
       activeAiCalls.delete(sessionId);
     }
@@ -14909,125 +15086,234 @@ VOICE CALL RULES (VERIFIED INFORMATION AND SAFE ACTIONS):
     const selectedVoice = ['Aoede', 'Kore', 'Leda', 'Zephyr', 'Puck'].includes(requestedVoice)
       ? requestedVoice
       : (['Aoede', 'Kore', 'Leda', 'Zephyr', 'Puck'].includes(fallbackVoice) ? fallbackVoice : 'Leda');
-    const selectedLiveModel = mode === 'saika_assistant' ? (saikaLiveCtrl.liveVoiceModel || 'gemini-3.8-live') : 'gemini-3.8-live';
+    const selectedLiveModel = mode === 'saika_assistant'
+      ? (['gemini-3.8-live', 'gemini-3.8-live-extended-thinking'].includes(saikaLiveCtrl.liveVoiceModel) ? saikaLiveCtrl.liveVoiceModel : 'gemini-3.8-live')
+      : 'gemini-3.8-live';
+
+    const withNonBlocking = (toolList) => toolList.map((t) => ({
+      ...t,
+      functionDeclarations: (t.functionDeclarations || []).map((fd) => ({
+        ...fd,
+        behavior: 'NON_BLOCKING'
+      }))
+    }));
+    const activeTools = withNonBlocking(mode === 'saika_assistant' ? assistantLiveTools : liveTools);
+
     const ai = new GoogleGenAI({ apiKey });
-    geminiSession = await ai.live.connect({
-      model: selectedLiveModel,
-      config: {
-        responseModalities: ['audio'],
+    let latestResumeHandle = '';
+    let isResumingSession = false;
+    let initialReadySent = false;
+    const cancelledToolIds = new Set();
+
+    const buildLiveConnectConfig = (resumeHandle = '') => {
+      const cfg = {
+        responseModalities: ['AUDIO'],
         temperature: 0.35,
         topP: 0.85,
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: selectedVoice } } },
         systemInstruction: { parts: [{ text: sysPrompt }] },
-        tools: mode === 'saika_assistant' ? assistantLiveTools : liveTools,
+        tools: activeTools,
         inputAudioTranscription: {},
-        outputAudioTranscription: {}
-      },
-      callbacks: {
-        onopen: () => {
-          if (clientWs.readyState === 1) {
-            clientWs.send(JSON.stringify({
-              type: 'ready',
-              sessionId,
-              customerTier: session.customerTier,
-              orderId: session.orderId,
-              activeProductName: session.activeProductName || '',
-              activeCategoryName: session.activeCategoryName || ''
-            }));
-            if (initialPageCtx.visualProducts && initialPageCtx.visualProducts.length > 0) {
-              clientWs.send(JSON.stringify({ type: 'visual', kind: 'products', products: initialPageCtx.visualProducts }));
-            }
+        outputAudioTranscription: {},
+        realtimeInputConfig: {
+          automaticActivityDetection: {
+            disabled: false,
+            startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+            endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+            prefixPaddingMs: 120,
+            silenceDurationMs: 550
           }
         },
-        onmessage: async (msg) => {
-          if (clientWs.readyState !== 1) return;
-          const sc = msg?.serverContent;
-          if (sc?.interrupted) {
-            clientWs.send(JSON.stringify({ type: 'interrupted' }));
-          }
-          if (sc?.inputTranscription?.text) {
-            session.history.push({ role: 'user', text: sc.inputTranscription.text });
-            session.updatedAt = Date.now();
-            clientWs.send(JSON.stringify({ type: 'transcript', role: 'user', text: sc.inputTranscription.text }));
-          }
-          if (sc?.outputTranscription?.text) {
-            session.history.push({ role: 'model', text: sc.outputTranscription.text });
-            session.updatedAt = Date.now();
-            clientWs.send(JSON.stringify({ type: 'transcript', role: 'ai', text: sc.outputTranscription.text }));
-          }
-          const parts = sc?.modelTurn?.parts || [];
-          for (const p of parts) {
-            if (p?.inlineData?.data && String(p.inlineData.mimeType || '').includes('audio')) {
-              pushPcmSegment(p.inlineData.data, false, true);
-              clientWs.send(JSON.stringify({ type: 'audio', data: p.inlineData.data }));
-            }
-          }
-          const fcs = msg?.toolCall?.functionCalls || [];
-          if (fcs.length > 0) {
-            const functionResponses = [];
-            const execActions = [];
-            for (const fc of fcs) {
-              const { result, actions } = await executeAiCallToolAsync(fc.name, fc.args || {}, session);
-              execActions.push(...actions);
-              session.actionsExecuted.push(...actions);
-              functionResponses.push({ id: fc.id, name: fc.name, response: result });
-            }
-            if (execActions.length > 0) {
-              clientWs.send(JSON.stringify({ type: 'tool', actions: execActions }));
-            }
-            if (session.pendingVisual) {
-              try {
-                if (clientWs.readyState === 1) {
-                  clientWs.send(JSON.stringify({ type: 'visual', ...session.pendingVisual }));
-                }
-              } catch (_) {}
-              session.pendingVisual = null;
-            }
-            if (session.transferRequested && !session.transferSentToClient) {
-              session.transferSentToClient = true;
-              setTimeout(() => {
-                try {
-                  if (clientWs.readyState === 1) {
-                    clientWs.send(JSON.stringify({ type: 'transfer', target: session.transferTarget || null }));
-                  }
-                } catch (_) {}
-              }, 2400);
-            }
-            if (session.endCallRequested) {
-              if (clientWs.readyState === 1) {
-                clientWs.send(JSON.stringify({ type: 'ending_soon' }));
-              }
-              setTimeout(() => {
-                try {
-                  if (clientWs.readyState === 1) {
-                    clientWs.send(JSON.stringify({ type: 'end_call' }));
-                    clientWs.close();
-                  }
-                } catch (_) {}
-              }, 2600);
-            }
-            try { geminiSession.sendToolResponse({ functionResponses }); } catch (_) {}
-          }
+        contextWindowCompression: {
+          slidingWindow: {}
         },
-        onerror: (err) => {
-          const msgStr = String(err?.message || 'Live audio connection error');
-          if (/leaked|PERMISSION_DENIED|API_KEY_INVALID|403|401/i.test(msgStr)) {
-            if (mode === 'saika_assistant') {
-              markGeminiKeyCooldown(apiKey);
-            } else {
-              aiKeyBlockedReason = msgStr;
-            }
-          }
-          if (clientWs.readyState === 1) {
-            clientWs.send(JSON.stringify({ type: 'error', fallbackToHuman: mode !== 'saika_assistant', message: msgStr }));
-          }
-        },
-        onclose: () => {
-          if (clientWs.readyState === 1) clientWs.close();
-          cleanup();
-        }
+        sessionResumption: resumeHandle ? { handle: resumeHandle } : {}
+      };
+      // Strictly set thinkingConfig ONLY on gemini-3.8-live-extended-thinking (unsupported on gemini-3.8-live)
+      if (selectedLiveModel === 'gemini-3.8-live-extended-thinking') {
+        cfg.thinkingConfig = { thinkingLevel: 'LOW' };
       }
-    });
+      return cfg;
+    };
+
+    const openGeminiLiveSession = async (resumeHandle = '') => {
+      let thisSession = null;
+      thisSession = await ai.live.connect({
+        model: selectedLiveModel,
+        config: buildLiveConnectConfig(resumeHandle),
+        callbacks: {
+          onopen: () => {
+            if (!initialReadySent && clientWs.readyState === 1) {
+              initialReadySent = true;
+              clientWs.send(JSON.stringify({
+                type: 'ready',
+                sessionId,
+                liveModel: selectedLiveModel,
+                customerTier: session.customerTier,
+                orderId: session.orderId,
+                activeProductName: session.activeProductName || '',
+                activeCategoryName: session.activeCategoryName || ''
+              }));
+              if (initialPageCtx.visualProducts && initialPageCtx.visualProducts.length > 0) {
+                clientWs.send(JSON.stringify({ type: 'visual', kind: 'products', products: initialPageCtx.visualProducts }));
+              }
+            }
+          },
+          onmessage: async (msg) => {
+            if (clientWs.readyState !== 1) return;
+
+            // Track Gemini 3.8 Live session resumption handle for seamless long-call handovers
+            if (msg?.sessionResumptionUpdate) {
+              const sru = msg.sessionResumptionUpdate;
+              if (sru.resumable !== false && sru.newHandle) {
+                latestResumeHandle = sru.newHandle;
+              }
+            }
+
+            // Graceful GoAway auto-reconnect before Gemini drops long (>10 min) sessions
+            if (msg?.goAway && !isResumingSession && !closed) {
+              isResumingSession = true;
+              const prevSession = geminiSession;
+              try {
+                const nextSession = await openGeminiLiveSession(latestResumeHandle);
+                if (!closed && clientWs.readyState === 1) {
+                  geminiSession = nextSession;
+                  clientWs.send(JSON.stringify({ type: 'session_resumed' }));
+                } else {
+                  try { nextSession.close(); } catch (_) {}
+                }
+                if (prevSession && prevSession !== geminiSession) {
+                  try { prevSession.close(); } catch (_) {}
+                }
+              } catch (resumeErr) {
+                console.error('[Gemini 3.8 Live GoAway Resume Error]:', resumeErr?.message || resumeErr);
+              } finally {
+                isResumingSession = false;
+              }
+              return;
+            }
+
+            // Track tool call cancellations when caller interrupts mid-execution
+            if (Array.isArray(msg?.toolCallCancellation?.ids)) {
+              for (const cid of msg.toolCallCancellation.ids) {
+                if (cid) cancelledToolIds.add(cid);
+              }
+            }
+
+            // Optional extended-thinking status indicator
+            if (msg?.interactionStatus) {
+              try {
+                clientWs.send(JSON.stringify({
+                  type: 'interaction_status',
+                  status: String(msg.interactionStatus)
+                }));
+              } catch (_) {}
+            }
+
+            const sc = msg?.serverContent;
+            if (sc?.interrupted) {
+              clientWs.send(JSON.stringify({ type: 'interrupted' }));
+            }
+            if (sc?.inputTranscription?.text) {
+              session.history.push({ role: 'user', text: sc.inputTranscription.text });
+              session.updatedAt = Date.now();
+              clientWs.send(JSON.stringify({ type: 'transcript', role: 'user', text: sc.inputTranscription.text }));
+            }
+            if (sc?.outputTranscription?.text) {
+              session.history.push({ role: 'model', text: sc.outputTranscription.text });
+              session.updatedAt = Date.now();
+              clientWs.send(JSON.stringify({ type: 'transcript', role: 'ai', text: sc.outputTranscription.text }));
+            }
+            const parts = sc?.modelTurn?.parts || [];
+            for (const p of parts) {
+              if (p?.inlineData?.data && String(p.inlineData.mimeType || '').includes('audio')) {
+                pushPcmSegment(p.inlineData.data, false, true);
+                clientWs.send(JSON.stringify({ type: 'audio', data: p.inlineData.data }));
+              }
+            }
+            const fcs = msg?.toolCall?.functionCalls || [];
+            if (fcs.length > 0) {
+              const functionResponses = [];
+              const execActions = [];
+              for (const fc of fcs) {
+                if (fc.id && cancelledToolIds.has(fc.id)) {
+                  cancelledToolIds.delete(fc.id);
+                  continue;
+                }
+                const { result, actions } = await executeAiCallToolAsync(fc.name, fc.args || {}, session);
+                execActions.push(...actions);
+                session.actionsExecuted.push(...actions);
+                if (!fc.id || !cancelledToolIds.has(fc.id)) {
+                  functionResponses.push({ id: fc.id, name: fc.name, response: result });
+                } else {
+                  cancelledToolIds.delete(fc.id);
+                }
+              }
+              if (execActions.length > 0 && clientWs.readyState === 1) {
+                clientWs.send(JSON.stringify({ type: 'tool', actions: execActions }));
+              }
+              if (session.pendingVisual) {
+                try {
+                  if (clientWs.readyState === 1) {
+                    clientWs.send(JSON.stringify({ type: 'visual', ...session.pendingVisual }));
+                  }
+                } catch (_) {}
+                session.pendingVisual = null;
+              }
+              if (session.transferRequested && !session.transferSentToClient) {
+                session.transferSentToClient = true;
+                setTimeout(() => {
+                  try {
+                    if (clientWs.readyState === 1) {
+                      clientWs.send(JSON.stringify({ type: 'transfer', target: session.transferTarget || null }));
+                    }
+                  } catch (_) {}
+                }, 2400);
+              }
+              if (session.endCallRequested) {
+                if (clientWs.readyState === 1) {
+                  clientWs.send(JSON.stringify({ type: 'ending_soon' }));
+                }
+                setTimeout(() => {
+                  try {
+                    if (clientWs.readyState === 1) {
+                      clientWs.send(JSON.stringify({ type: 'end_call' }));
+                      clientWs.close();
+                    }
+                  } catch (_) {}
+                }, 2600);
+              }
+              if (functionResponses.length > 0 && geminiSession) {
+                try { geminiSession.sendToolResponse({ functionResponses }); } catch (_) {}
+              }
+            }
+          },
+          onerror: (err) => {
+            if (isResumingSession || (thisSession && geminiSession && thisSession !== geminiSession)) return;
+            const msgStr = String(err?.message || 'Live audio connection error');
+            if (/leaked|PERMISSION_DENIED|API_KEY_INVALID|403|401/i.test(msgStr)) {
+              if (mode === 'saika_assistant') {
+                markGeminiKeyCooldown(apiKey);
+              } else {
+                aiKeyBlockedReason = msgStr;
+              }
+            }
+            if (clientWs.readyState === 1) {
+              clientWs.send(JSON.stringify({ type: 'error', fallbackToHuman: mode !== 'saika_assistant', message: msgStr }));
+            }
+          },
+          onclose: () => {
+            // Ignore close events from a superseded session rotated during GoAway resumption
+            if (isResumingSession || (thisSession && geminiSession && thisSession !== geminiSession)) return;
+            if (clientWs.readyState === 1) clientWs.close();
+            cleanup();
+          }
+        }
+      });
+      return thisSession;
+    };
+
+    geminiSession = await openGeminiLiveSession('');
 
     const kickoff = mode === 'saika_assistant'
       ? 'এখনই একদম স্বাভাবিক ও একই মিষ্টি বাংলা কণ্ঠে বসকে বলো: "আসসালামু আলাইকুম বস! আমি সাইকা শুনছি, বলুন কী সাহায্য করতে পারি?"'

@@ -1430,8 +1430,8 @@ export function SaikaAiAdmin({
                         value={config.liveVoiceModel}
                         onChange={(e) => saveConfigPatch({ liveVoiceModel: e.target.value })}
                       >
-                        <option value="gemini-3.8-live">Gemini 3.8 Live Native Audio (Recommended)</option>
-                        <option value="gemini-3.1-flash-live-preview">Gemini 3.1 Flash Live</option>
+                        <option value="gemini-3.8-live">Gemini 3.8 Live Native Audio (Recommended · Ultra-Fast)</option>
+                        <option value="gemini-3.8-live-extended-thinking">Gemini 3.8 Live Extended Thinking (Deep Reasoning)</option>
                       </select>
                     </label>
                   </div>

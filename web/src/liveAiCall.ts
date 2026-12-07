@@ -2,7 +2,7 @@ export interface LiveAiCallCallbacks {
   onStatus: (status: 'connecting' | 'ringing' | 'connected' | 'ended' | 'error', info?: any) => void;
   onTranscript?: (role: 'user' | 'ai' | 'sys', text: string) => void;
   onTool?: (actions: any[]) => void;
-  onVisual?: (payload: { kind: 'products' | 'order_confirm'; products?: any[]; order?: any }) => void;
+  onVisual?: (payload: { kind: 'products' | 'order_confirm' | 'advance_payment'; products?: any[]; order?: any; advance?: any }) => void;
   onTransfer?: (target: any) => void;
   onVolume?: (level: number) => void;
 }
@@ -15,6 +15,8 @@ export class LiveAiCallClient {
   private capCtx: AudioContext | null = null;
   private playCtx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private workletBlobUrl: string | null = null;
   private ringIv: any = null;
   private ringCtx: AudioContext | null = null;
   private activeSources: AudioBufferSourceNode[] = [];
@@ -175,6 +177,14 @@ export class LiveAiCallClient {
     this.stopRingback();
     this.stopKeepAlive();
     this.stopAllPlayback();
+    if (this.workletNode) {
+      try { this.workletNode.port.onmessage = null; this.workletNode.disconnect(); } catch (_) {}
+      this.workletNode = null;
+    }
+    if (this.workletBlobUrl) {
+      try { URL.revokeObjectURL(this.workletBlobUrl); } catch (_) {}
+      this.workletBlobUrl = null;
+    }
     if (this.processor) { try { this.processor.disconnect(); } catch (_) {} this.processor = null; }
     if (this.capCtx) { try { this.capCtx.close(); } catch (_) {} this.capCtx = null; }
     if (this.micStream) {
@@ -546,7 +556,9 @@ export class LiveAiCallClient {
         } else if (msg.type === 'tool' && msg.actions) {
           this.cb.onTool?.(msg.actions);
         } else if (msg.type === 'visual' && msg.kind) {
-          this.cb.onVisual?.({ kind: msg.kind, products: msg.products, order: msg.order });
+          this.cb.onVisual?.({ kind: msg.kind, products: msg.products, order: msg.order, advance: msg.advance });
+        } else if (msg.type === 'session_resumed') {
+          // Seamless Gemini 3.8 Live GoAway resumption — keep live call uninterrupted
         } else if (msg.type === 'transfer') {
           this.intentionalEnd = true;
           this.cb.onTransfer?.(msg.target);
@@ -588,7 +600,7 @@ export class LiveAiCallClient {
     };
   }
 
-  private startMicStreaming() {
+  private async startMicStreaming() {
     if (!this.micStream || this.closed) return;
     try {
       const Ctx = window.AudioContext || (window as any).webkitAudioContext;
@@ -611,9 +623,6 @@ export class LiveAiCallClient {
       compressor.attack.setValueAtTime(0.003, ctx.currentTime);
       compressor.release.setValueAtTime(0.25, ctx.currentTime);
 
-      const proc = ctx.createScriptProcessor(4096, 1, 1);
-      this.processor = proc;
-
       // Smooth Continuous VAD Pipeline:
       // Streams real audio when user speaks and clean digital silence during pauses so Gemini 3.8 Live's native VAD
       // never stalls, never gets cut off mid-sentence, and never hears ambient speaker bleed.
@@ -634,9 +643,8 @@ export class LiveAiCallClient {
         return b64;
       };
 
-      proc.onaudioprocess = (e) => {
+      const handlePcmFrame = (ch: Float32Array, isHalfChunk: boolean) => {
         if (this.closed || this.muted || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-        const ch = e.inputBuffer.getChannelData(0);
 
         let peak = 0;
         for (let i = 0; i < ch.length; i++) {
@@ -650,8 +658,9 @@ export class LiveAiCallClient {
         const threshold = aiCurrentlySpeaking ? NOISE_GATE_WHILE_AI_SPEAKS : NOISE_GATE_IDLE;
 
         if (peak >= threshold) {
-          speechHangover = 10; // ~850ms natural hangover so words & Bengali pauses are never clipped
-          silenceTail = 14;    // follow with ~1.2s of clean digital silence so Server VAD finalizes turn smoothly
+          // ~850ms natural hangover + ~1.2s clean digital silence tail so Gemini 3.8 Live VAD finalizes turns smoothly
+          speechHangover = isHalfChunk ? 20 : 10;
+          silenceTail = isHalfChunk ? 28 : 14;
         } else if (speechHangover > 0) {
           speechHangover--;
         }
@@ -665,15 +674,76 @@ export class LiveAiCallClient {
         }
       };
 
-      // Route ScriptProcessor through a silent GainNode(0) so mic audio can NEVER leak to speakers
+      // Route through a silent GainNode(0) so mic audio can NEVER leak to speakers
       const silentSink = ctx.createGain();
       silentSink.gain.value = 0;
 
       src.connect(hpFilter);
       hpFilter.connect(compressor);
-      compressor.connect(proc);
-      proc.connect(silentSink);
-      silentSink.connect(ctx.destination);
+
+      // Prefer off-main-thread AudioWorkletNode (half latency, zero mobile UI stutter); auto-fallback to ScriptProcessorNode
+      let workletReady = false;
+      if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+        try {
+          const workletSrc = `
+            class SaikaMicProcessor extends AudioWorkletProcessor {
+              constructor() {
+                super();
+                this._buf = new Float32Array(2048);
+                this._offset = 0;
+              }
+              process(inputs) {
+                const input = inputs[0] && inputs[0][0];
+                if (!input) return true;
+                let idx = 0;
+                while (idx < input.length) {
+                  const take = Math.min(2048 - this._offset, input.length - idx);
+                  this._buf.set(input.subarray(idx, idx + take), this._offset);
+                  this._offset += take;
+                  idx += take;
+                  if (this._offset >= 2048) {
+                    const out = this._buf;
+                    this.port.postMessage(out, [out.buffer]);
+                    this._buf = new Float32Array(2048);
+                    this._offset = 0;
+                  }
+                }
+                return true;
+              }
+            }
+            registerProcessor('saika-mic-processor', SaikaMicProcessor);
+          `;
+          const blob = new Blob([workletSrc], { type: 'application/javascript' });
+          const blobUrl = URL.createObjectURL(blob);
+          this.workletBlobUrl = blobUrl;
+          await ctx.audioWorklet.addModule(blobUrl);
+          if (this.closed || this.capCtx !== ctx) return;
+          const node = new AudioWorkletNode(ctx, 'saika-mic-processor', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+          this.workletNode = node;
+          node.port.onmessage = (ev) => {
+            if (ev.data instanceof Float32Array) {
+              handlePcmFrame(ev.data, true);
+            }
+          };
+          compressor.connect(node);
+          node.connect(silentSink);
+          silentSink.connect(ctx.destination);
+          workletReady = true;
+        } catch (_) {
+          workletReady = false;
+        }
+      }
+
+      if (!workletReady && !this.closed && this.capCtx === ctx) {
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        this.processor = proc;
+        proc.onaudioprocess = (e) => {
+          handlePcmFrame(e.inputBuffer.getChannelData(0), false);
+        };
+        compressor.connect(proc);
+        proc.connect(silentSink);
+        silentSink.connect(ctx.destination);
+      }
     } catch (_) {}
   }
 
