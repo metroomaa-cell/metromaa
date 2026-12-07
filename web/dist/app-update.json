@@ -1,7 +1,7 @@
 {
-  "versionCode": 19,
-  "versionName": "2.6.2",
+  "versionCode": 20,
+  "versionName": "2.7.0",
   "apkUrl": "https://raw.githubusercontent.com/metroomaa-cell/metromaa/main/web/dist/ShakilEcom.apk",
-  "sha256": "5ceca253ac044f75b8519584b2138b0e1193ee7d2e58dfb9031b28973225eb66",
-  "releaseNotes": "v2.6.2: Clean empty input boxes (all placeholders removed), fixed /api/upload image publishing, smart 1-tap Steadfast/Pathao/RedX courier booking, in-app Advance Payment verify controls, and instant 5-min auto-update + manual update button."
+  "sha256": "39a33409812cddec8939aba6bb65e06f5ca11c2495f76902660ab7d7dde487c1",
+  "releaseNotes": "v2.7.0: Complete Admin Panel inside ShakilEcom with seamless 1-tap Single Sign-On (no double login), direct Call Center (#calls), WhatsApp Inbox, Saika AI, Fraud/Anti-RTO, Finance, Settings shortcuts, native file downloads, RECORD_AUDIO startup permission, and optional Auto-Launch Complete Admin mode."
 }
