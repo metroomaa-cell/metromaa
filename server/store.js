@@ -749,6 +749,13 @@ export function updateOrder(id, patch) {
   if (patch.lastCalledBy !== undefined) o.lastCalledBy = patch.lastCalledBy;
   if (patch.callCount !== undefined) o.callCount = Number(patch.callCount) || 0;
   if (patch.internalNotes !== undefined) o.internalNotes = patch.internalNotes;
+  if (patch.advance && typeof patch.advance === 'object') {
+    o.advance = { ...(o.advance || {}), ...patch.advance };
+  }
+  if (patch.codDue !== undefined) o.codDue = Math.max(0, Number(patch.codDue) || 0);
+  if (patch.trxId !== undefined) o.trxId = String(patch.trxId || '').trim().toUpperCase().slice(0, 40);
+  if (typeof patch.payment === 'string' && patch.payment.trim()) o.payment = patch.payment.trim().slice(0, 40);
+  if (typeof patch.paymentMethod === 'string') o.paymentMethod = patch.paymentMethod.trim().slice(0, 40);
 
   saveOrders(orders);
   if (patch.status && patch.status !== prevStatus) {
@@ -3889,5 +3896,87 @@ export function addLoginAudit(entry = {}) {
   } catch (_) {}
   return audit;
 }
+
+// ==========================================
+// PAYMENT SMS LOGS (ShakilEcom Auto-Verify)
+// ==========================================
+const PAYMENT_SMS_FILE = join(EXTERNAL_DIR, 'payment_sms_logs.json');
+
+export function getPaymentSmsLogs(limit = 100) {
+  let list = [];
+  try {
+    if (existsSync(PAYMENT_SMS_FILE)) {
+      list = JSON.parse(readFileSync(PAYMENT_SMS_FILE, 'utf8'));
+    }
+  } catch (_) { list = []; }
+  if (!Array.isArray(list)) list = [];
+  return list.sort((a, b) => Number(b.epoch || 0) - Number(a.epoch || 0)).slice(0, limit);
+}
+
+export function addPaymentSmsLog(entry = {}) {
+  let list = [];
+  try {
+    if (existsSync(PAYMENT_SMS_FILE)) {
+      list = JSON.parse(readFileSync(PAYMENT_SMS_FILE, 'utf8'));
+    }
+  } catch (_) { list = []; }
+  if (!Array.isArray(list)) list = [];
+
+  const trxId = String(entry.trxId || '').trim().toUpperCase().slice(0, 40);
+  if (trxId) {
+    const existing = list.find((x) => String(x.trxId || '').toUpperCase() === trxId);
+    if (existing) {
+      if (entry.matchedOrderId && !existing.matchedOrderId) {
+        existing.matchedOrderId = String(entry.matchedOrderId);
+        existing.matchedAt = new Date().toISOString();
+        try { writeFileSync(PAYMENT_SMS_FILE, JSON.stringify(list, null, 2)); } catch (_) {}
+      }
+      return { record: existing, duplicate: true };
+    }
+  }
+
+  const now = Date.now();
+  const record = {
+    id: 'psms_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+    epoch: now,
+    receivedAt: entry.receivedAt || new Date(now).toISOString(),
+    trxId,
+    amount: Math.max(0, Number(entry.amount) || 0),
+    sender: String(entry.sender || 'bKash/Nagad').trim().slice(0, 60),
+    senderPhone: String(entry.senderPhone || '').replace(/\D/g, '').slice(-11),
+    body: String(entry.body || '').trim().slice(0, 500),
+    source: String(entry.source || 'shakilecom').trim().slice(0, 40),
+    matchedOrderId: String(entry.matchedOrderId || ''),
+    matchedAt: entry.matchedOrderId ? new Date(now).toISOString() : '',
+  };
+
+  list.unshift(record);
+  if (list.length > 500) list.length = 500;
+  try {
+    writeFileSync(PAYMENT_SMS_FILE, JSON.stringify(list, null, 2));
+  } catch (_) {}
+  return { record, duplicate: false };
+}
+
+export function markPaymentSmsMatched(trxId, orderId) {
+  const cleanTrx = String(trxId || '').trim().toUpperCase();
+  if (!cleanTrx || !orderId) return false;
+  let list = [];
+  try {
+    if (existsSync(PAYMENT_SMS_FILE)) {
+      list = JSON.parse(readFileSync(PAYMENT_SMS_FILE, 'utf8'));
+    }
+  } catch (_) { list = []; }
+  if (!Array.isArray(list)) return false;
+  const item = list.find((x) => String(x.trxId || '').toUpperCase() === cleanTrx);
+  if (!item) return false;
+  item.matchedOrderId = String(orderId);
+  item.matchedAt = new Date().toISOString();
+  try {
+    writeFileSync(PAYMENT_SMS_FILE, JSON.stringify(list, null, 2));
+  } catch (_) {}
+  return true;
+}
+
 
 

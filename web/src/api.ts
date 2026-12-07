@@ -1,4 +1,5 @@
 import { getTrafficAttribution, type TrafficAttribution } from './attribution';
+import { openAdvancePaymentDialog } from './advanceDialog';
 export { getTrafficAttribution, type TrafficAttribution };
 
 export type Category = {
@@ -142,6 +143,32 @@ export type FraudDetectorSettings = {
   rapidOrderNoticeBn?: string;
 };
 
+export type AdvanceGuardSettings = {
+  enabled: boolean;
+  safeRate: number;
+  highRiskRate: number;
+  minParcels: number;
+  defaultAdvanceInside: number;
+  defaultAdvanceOutside: number;
+  highRiskMode: 'percent' | 'fixed' | 'full' | 'block';
+  highRiskPercent: number;
+  highRiskFixed: number;
+  autoTrustLocalDelivered: boolean;
+  flagLocalCancelled: boolean;
+  highValueThreshold: number;
+  bkashNumber: string;
+  bkashType: 'Personal' | 'Merchant' | 'Agent';
+  nagadNumber: string;
+  nagadType: 'Personal' | 'Merchant' | 'Agent';
+  rocketNumber: string;
+  rocketType: 'Personal' | 'Merchant' | 'Agent';
+  paymentNoteBn: string;
+  paymentNoteEn: string;
+  whatsappFollowupEnabled: boolean;
+  whatsappFollowupMinutes: number;
+  webhookSecret?: string;
+};
+
 export type SliderItem = {
   id: string;
   image: string;
@@ -171,6 +198,7 @@ export type Settings = {
   homeContent?: Record<'en' | 'bn', Record<string, any>>;
   siteContent?: { sections?: Record<string, boolean>; textOverrides?: Record<string, { en?: string; bn?: string }>; infoPages?: Record<string, Record<'en' | 'bn', { title?: string; body?: string[] }>> };
   fraudDetector?: FraudDetectorSettings;
+  advanceGuard?: AdvanceGuardSettings;
   checkoutCustomizer?: any;
 };
 const j = (r: Response) => {
@@ -362,11 +390,15 @@ export async function placeOrder(p: OrderPayload) {
     }
   };
 
-  const submitOrder = async (challengeId = ''): Promise<{ id: string; total: number; status: string }> => {
+  const submitOrder = async (challengeId = ''): Promise<{ id: string; total: number; status: string; codDue?: number; advanceAmount?: number; advanceVerified?: boolean }> => {
     const r = await fetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-device-id': did },
-      body: JSON.stringify({ ...finalPayload, ...(challengeId ? { riskVerification: { challengeId } } : {}) }),
+      body: JSON.stringify({
+        ...finalPayload,
+        holdForAdvance: true,
+        ...(challengeId ? { riskVerification: { challengeId } } : {}),
+      }),
     });
     const data = await r.json();
     if (r.status === 202 && data.verificationRequired && data.challengeId) {
@@ -374,6 +406,27 @@ export async function placeOrder(p: OrderPayload) {
       return submitOrder(String(data.challengeId));
     }
     if (!r.ok) throw new Error(data.error || 'could not place order');
+    if (data.advanceRequired && data.status === 'awaiting_advance' && data.id) {
+      const advRes = await openAdvancePaymentDialog({
+        orderId: String(data.id),
+        total: Number(data.total || 0),
+        advanceAmount: Number(data.advanceAmount || 0),
+        codDue: Number(data.codDue ?? Math.max(0, Number(data.total || 0) - Number(data.advanceAmount || 0))),
+        tier: String(data.tier || 'medium'),
+        customerPhone: String(p.customer.phone || ''),
+        paymentMethods: Array.isArray(data.paymentMethods) ? data.paymentMethods : [],
+        noteBn: data.noteBn,
+        noteEn: data.noteEn,
+      });
+      return {
+        id: advRes.id,
+        total: advRes.total,
+        status: advRes.status,
+        codDue: advRes.codDue,
+        advanceAmount: advRes.advanceAmount,
+        advanceVerified: advRes.verified,
+      };
+    }
     return data as { id: string; total: number; status: string };
   };
   return submitOrder();

@@ -1,7 +1,7 @@
 {
-  "versionCode": 13,
-  "versionName": "2.4.7",
+  "versionCode": 17,
+  "versionName": "2.6.0",
   "apkUrl": "https://raw.githubusercontent.com/metroomaa-cell/metromaa/main/web/dist/ShakilEcom.apk",
-  "sha256": "3df2867928067b31794a178be5b584423d4c9ebfb94a514f935b0667510f70f4",
-  "releaseNotes": "Adds a direct in-app Call Center shortcut for live SIP calling, AI callback approval, follow-up call logs, and call-center tools. Retains the full admin panel, in-app audio/video permissions, automatic update checks, and existing store features. Real calling requires a connected IPTSP/SIP account."
+  "sha256": "bc41263ea3f2e6440685e64c57aedbc4ab054d96a1ea665ec0b2b45546a83e8b",
+  "releaseNotes": "v2.6.0: Adds background bKash/Nagad/Rocket SMS auto-sync to server (/api/payment-sms/ingest) for Smart Anti-RTO Advance Guard auto-verification even when app is closed, plus TimingBoost store support and advance amount matching."
 }

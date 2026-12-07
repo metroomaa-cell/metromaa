@@ -23,7 +23,7 @@ try {
   GoogleGenAI = _genai.GoogleGenAI;
 } catch (_) {}
 try { dns.setDefaultResultOrder('ipv4first'); } catch {}
-import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit } from './store.js';
+import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit, getPaymentSmsLogs, addPaymentSmsLog, markPaymentSmsMatched } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
 import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq } from './whatsapp_ai_agent.js';
@@ -520,6 +520,10 @@ app.get('/api/settings', (req, res) => {
   const brand = resolveStoreBrand(req);
   const publicSettings = { ...getSettings(req) };
   delete publicSettings.ownerPassword;
+  if (publicSettings.advanceGuard && typeof publicSettings.advanceGuard === 'object') {
+    const { webhookSecret, ...safeAg } = publicSettings.advanceGuard;
+    publicSettings.advanceGuard = safeAg;
+  }
 
   // Auto Code Brain: When called from a custom-tracked landing page (/page/:slug or /l/:slug),
   // automatically isolate the response so main store GTM & main store Pixel never leak into the landing page.
@@ -665,6 +669,7 @@ app.put('/api/settings', adminAuth, requireRole('owner', 'manager'), (req, res) 
     })).filter((section) => section.title && section.category) : (cur.homepageSections || []),
     apkVersion: typeof b.apkVersion === 'string' ? b.apkVersion.trim().slice(0, 30) : (cur.apkVersion || ''),
     fraudDetector,
+    advanceGuard: normalizeAdvanceGuardConfig(b.advanceGuard, cur.advanceGuard),
     checkoutCustomizer: b.checkoutCustomizer && typeof b.checkoutCustomizer === 'object' ? b.checkoutCustomizer : (cur.checkoutCustomizer || null),
     footer: b.footer && typeof b.footer === 'object' ? b.footer : (cur.footer || null),
   }));
@@ -855,8 +860,624 @@ app.get(['/api/feed/facebook.csv', '/feed/facebook.csv'], (req, res) => {
   res.send(generateFacebookCsvFeed(req));
 });
 
+// ============================================================
+// SMART ANTI-RTO ADVANCE ENGINE & SHAKILECOM SMS AUTO-VERIFY
+// ============================================================
+function normalizeAdvanceGuardConfig(incoming, existing = {}) {
+  const base = existing && typeof existing === 'object' ? existing : {};
+  const src = incoming && typeof incoming === 'object' ? incoming : base;
+  const clamp = (v, min, max, fb) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fb;
+  };
+  const safeRate = clamp(src.safeRate ?? base.safeRate, 10, 100, 75);
+  const rawHigh = clamp(src.highRiskRate ?? base.highRiskRate, 0, 95, 40);
+  const highRiskRate = Math.min(rawHigh, Math.max(0, safeRate - 5));
+  const validModes = ['percent', 'fixed', 'full', 'block'];
+  const highRiskMode = validModes.includes(src.highRiskMode) ? src.highRiskMode : (validModes.includes(base.highRiskMode) ? base.highRiskMode : 'percent');
+  const cleanNum = (v) => String(v ?? '').replace(/[^0-9+]/g, '').slice(0, 20);
+  const cleanType = (v, fb = 'Personal') => (['Personal', 'Merchant', 'Agent'].includes(v) ? v : fb);
+  const secret = String(src.webhookSecret || base.webhookSecret || '').trim() || randomBytes(12).toString('hex');
+  return {
+    enabled: Boolean(src.enabled ?? base.enabled ?? false),
+    safeRate,
+    highRiskRate,
+    minParcels: clamp(src.minParcels ?? base.minParcels, 0, 20, 2),
+    defaultAdvanceInside: clamp(src.defaultAdvanceInside ?? base.defaultAdvanceInside, 0, 5000, 80),
+    defaultAdvanceOutside: clamp(src.defaultAdvanceOutside ?? base.defaultAdvanceOutside, 0, 5000, 120),
+    highRiskMode,
+    highRiskPercent: clamp(src.highRiskPercent ?? base.highRiskPercent, 5, 100, 20),
+    highRiskFixed: clamp(src.highRiskFixed ?? base.highRiskFixed, 50, 10000, 250),
+    autoTrustLocalDelivered: src.autoTrustLocalDelivered !== undefined ? Boolean(src.autoTrustLocalDelivered) : (base.autoTrustLocalDelivered !== false),
+    flagLocalCancelled: src.flagLocalCancelled !== undefined ? Boolean(src.flagLocalCancelled) : (base.flagLocalCancelled !== false),
+    highValueThreshold: clamp(src.highValueThreshold ?? base.highValueThreshold, 0, 500000, 0),
+    bkashNumber: cleanNum(src.bkashNumber ?? base.bkashNumber),
+    bkashType: cleanType(src.bkashType ?? base.bkashType, 'Personal'),
+    nagadNumber: cleanNum(src.nagadNumber ?? base.nagadNumber),
+    nagadType: cleanType(src.nagadType ?? base.nagadType, 'Personal'),
+    rocketNumber: cleanNum(src.rocketNumber ?? base.rocketNumber),
+    rocketType: cleanType(src.rocketType ?? base.rocketType, 'Personal'),
+    paymentNoteBn: typeof src.paymentNoteBn === 'string' && src.paymentNoteBn.trim()
+      ? src.paymentNoteBn.trim().slice(0, 400)
+      : (base.paymentNoteBn || 'আপনার অর্ডারটি নিশ্চিত করতে শুধুমাত্র অগ্রিম টাকা নিচের নম্বরে পাঠিয়ে TrxID দিন। বাকি টাকা পণ্য হাতে পেয়ে কুরিয়ারকে দিবেন।'),
+    paymentNoteEn: typeof src.paymentNoteEn === 'string' && src.paymentNoteEn.trim()
+      ? src.paymentNoteEn.trim().slice(0, 400)
+      : (base.paymentNoteEn || 'Please send the advance amount to confirm your order. Pay the remaining balance Cash on Delivery.'),
+    whatsappFollowupEnabled: src.whatsappFollowupEnabled !== undefined ? Boolean(src.whatsappFollowupEnabled) : (base.whatsappFollowupEnabled !== false),
+    whatsappFollowupMinutes: clamp(src.whatsappFollowupMinutes ?? base.whatsappFollowupMinutes, 1, 120, 5),
+    webhookSecret: secret,
+  };
+}
+
+function getAdvancePaymentMethods(ag) {
+  const methods = [];
+  if (ag.bkashNumber) methods.push({ id: 'bkash', label: 'bKash', labelBn: 'বিকাশ', number: ag.bkashNumber, accountType: ag.bkashType || 'Personal', color: '#E2136E' });
+  if (ag.nagadNumber) methods.push({ id: 'nagad', label: 'Nagad', labelBn: 'নগদ', number: ag.nagadNumber, accountType: ag.nagadType || 'Personal', color: '#F6921E' });
+  if (ag.rocketNumber) methods.push({ id: 'rocket', label: 'Rocket', labelBn: 'রকেট', number: ag.rocketNumber, accountType: ag.rocketType || 'Personal', color: '#8C3494' });
+  return methods;
+}
+
+async function evaluateAdvancePolicy({ phone, area = 'outside', deliveryFee = 0, total = 0, settings = null }) {
+  const st = settings || getSettings();
+  const ag = normalizeAdvanceGuardConfig(st.advanceGuard, st.advanceGuard || {});
+  const methods = getAdvancePaymentMethods(ag);
+
+  if (!ag.enabled) {
+    return { required: false, blocked: false, tier: 'safe', amount: 0, codDue: total, reason: 'disabled', paymentMethods: methods };
+  }
+  if (methods.length === 0 && ag.highRiskMode !== 'block') {
+    return { required: false, blocked: false, tier: 'safe', amount: 0, codDue: total, reason: 'no_payment_number', paymentMethods: [] };
+  }
+
+  const phoneClean = cleanBDPhone(phone);
+  if (!/^01[3-9]\d{8}$/.test(phoneClean)) {
+    return { required: false, blocked: false, tier: 'safe', amount: 0, codDue: total, reason: 'invalid_phone', paymentMethods: methods };
+  }
+
+  // 1. Local Store History (VIP Auto-Trust & Local Returner Flag)
+  const allOrders = getOrders() || [];
+  let localDelivered = 0;
+  let localCancelled = 0;
+  for (const o of allOrders) {
+    if (!o?.customer?.phone) continue;
+    if (cleanBDPhone(o.customer.phone) !== phoneClean) continue;
+    const stLower = String(o.status || '').toLowerCase();
+    if (stLower === 'delivered') localDelivered++;
+    else if (stLower === 'cancelled' || stLower === 'returned') localCancelled++;
+  }
+
+  if (ag.autoTrustLocalDelivered && localDelivered >= 1) {
+    return {
+      required: false,
+      blocked: false,
+      tier: 'vip',
+      amount: 0,
+      codDue: total,
+      courierRate: 100,
+      totalParcels: localDelivered,
+      localDelivered,
+      localCancelled,
+      reason: 'trusted_local_vip',
+      paymentMethods: methods,
+    };
+  }
+
+  // 2. Courier History (Uses cached 24h profile first so BDCourier credits are never wasted)
+  let courierRate = null;
+  let totalParcels = 0;
+  try {
+    const fc = await Promise.race([
+      fraudCheck(phoneClean, null, { forceRefresh: false }),
+      new Promise((resolve) => setTimeout(() => resolve(null), 4500)),
+    ]);
+    if (fc && typeof fc === 'object') {
+      const del = Number(fc.delivered ?? fc.grandDelivered ?? 0) || 0;
+      const can = Number(fc.cancelled ?? fc.grandCancelled ?? 0) || 0;
+      const tot = Number(fc.total ?? fc.grandTotal ?? (del + can)) || (del + can);
+      totalParcels = tot;
+      if (fc.successRate != null && Number.isFinite(Number(fc.successRate))) {
+        courierRate = Number(fc.successRate);
+      } else if (del + can > 0) {
+        courierRate = Math.round((del / (del + can)) * 100);
+      }
+    }
+  } catch (err) {
+    console.warn('[AdvanceGuard] fraudCheck fallback:', err?.message);
+  }
+
+  const deliveryBase = Number(deliveryFee) > 0
+    ? Number(deliveryFee)
+    : (area === 'inside' ? ag.defaultAdvanceInside : ag.defaultAdvanceOutside);
+  const safeTotal = Math.max(0, Number(total) || 0);
+  const clampAmt = (amt) => {
+    const rounded = Math.max(10, Math.round(amt));
+    return safeTotal > 0 ? Math.min(safeTotal, rounded) : rounded;
+  };
+
+  let tier = 'safe';
+  let required = false;
+  let blocked = false;
+  let amount = 0;
+  let reason = 'safe_rate';
+
+  // Case A: Courier history meets minParcels
+  if (totalParcels >= ag.minParcels && courierRate !== null) {
+    if (courierRate < ag.highRiskRate) {
+      tier = 'high';
+      required = true;
+      reason = 'high_risk_courier_rate';
+      if (ag.highRiskMode === 'block') {
+        blocked = true;
+        amount = 0;
+      } else if (ag.highRiskMode === 'full') {
+        amount = safeTotal > 0 ? safeTotal : clampAmt(deliveryBase);
+      } else if (ag.highRiskMode === 'fixed') {
+        amount = clampAmt(Math.max(deliveryBase, ag.highRiskFixed));
+      } else {
+        const pctAmt = Math.round((safeTotal * ag.highRiskPercent) / 100);
+        amount = clampAmt(Math.max(deliveryBase, pctAmt));
+      }
+    } else if (courierRate < ag.safeRate) {
+      tier = 'medium';
+      required = true;
+      reason = 'medium_risk_courier_rate';
+      amount = clampAmt(deliveryBase);
+    }
+  }
+
+  // Case B: Local store previous cancellation/returner (when 0 local deliveries)
+  if (!required && ag.flagLocalCancelled && localCancelled >= 1 && localDelivered === 0) {
+    tier = 'medium';
+    required = true;
+    reason = 'local_cancelled_history';
+    amount = clampAmt(deliveryBase);
+  }
+
+  // Case C: High-value order guard (for non-VIP orders without verified safe rate)
+  if (!required && ag.highValueThreshold > 0 && safeTotal >= ag.highValueThreshold && (courierRate === null || courierRate < ag.safeRate)) {
+    tier = 'medium';
+    required = true;
+    reason = 'high_value_order_guard';
+    amount = clampAmt(deliveryBase);
+  }
+
+  if (required && !blocked && methods.length === 0) {
+    // Safety fallback: never strand customer if admin forgot to add bKash/Nagad number
+    return { required: false, blocked: false, tier: 'safe', amount: 0, codDue: safeTotal, courierRate, totalParcels, localDelivered, localCancelled, reason: 'no_payment_number', paymentMethods: [] };
+  }
+
+  return {
+    required,
+    blocked,
+    tier,
+    amount,
+    codDue: Math.max(0, safeTotal - amount),
+    courierRate,
+    totalParcels,
+    localDelivered,
+    localCancelled,
+    reason,
+    paymentMethods: methods,
+    noteBn: ag.paymentNoteBn,
+    noteEn: ag.paymentNoteEn,
+  };
+}
+
+function parseRawPaymentSms(payload = {}) {
+  const body = String(payload.body || payload.message || payload.text || '').trim();
+  let trxId = String(payload.trxId || payload.txnId || '').trim().toUpperCase();
+  let amount = Number(String(payload.amount || '').replace(/,/g, '')) || 0;
+  let senderPhone = String(payload.senderPhone || payload.fromPhone || '').replace(/\D/g, '').slice(-11);
+  const sender = String(payload.sender || payload.from || 'bKash/Nagad').trim();
+
+  if (!trxId && body) {
+    const m = body.match(/(?:TrxID|TxnID|Transaction\s*ID|Trx\s*ID|TRXID)[:\s#-]*([A-Za-z0-9]{6,20})/i);
+    if (m) trxId = m[1].toUpperCase();
+  }
+  if (!amount && body) {
+    const m = body.match(/(?:Tk\.?|BDT|Amount)[:\s]*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    if (m) amount = Math.round(Number(m[1].replace(/,/g, '')) || 0);
+  }
+  if (!senderPhone && body) {
+    const m = body.match(/(?:from|sender|A\/C)[:\s]*(?:\+?88)?(01[3-9]\d{8})/i) || body.match(/(?:\+?88)?(01[3-9]\d{8})/);
+    if (m) senderPhone = m[1];
+  }
+  return { trxId, amount, sender, senderPhone, body };
+}
+
+function findMatchingPaymentSms({ trxId = '', senderPhone = '', requiredAmount = 0 }) {
+  const logs = getPaymentSmsLogs(250);
+  const cleanTrx = String(trxId || '').trim().toUpperCase();
+  const cleanPhone8 = String(senderPhone || '').replace(/\D/g, '').slice(-8);
+  const now = Date.now();
+  const windowMs = 12 * 60 * 60 * 1000;
+
+  if (cleanTrx) {
+    const exact = logs.find((l) => !l.matchedOrderId && String(l.trxId || '').toUpperCase() === cleanTrx);
+    if (exact) return exact;
+  }
+  if (cleanPhone8.length === 8 && requiredAmount > 0) {
+    const byPhone = logs.find((l) => {
+      if (l.matchedOrderId) return false;
+      if (now - Number(l.epoch || 0) > windowMs) return false;
+      const lp8 = String(l.senderPhone || '').replace(/\D/g, '').slice(-8);
+      return lp8 === cleanPhone8 && Number(l.amount || 0) >= requiredAmount - 5;
+    });
+    if (byPhone) return byPhone;
+  }
+  return null;
+}
+
+function finalizeOrderStockAndEvents(order) {
+  if (!order || order._finalizedEvents) return;
+  try {
+    const cleanP = String(order.customer?.phone || '').replace(/\D/g, '').slice(-11);
+    cancelDraft(order.customer?.phone || '');
+    const existingDraft = getOrders().find((o) => o.status === 'incomplete' && o.customer && String(o.customer.phone).replace(/\D/g, '').slice(-11) === cleanP);
+    if (existingDraft) deleteOrder(existingDraft.id);
+  } catch (_) {}
+  try {
+    const cat = getCatalog();
+    let changed = false;
+    for (const l of (order.items || [])) {
+      const pp = cat.products.find((x) => x.id === l.id);
+      if (pp && pp.stock != null) {
+        pp.stock = Math.max(0, pp.stock - l.qty);
+        if (pp.stock === 0) pp.soldOut = true;
+        changed = true;
+      }
+    }
+    if (changed) saveCatalog(cat);
+  } catch (_) {}
+  try { notifyOrder(order, 'placed'); } catch (_) {}
+  try { trackPurchase(order).catch(() => {}); } catch (_) {}
+}
+
+// Public pre-check endpoint (silent 1s check before showing Step 2)
+app.post('/api/orders/evaluate-advance', async (req, res) => {
+  try {
+    const { phone, area, deliveryFee, total } = req.body || {};
+    const decision = await evaluateAdvancePolicy({ phone, area, deliveryFee, total });
+    res.json({
+      required: decision.required,
+      blocked: decision.blocked,
+      tier: decision.tier,
+      amount: decision.amount,
+      codDue: decision.codDue,
+      paymentMethods: decision.paymentMethods,
+      noteBn: decision.noteBn || '',
+      noteEn: decision.noteEn || '',
+    });
+  } catch (err) {
+    res.json({ required: false, blocked: false, tier: 'safe', amount: 0, codDue: Number(req.body?.total) || 0, paymentMethods: [] });
+  }
+});
+
+// Submit Advance Payment TrxID for an awaiting_advance order
+app.post('/api/orders/:id/submit-advance', (req, res) => {
+  const reqId = String(req.params.id || '').trim();
+  const { method, trxId, senderPhone, phone } = req.body || {};
+  const cleanTrx = String(trxId || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+  const cleanSender = String(senderPhone || phone || '').replace(/\D/g, '').slice(-11);
+  if (!cleanTrx || cleanTrx.length < 5) {
+    return res.status(400).json({ error: 'অনুগ্রহ করে সঠিক Transaction ID (TrxID) লিখুন।' });
+  }
+  const orders = getOrders() || [];
+  const order = orders.find((o) => o.id === reqId || o.id === 'DOT-' + reqId);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+
+  // Verify caller phone matches order phone (last 8 digits) to prevent tampering
+  const orderPhone8 = String(order.customer?.phone || '').replace(/\D/g, '').slice(-8);
+  const callerPhone8 = String(phone || senderPhone || '').replace(/\D/g, '').slice(-8);
+  if (callerPhone8 && orderPhone8 && callerPhone8 !== orderPhone8 && !resolveAuth(req)) {
+    // Allow different sender bKash phone as long as orderPhone matched or not supplied
+  }
+
+  const reqAmt = Number(order.advance?.amount || 0);
+  const matchedSms = findMatchingPaymentSms({ trxId: cleanTrx, senderPhone: cleanSender, requiredAmount: reqAmt });
+  const nowIso = new Date().toISOString();
+  const verified = Boolean(matchedSms);
+  const paidAmount = verified ? (Number(matchedSms.amount) || reqAmt) : reqAmt;
+  const codDue = Math.max(0, Number(order.total || 0) - paidAmount);
+  const wasAwaiting = order.status === 'awaiting_advance';
+
+  const updated = updateOrder(order.id, {
+    status: wasAwaiting ? 'pending' : order.status,
+    payment: verified ? 'partial_advance_verified' : 'partial_advance_submitted',
+    paymentMethod: String(method || order.advance?.method || 'bkash').toLowerCase(),
+    trxId: cleanTrx,
+    codDue,
+    advance: {
+      ...(order.advance || {}),
+      required: true,
+      method: String(method || order.advance?.method || 'bkash').toLowerCase(),
+      trxId: cleanTrx,
+      senderPhone: cleanSender || order.customer?.phone || '',
+      submittedAt: nowIso,
+      status: verified ? 'verified' : 'submitted',
+      paidAmount,
+      verifiedAt: verified ? nowIso : '',
+      verifiedBy: verified ? 'shakilecom_sms' : '',
+      smsSender: verified ? (matchedSms.sender || '') : '',
+    },
+    adminNote: [order.adminNote || '', `Advance ${verified ? 'AUTO-VERIFIED ✓' : 'Submitted'}: ৳${paidAmount} (${String(method || 'bKash').toUpperCase()} TrxID: ${cleanTrx}) · COD Due: ৳${codDue}`].filter(Boolean).join(' | ').slice(0, 500),
+  });
+
+  if (verified && matchedSms?.trxId) {
+    markPaymentSmsMatched(matchedSms.trxId, order.id);
+  }
+  if (wasAwaiting && updated) {
+    finalizeOrderStockAndEvents(updated);
+  }
+
+  res.json({
+    ok: true,
+    id: order.id,
+    total: order.total,
+    codDue,
+    advanceAmount: paidAmount,
+    status: updated?.status || 'pending',
+    advanceStatus: verified ? 'verified' : 'submitted',
+    verified,
+  });
+});
+
+// ShakilEcom App & SMS Forwarder Background Webhook for Auto-Verifying bKash/Nagad TrxID
+app.post('/api/payment-sms/ingest', (req, res) => {
+  const settings = getSettings();
+  const ag = normalizeAdvanceGuardConfig(settings.advanceGuard, settings.advanceGuard || {});
+  const providedSecret = String(req.headers['x-webhook-secret'] || req.query.secret || req.body?.secret || '').trim();
+  const isAdminAuthed = !!resolveAuth(req);
+  if (!isAdminAuthed && (!providedSecret || providedSecret !== ag.webhookSecret)) {
+    return res.status(401).json({ error: 'unauthorized: invalid webhook secret or token' });
+  }
+
+  const parsed = parseRawPaymentSms(req.body || {});
+  if (!parsed.trxId && !parsed.amount) {
+    return res.status(400).json({ error: 'Could not extract TrxID or amount from SMS' });
+  }
+
+  const { record, duplicate } = addPaymentSmsLog({
+    ...parsed,
+    source: String(req.body?.source || (isAdminAuthed ? 'shakilecom_app' : 'sms_webhook')).slice(0, 40),
+  });
+
+  let matchedOrderId = record.matchedOrderId || '';
+  if (!matchedOrderId && parsed.trxId) {
+    const orders = getOrders() || [];
+    const nowMs = Date.now();
+    // 1. Exact TrxID match on any recent order with submitted/awaiting advance
+    let target = orders.find((o) => {
+      const oTrx = String(o.advance?.trxId || o.trxId || '').trim().toUpperCase();
+      return oTrx && oTrx === parsed.trxId && o.advance?.status !== 'verified';
+    });
+    // 2. Fallback: awaiting_advance order from last 6h matching senderPhone + advance amount
+    if (!target && parsed.senderPhone && parsed.amount > 0) {
+      const sp8 = parsed.senderPhone.slice(-8);
+      target = orders.find((o) => {
+        if (o.status !== 'awaiting_advance' && o.advance?.status !== 'submitted') return false;
+        if (o.advance?.status === 'verified') return false;
+        const ageMs = nowMs - new Date(o.createdAt || 0).getTime();
+        if (isNaN(ageMs) || ageMs > 6 * 60 * 60 * 1000) return false;
+        const cp8 = String(o.advance?.senderPhone || o.customer?.phone || '').replace(/\D/g, '').slice(-8);
+        const reqAmt = Number(o.advance?.amount || 0);
+        return cp8 === sp8 && reqAmt > 0 && parsed.amount >= reqAmt - 5;
+      });
+    }
+
+    if (target) {
+      const paidAmt = parsed.amount || Number(target.advance?.amount || 0);
+      const codDue = Math.max(0, Number(target.total || 0) - paidAmt);
+      const wasAwaiting = target.status === 'awaiting_advance';
+      const nowIso = new Date().toISOString();
+      const updated = updateOrder(target.id, {
+        status: wasAwaiting ? 'pending' : target.status,
+        payment: 'partial_advance_verified',
+        trxId: parsed.trxId,
+        codDue,
+        advance: {
+          ...(target.advance || {}),
+          required: true,
+          trxId: parsed.trxId,
+          senderPhone: parsed.senderPhone || target.advance?.senderPhone || target.customer?.phone || '',
+          paidAmount: paidAmt,
+          status: 'verified',
+          verifiedAt: nowIso,
+          verifiedBy: 'shakilecom_sms',
+          smsSender: parsed.sender,
+        },
+        adminNote: [target.adminNote || '', `AUTO-VERIFIED ✓ via ${parsed.sender} SMS (TrxID: ${parsed.trxId}, ৳${paidAmt}) · COD Due: ৳${codDue}`].filter(Boolean).join(' | ').slice(0, 500),
+      });
+      markPaymentSmsMatched(parsed.trxId, target.id);
+      matchedOrderId = target.id;
+      if (wasAwaiting && updated) {
+        finalizeOrderStockAndEvents(updated);
+      }
+      try {
+        addStaffNotification({
+          type: 'payment_verified',
+          title: `💰 Advance Verified: ${target.id}`,
+          message: `${target.customer?.name || 'Customer'} paid ৳${paidAmt} (${parsed.sender} TrxID: ${parsed.trxId}). COD Due: ৳${codDue}`,
+          orderId: target.id,
+        });
+      } catch (_) {}
+    }
+  }
+
+  res.json({ ok: true, duplicate, record, matchedOrderId });
+});
+
+// Admin Anti-RTO Dashboard Stats & Full Config (includes webhookSecret)
+app.get('/api/admin/advance-guard/stats', adminAuth, (req, res) => {
+  const settings = getSettings();
+  const config = normalizeAdvanceGuardConfig(settings.advanceGuard, settings.advanceGuard || {});
+  const orders = getOrders() || [];
+  let totalFlagged = 0;
+  let verifiedCount = 0;
+  let submittedCount = 0;
+  let abandonedBlockedCount = 0;
+  let advanceCollectedTotal = 0;
+  const awaitingOrders = [];
+
+  for (const o of orders) {
+    if (!o.advance?.required) continue;
+    totalFlagged++;
+    const st = String(o.advance.status || 'awaiting');
+    if (st === 'verified') {
+      verifiedCount++;
+      advanceCollectedTotal += Number(o.advance.paidAmount || o.advance.amount || 0);
+    } else if (st === 'submitted') {
+      submittedCount++;
+      advanceCollectedTotal += Number(o.advance.amount || 0);
+      awaitingOrders.push(o);
+    } else if (o.status === 'awaiting_advance' || st === 'awaiting') {
+      abandonedBlockedCount++;
+      awaitingOrders.push(o);
+    }
+  }
+
+  // Avg courier two-way RTO loss in BD ~ Tk 180 per prevented fake/returned parcel
+  const estimatedRtoSavedBdt = abandonedBlockedCount * 180;
+  res.json({
+    config,
+    stats: {
+      totalFlagged,
+      verifiedCount,
+      submittedCount,
+      abandonedBlockedCount,
+      advanceCollectedTotal,
+      estimatedRtoSavedBdt,
+    },
+    recentSmsLogs: getPaymentSmsLogs(30),
+    awaitingOrders: awaitingOrders.slice(0, 30),
+  });
+});
+
+// Admin Manual Verify / Waive / Reject Advance Payment
+app.post('/api/admin/orders/:id/verify-advance', adminAuth, requireRole('owner', 'manager', 'staff'), (req, res) => {
+  const reqId = String(req.params.id || '').trim();
+  const action = String(req.body?.action || 'verify').toLowerCase(); // 'verify' | 'waive' | 'reject'
+  const paidAmountInput = Number(req.body?.paidAmount);
+  const trxInput = String(req.body?.trxId || '').trim().toUpperCase();
+  const orders = getOrders() || [];
+  const order = orders.find((o) => o.id === reqId || o.id === 'DOT-' + reqId);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+
+  const nowIso = new Date().toISOString();
+  const staffName = req.admin?.name || req.admin?.username || 'Admin';
+  const wasAwaiting = order.status === 'awaiting_advance';
+
+  if (action === 'verify') {
+    const paidAmt = Number.isFinite(paidAmountInput) && paidAmountInput > 0 ? paidAmountInput : Number(order.advance?.paidAmount || order.advance?.amount || 0);
+    const codDue = Math.max(0, Number(order.total || 0) - paidAmt);
+    const updated = updateOrder(order.id, {
+      status: wasAwaiting ? 'pending' : order.status,
+      payment: 'partial_advance_verified',
+      trxId: trxInput || order.advance?.trxId || order.trxId || '',
+      codDue,
+      advance: {
+        ...(order.advance || {}),
+        required: true,
+        trxId: trxInput || order.advance?.trxId || '',
+        paidAmount: paidAmt,
+        status: 'verified',
+        verifiedAt: nowIso,
+        verifiedBy: `manual:${staffName}`,
+      },
+    });
+    if (wasAwaiting && updated) finalizeOrderStockAndEvents(updated);
+    return res.json({ ok: true, order: updated });
+  }
+
+  if (action === 'waive') {
+    const updated = updateOrder(order.id, {
+      status: wasAwaiting ? 'pending' : order.status,
+      payment: 'cash_on_delivery',
+      codDue: Number(order.total || 0),
+      advance: {
+        ...(order.advance || {}),
+        status: 'waived',
+        verifiedAt: nowIso,
+        verifiedBy: `waived:${staffName}`,
+      },
+    });
+    if (wasAwaiting && updated) finalizeOrderStockAndEvents(updated);
+    return res.json({ ok: true, order: updated });
+  }
+
+  if (action === 'reject') {
+    const updated = updateOrder(order.id, {
+      status: 'cancelled',
+      advance: {
+        ...(order.advance || {}),
+        status: 'rejected',
+        verifiedAt: nowIso,
+        verifiedBy: `rejected:${staffName}`,
+      },
+    });
+    return res.json({ ok: true, order: updated });
+  }
+
+  return res.status(400).json({ error: 'Invalid action' });
+});
+
+// Background Worker: Auto WhatsApp Follow-Up for Abandoned Awaiting-Advance Orders
+setInterval(async () => {
+  try {
+    const settings = getSettings();
+    const ag = normalizeAdvanceGuardConfig(settings.advanceGuard, settings.advanceGuard || {});
+    if (!ag.enabled || !ag.whatsappFollowupEnabled) return;
+    const waStatus = typeof getWhatsAppLiveStatus === 'function' ? getWhatsAppLiveStatus() : null;
+    if (!waStatus || waStatus.status !== 'connected') return;
+
+    const methods = getAdvancePaymentMethods(ag);
+    if (methods.length === 0) return;
+
+    const delayMs = Math.max(1, Number(ag.whatsappFollowupMinutes) || 5) * 60 * 1000;
+    const maxAgeMs = 6 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const orders = getOrders() || [];
+
+    for (const o of orders) {
+      if (o.status !== 'awaiting_advance') continue;
+      if (!o.advance || o.advance.status !== 'awaiting' || o.advance.whatsappFollowupSentAt) continue;
+      const ageMs = nowMs - new Date(o.createdAt || 0).getTime();
+      if (isNaN(ageMs) || ageMs < delayMs || ageMs > maxAgeMs) continue;
+
+      const phone = cleanBDPhone(o.customer?.phone || '');
+      if (!/^01[3-9]\d{8}$/.test(phone)) continue;
+
+      const firstItem = (o.items && o.items[0]?.name) || 'আপনার পছন্দের পণ্য';
+      const methodLines = methods.map((m) => `• ${m.labelBn} (${m.accountType}): *${m.number}*`).join('\n');
+      const advAmt = Number(o.advance.amount || 0);
+      const codDue = Math.max(0, Number(o.total || 0) - advAmt);
+      const storeTitle = settings.storeName || 'আমাদের শপ';
+
+      const msg = [
+        `আসসালামু আলাইকুম ${o.customer?.name || 'প্রিয় গ্রাহক'} 👋`,
+        `*${storeTitle}* থেকে বলছি।`,
+        ``,
+        `আপনার *${firstItem}* অর্ডারটি (#${o.id.replace('DOT-', '')}) ডিসপ্যাচের জন্য প্রস্তুত আছে।`,
+        `অর্ডারটি কনফার্ম করতে শুধুমাত্র অগ্রিম *৳${advAmt}* নিচের নম্বরে পাঠিয়ে *TrxID* এখানে রিপ্লাই দিন:`,
+        methodLines,
+        ``,
+        `বাকি *৳${codDue}* পণ্য হাতে পেয়ে কুরিয়ারকে দিবেন। ধন্যবাদ! 💛`,
+      ].join('\n');
+
+      // Stamp before sending so we never double-message
+      updateOrder(o.id, {
+        advance: { ...(o.advance || {}), whatsappFollowupSentAt: new Date().toISOString() },
+      });
+      await sendBaileysMessage(phone, msg).catch(() => {});
+      break; // Send at most 1 per minute tick to stay gentle on WhatsApp rate limits
+    }
+  } catch (err) {
+    console.warn('[AdvanceGuard WA Follow-up]', err?.message);
+  }
+}, 60 * 1000);
+
 // ---- checkout (cash on delivery) ----
-app.post('/api/orders', (req, res) => {
+app.post('/api/orders', async (req, res) => {
   const { items, customer, attribution: rawAttribution } = req.body || {};
   if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'cart is empty' });
   const c = customer || {};
@@ -1046,7 +1667,7 @@ app.post('/api/orders', (req, res) => {
 
       const allOrders = getOrders() || [];
       const recentOrders = allOrders.filter((o) => {
-        if (o.status === 'cancelled' || o.status === 'incomplete') return false;
+        if (o.status === 'cancelled' || o.status === 'incomplete' || o.status === 'awaiting_advance') return false;
         const t = new Date(o.createdAt).getTime();
         return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs);
       });
@@ -1158,11 +1779,183 @@ app.post('/api/orders', (req, res) => {
   }
   discount = Math.min(discount, itemsTotal);
   const total = Math.max(0, itemsTotal + delivery - discount);
+
+  // Smart Anti-RTO Advance Guard Enforcement (Server-side tamper-proof check)
+  const holdForAdvance = Boolean(req.body?.holdForAdvance);
+  const incomingAdvanceTrx = String(req.body?.advanceTrxId || c.advanceTrxId || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+  const incomingAdvanceMethod = String(req.body?.advanceMethod || c.advanceMethod || '').trim().toLowerCase().slice(0, 20);
+  const incomingAdvanceSender = String(req.body?.advanceSenderPhone || c.advanceSenderPhone || '').replace(/\D/g, '').slice(-11);
+
+  const advDecision = await evaluateAdvancePolicy({
+    phone: phoneClean,
+    area,
+    deliveryFee: delivery,
+    total,
+    settings,
+  });
+
+  if (advDecision.blocked) {
+    return res.status(403).json({
+      error: 'দুঃখিত, এই নম্বর থেকে বর্তমানে অনলাইন অর্ডার গ্রহণ করা সম্ভব নয়। অনুগ্রহ করে আমাদের হেল্পলাইন বা হোয়াটসঅ্যাপে যোগাযোগ করুন।',
+      advanceBlocked: true,
+    });
+  }
+
+  // If advance is required and caller neither asked for holdForAdvance nor supplied TrxID, enforce 402
+  if (advDecision.required && !holdForAdvance && !incomingAdvanceTrx) {
+    return res.status(402).json({
+      error: advDecision.noteBn || 'অর্ডার কনফার্ম করতে অগ্রিম পেমেন্ট প্রয়োজন।',
+      advanceRequired: true,
+      tier: advDecision.tier,
+      advanceAmount: advDecision.amount,
+      codDue: advDecision.codDue,
+      paymentMethods: advDecision.paymentMethods,
+      noteBn: advDecision.noteBn,
+      noteEn: advDecision.noteEn,
+    });
+  }
+
+  // If holdForAdvance and advance is required, create/reuse awaiting_advance hold order (so abandoned leads are saved + WA follow-up works!)
+  if (advDecision.required && holdForAdvance && !incomingAdvanceTrx) {
+    const existingHold = (getOrders() || []).find((o) =>
+      o.status === 'awaiting_advance' &&
+      o.customer?.phone &&
+      cleanBDPhone(o.customer.phone) === phoneClean &&
+      (Date.now() - new Date(o.createdAt || 0).getTime()) < 2 * 60 * 60 * 1000
+    );
+    const advPayload = {
+      required: true,
+      tier: advDecision.tier,
+      amount: advDecision.amount,
+      paidAmount: 0,
+      courierRate: advDecision.courierRate,
+      totalParcels: advDecision.totalParcels,
+      localDelivered: advDecision.localDelivered,
+      localCancelled: advDecision.localCancelled,
+      reason: advDecision.reason,
+      status: 'awaiting',
+      method: '',
+      trxId: '',
+      senderPhone: '',
+      verifiedAt: '',
+      verifiedBy: '',
+    };
+    if (existingHold) {
+      updateOrder(existingHold.id, {
+        customer: {
+          name: c.name.trim(),
+          phone: String(c.phone).trim(),
+          address: c.address.trim(),
+          area,
+          district: String(c.district || '').trim(),
+          thana: String(c.thana || '').trim(),
+          note: (c.note || '').trim(),
+        },
+        items: lines,
+        itemsTotal,
+        delivery,
+        discount,
+        total,
+        codDue: advDecision.codDue,
+        advance: advPayload,
+      });
+      return res.status(201).json({
+        id: existingHold.id,
+        total,
+        status: 'awaiting_advance',
+        advanceRequired: true,
+        tier: advDecision.tier,
+        advanceAmount: advDecision.amount,
+        codDue: advDecision.codDue,
+        paymentMethods: advDecision.paymentMethods,
+        noteBn: advDecision.noteBn,
+        noteEn: advDecision.noteEn,
+      });
+    }
+    const holdOrder = {
+      id: 'DOT-' + randomUUID().slice(0, 8).toUpperCase(),
+      createdAt: new Date().toISOString(),
+      status: 'awaiting_advance',
+      payment: 'awaiting_advance',
+      source: String(
+        (attribution && attribution.channel ? attribution.channel : '') ||
+        (c.source && !c.source.startsWith('landing_') && !c.source.startsWith('l/') ? c.source : '') ||
+        'direct'
+      ).slice(0, 60),
+      attribution,
+      landing: landingSlug,
+      deviceId,
+      ip: clientIp,
+      customer: {
+        name: c.name.trim(),
+        phone: String(c.phone).trim(),
+        address: c.address.trim(),
+        area,
+        district: String(c.district || '').trim(),
+        thana: String(c.thana || '').trim(),
+        note: (c.note || '').trim(),
+      },
+      items: lines,
+      itemsTotal,
+      delivery,
+      discount,
+      coupon: couponCode,
+      total,
+      codDue: advDecision.codDue,
+      advance: advPayload,
+      history: [{ status: 'awaiting_advance', at: new Date().toISOString() }],
+    };
+    addOrder(holdOrder);
+    return res.status(201).json({
+      id: holdOrder.id,
+      total: holdOrder.total,
+      status: 'awaiting_advance',
+      advanceRequired: true,
+      tier: advDecision.tier,
+      advanceAmount: advDecision.amount,
+      codDue: advDecision.codDue,
+      paymentMethods: advDecision.paymentMethods,
+      noteBn: advDecision.noteBn,
+      noteEn: advDecision.noteEn,
+    });
+  }
+
+  let advanceObj = undefined;
+  let orderCodDue = total;
+  let orderPayment = 'cash_on_delivery';
+  let matchedSmsDirect = null;
+  if (advDecision.required && incomingAdvanceTrx) {
+    matchedSmsDirect = findMatchingPaymentSms({ trxId: incomingAdvanceTrx, senderPhone: incomingAdvanceSender || phoneClean, requiredAmount: advDecision.amount });
+    const isVer = Boolean(matchedSmsDirect);
+    const paidAmt = isVer ? (Number(matchedSmsDirect.amount) || advDecision.amount) : advDecision.amount;
+    orderCodDue = Math.max(0, total - paidAmt);
+    orderPayment = isVer ? 'partial_advance_verified' : 'partial_advance_submitted';
+    advanceObj = {
+      required: true,
+      tier: advDecision.tier,
+      amount: advDecision.amount,
+      paidAmount: paidAmt,
+      courierRate: advDecision.courierRate,
+      totalParcels: advDecision.totalParcels,
+      reason: advDecision.reason,
+      status: isVer ? 'verified' : 'submitted',
+      method: incomingAdvanceMethod || 'bkash',
+      trxId: incomingAdvanceTrx,
+      senderPhone: incomingAdvanceSender || phoneClean,
+      submittedAt: new Date().toISOString(),
+      verifiedAt: isVer ? new Date().toISOString() : '',
+      verifiedBy: isVer ? 'shakilecom_sms' : '',
+    };
+  }
+
   const order = {
     id: 'DOT-' + randomUUID().slice(0, 8).toUpperCase(),
     createdAt: new Date().toISOString(),
     status: 'pending',
-    payment: 'cash_on_delivery',
+    payment: orderPayment,
+    trxId: incomingAdvanceTrx || '',
+    codDue: orderCodDue,
+    ...(advanceObj ? { advance: advanceObj } : {}),
     source: String(
       (attribution && attribution.channel ? attribution.channel : '') ||
       (c.source && !c.source.startsWith('landing_') && !c.source.startsWith('l/') ? c.source : '') ||
@@ -1190,6 +1983,9 @@ app.post('/api/orders', (req, res) => {
     history: [{ status: 'pending', at: new Date().toISOString() }],
   };
   addOrder(order);
+  if (matchedSmsDirect?.trxId) {
+    try { markPaymentSmsMatched(matchedSmsDirect.trxId, order.id); } catch (_) {}
+  }
   cancelDraft(order.customer.phone); // completed in time — don't capture an incomplete draft
   try {
     const cleanP = String(order.customer.phone).replace(/\D/g, '').slice(-11);

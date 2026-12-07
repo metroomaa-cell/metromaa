@@ -16,6 +16,7 @@ import { SecrateAiAssistant } from './SecrateAiAssistant';
 import { AdminSecuritySessionsPanel } from './AdminSecuritySessionsPanel';
 import { SaikaAiAdmin, type SaikaSection } from './SaikaAiAdmin';
 import { EcomDriveDashboard } from './EcomDriveDashboard';
+import { SmartAdvanceGuardAdmin } from './SmartAdvanceGuardAdmin';
 
 const KEY = 'dot_admin';
 // adminTranslate and t are imported from ./language
@@ -56,7 +57,7 @@ async function aFetch(path: string, opts: any = {}) {
   return res;
 }
 
-const STATUSES = ['pending', 'incomplete', 'approved', 'hold', 'confirmed', 'shipped', 'delivered', 'cancelled', 'return', 'lost'];
+const STATUSES = ['pending', 'awaiting_advance', 'incomplete', 'approved', 'hold', 'confirmed', 'shipped', 'delivered', 'cancelled', 'return', 'lost'];
 const COURIERS = ['Pathao', 'Steadfast', 'RedX', 'Sundarban', 'eCourier', 'Paperfly'];
 function timeAgo(iso: string) {
   if (!iso) return '';
@@ -8936,6 +8937,27 @@ function OrdersAdmin({
                   <strong>{paymentLabel}</strong>
                   <small className={isPaid ? 'is-paid' : isCodPayment ? 'is-cod' : 'is-unpaid'}>{paymentStateLabel}</small>
                 </span>
+                {o.advance?.required && (
+                  <span
+                    title={o.advance?.trxId ? `TrxID: ${o.advance.trxId} (${o.advance.verifiedBy || 'submitted'})` : 'Advance required by Anti-RTO Guard'}
+                    style={{
+                      display: 'inline-block',
+                      marginTop: 2,
+                      padding: '2px 6px',
+                      borderRadius: 6,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      background: o.advance.status === 'verified' ? 'rgba(16,185,129,0.18)' : o.advance.status === 'submitted' ? 'rgba(59,130,246,0.18)' : 'rgba(245,158,11,0.18)',
+                      color: o.advance.status === 'verified' ? '#34d399' : o.advance.status === 'submitted' ? '#93c5fd' : '#fcd34d',
+                    }}
+                  >
+                    {o.advance.status === 'verified'
+                      ? `✓ Adv ৳${o.advance.paidAmount || o.advance.amount} · COD ৳${o.codDue ?? Math.max(0, Number(o.total || 0) - Number(o.advance.paidAmount || o.advance.amount || 0))}`
+                      : o.advance.status === 'submitted'
+                      ? `⏳ Adv ৳${o.advance.amount} (${o.advance.trxId || 'TrxID'})`
+                      : `🛡️ Awaiting Adv ৳${o.advance.amount}`}
+                  </span>
+                )}
               </div>
 
               {/* 6. Status Dropdown */}
@@ -14972,6 +14994,8 @@ function FraudDetectorAdmin({ embedded = false }: { embedded?: boolean }) {
           </div>
         </div>
       )}
+
+      <SmartAdvanceGuardAdmin aFetch={aFetch} />
 
       <div className="sa-card" style={{ padding: 22, marginTop: embedded ? 20 : 0, border: '1px solid rgba(239, 68, 68, 0.28)', background: 'linear-gradient(180deg, rgba(239, 68, 68, 0.04) 0%, rgba(15, 23, 42, 0.6) 100%)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10, borderBottom: '1px solid rgba(255, 255, 255, 0.08)', paddingBottom: 14 }}>
