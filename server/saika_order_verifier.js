@@ -430,28 +430,33 @@ export async function verifyChatOrderWithFraudAndGeo({
   const aaCfg = getAutoApproveConfig(integrations);
   const effectiveDelivery = Number(deliveryFee || (geo.area === 'inside' ? (settings.deliveryInside ?? 80) : (settings.deliveryOutside ?? 130)));
 
-  // 1. Live Courier Fraud Check (24h cached first so BDCourier credits are never wasted; 4.5s timeout guard!)
-  let courierStats = { total: 0, delivered: 0, cancelled: 0, successRate: null, checked: false, source: '' };
+  // 1. Live Courier Fraud Check (24h cached first so BDCourier credits are never wasted; 7.5s timeout guard with parallel providers!)
+  let courierStats = { total: 0, delivered: 0, cancelled: 0, finished: 0, successRate: null, checked: false, source: '' };
   if (typeof fraudCheck === 'function' && phone) {
     try {
       const frRes = await Promise.race([
-        fraudCheck(phone, null, { forceRefresh: false }),
-        new Promise((resolve) => setTimeout(() => resolve(null), 4500)),
+        fraudCheck(phone, null, { forceRefresh: false, providerTimeoutMs: 5000 }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 7500)),
       ]);
-      if (frRes && typeof frRes === 'object') {
+      if (frRes && typeof frRes === 'object' && frRes.ok !== false) {
         const tot = Number(frRes.totalParcels ?? frRes.total ?? frRes.summary?.total_parcel ?? 0) || 0;
-        const del = Number(frRes.deliveredParcels ?? frRes.delivered ?? frRes.summary?.success_parcel ?? 0) || 0;
-        const can = Number(frRes.cancelledParcels ?? frRes.cancelled ?? frRes.summary?.cancelled_parcel ?? Math.max(0, tot - del)) || 0;
-        const rate = tot > 0
-          ? Math.round((del / tot) * 100)
-          : (Number.isFinite(Number(frRes.successRate)) && tot > 0 ? Number(frRes.successRate) : null);
+        const del = Number(frRes.deliveredParcels ?? frRes.delivered ?? frRes.success ?? frRes.summary?.success_parcel ?? 0) || 0;
+        const can = Number(frRes.cancelledParcels ?? frRes.cancelled ?? frRes.cancel ?? frRes.summary?.cancelled_parcel ?? 0) || 0;
+        // CRITICAL: Never treat in-progress/pending internal orders as cancelled (0% success rate)!
+        const finished = del + can;
+        const rate = finished > 0
+          ? Math.round((del / finished) * 100)
+          : (Number.isFinite(Number(frRes.successRate)) && finished > 0
+            ? Number(frRes.successRate)
+            : (Number.isFinite(Number(frRes.rate)) && finished > 0 ? Number(frRes.rate) : null));
         courierStats = {
           total: tot,
           delivered: del,
           cancelled: can,
+          finished,
           successRate: rate,
           checked: true,
-          source: frRes.source || 'courier_intel',
+          source: frRes.cached ? 'courier_cache' : (frRes.source || 'courier_live'),
         };
       }
     } catch (_) {}
@@ -479,10 +484,10 @@ export async function verifyChatOrderWithFraudAndGeo({
   if (geo.thana) score += 5;
 
   let isHighRisk = false;
-  if (courierStats.checked && courierStats.total > 0 && courierStats.successRate !== null) {
+  if (courierStats.checked && courierStats.finished > 0 && courierStats.successRate !== null) {
     if (courierStats.successRate >= aaCfg.minCourierSuccessRate) {
       score += 25;
-    } else if (courierStats.successRate < aaCfg.highRiskThreshold && courierStats.total >= 2) {
+    } else if (courierStats.successRate < aaCfg.highRiskThreshold && courierStats.finished >= 2) {
       score -= 40;
       isHighRisk = true;
     } else {
@@ -508,25 +513,27 @@ export async function verifyChatOrderWithFraudAndGeo({
   } else if (isHighRisk) {
     decision = 'high_risk_hold';
     status = 'pending';
-    reasonBn = `🔴 হাই-রিস্ক কুরিয়ার হিস্ট্রি (${courierStats.delivered}/${courierStats.total} ডেলিভারি, ${courierStats.successRate}%) — স্টাফ রিভিউ প্রয়োজন`;
+    reasonBn = `🔴 হাই-রিস্ক কুরিয়ার হিস্ট্রি (${courierStats.delivered}/${courierStats.finished} ডেলিভারি, ${courierStats.successRate}%) — স্টাফ রিভিউ প্রয়োজন`;
   } else if (aaCfg.maxAutoApproveTotal > 0 && total > aaCfg.maxAutoApproveTotal) {
     decision = 'pending_review';
     status = 'pending';
     reasonBn = `🟡 বড় অর্ডার (৳${total} > লিমিট ৳${aaCfg.maxAutoApproveTotal}) — স্টাফ ভেরিফিকেশনের জন্য পেন্ডিং রাখা হয়েছে`;
-  } else if (aaCfg.enabled && courierStats.checked && courierStats.total >= aaCfg.minDeliveredParcels && courierStats.successRate !== null && courierStats.successRate >= aaCfg.minCourierSuccessRate) {
+  } else if (aaCfg.enabled && courierStats.checked && courierStats.delivered >= aaCfg.minDeliveredParcels && courierStats.successRate !== null && courierStats.successRate >= aaCfg.minCourierSuccessRate) {
     decision = 'auto_approved';
     status = 'confirmed';
-    reasonBn = `✅ Saika Auto-Approved · কুরিয়ার সাকসেস ${courierStats.successRate}% (${courierStats.delivered}/${courierStats.total}) · ঠিকানা: ${geoTag}`;
-  } else if (aaCfg.enabled && courierStats.checked && courierStats.total === 0 && aaCfg.allowNewCustomerAutoApprove) {
+    reasonBn = `✅ Saika Auto-Approved · কুরিয়ার সাকসেস ${courierStats.successRate}% (${courierStats.delivered}/${courierStats.finished}) · ঠিকানা: ${geoTag}`;
+  } else if (aaCfg.enabled && courierStats.checked && courierStats.finished === 0 && aaCfg.allowNewCustomerAutoApprove) {
     decision = 'auto_approved';
     status = 'confirmed';
     reasonBn = `✅ Saika Auto-Approved (নতুন কাস্টমার, পূর্ণ ঠিকানা: ${geoTag})`;
   } else {
     decision = 'pending_review';
     status = 'pending';
-    reasonBn = courierStats.total === 0
-      ? `🟡 নতুন নম্বর (০ কুরিয়ার হিস্ট্রি) — নিরাপত্তার জন্য পেন্ডিং রাখা হয়েছে · ঠিকানা: ${geoTag}`
-      : `🟡 কুরিয়ার সাকসেস ${courierStats.successRate ?? 'অজানা'}% (${courierStats.delivered}/${courierStats.total}) — স্টাফ রিভিউ প্রয়োজন`;
+    reasonBn = !courierStats.checked
+      ? `🟡 কুরিয়ার ডেটা এই মুহূর্তে যাচাই করা যায়নি — নিরাপত্তার জন্য পেন্ডিং রাখা হয়েছে · ঠিকানা: ${geoTag}`
+      : (courierStats.finished === 0
+        ? `🟡 নতুন নম্বর (০ সম্পন্ন কুরিয়ার হিস্ট্রি) — নিরাপত্তার জন্য পেন্ডিং রাখা হয়েছে · ঠিকানা: ${geoTag}`
+        : `🟡 কুরিয়ার সাকসেস ${courierStats.successRate ?? 'অজানা'}% (${courierStats.delivered}/${courierStats.finished}) — স্টাফ রিভিউ প্রয়োজন`);
   }
 
   return {

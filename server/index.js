@@ -4903,6 +4903,7 @@ registerOmnichannelRoutes(app, {
   getLandings,
   getOrders,
   addOrder,
+  updateOrder,
   getWaInboxThreads,
   getWaMessages,
   sendBaileysMessage,
@@ -5985,16 +5986,24 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
     console.error('Store fraud history error:', err);
   }
 
-  // 2. Direct Steadfast Fraud API Check
+  // 2, 3, 4: Run Steadfast, Pathao & External Aggregator (BDCourier) IN PARALLEL so total latency stays ~1.5-3.5s instead of 9-15s!
+  const providerTimeoutMs = Number(options.providerTimeoutMs) || 5500;
   const sfAcc = allSavedCouriers.find(
     (c) => c.enabled && String(c.provider || '').toLowerCase() === 'steadfast' && (c.apiKey || c.clientId) && (c.apiSecret || c.clientSecret)
   );
-  if (sfAcc) {
+  const pathaoAcc = allSavedCouriers.find(
+    (c) => c.enabled && String(c.provider || '').toLowerCase() === 'pathao' && c.clientId && c.username
+  );
+
+  const checkSteadfastTask = async () => {
+    if (!sfAcc) return [];
+    const out = [];
     try {
       const apiKey = sfAcc.apiKey || sfAcc.clientId;
       const secretKey = sfAcc.apiSecret || sfAcc.clientSecret;
       const sfRes = await fetchIPv4(`https://portal.packzy.com/api/v1/fraud_check/${p0}`, {
         method: 'GET',
+        timeout: providerTimeoutMs,
         headers: {
           'Api-Key': apiKey,
           'Secret-Key': secretKey,
@@ -6007,7 +6016,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
         const t = Number(sfData.total_parcel ?? sfData.total ?? 0);
         const d = Number(sfData.total_delivery ?? sfData.delivered ?? 0);
         const c = Number(sfData.total_cancelled ?? sfData.cancelled ?? 0);
-        couriersList.push({
+        out.push({
           courier: 'Steadfast',
           source: 'steadfast',
           total: t,
@@ -6017,7 +6026,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
           returnRate: t > 0 ? Math.round((c / t) * 100) : 0,
         });
       } else if (sfData.status === 403 || (sfData.message && sfData.message.toLowerCase().includes('inactive'))) {
-        couriersList.push({
+        out.push({
           courier: 'Steadfast',
           source: 'steadfast',
           total: 0,
@@ -6030,19 +6039,22 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
         });
       }
     } catch (err) {
-      console.error('Steadfast live fraud check error:', err);
+      console.error('Steadfast live fraud check error:', err?.message || err);
     }
-  }
+    return out;
+  };
 
-  // 3. Direct Pathao Success Rate API (if Pathao is configured)
-  const pathaoAcc = allSavedCouriers.find(
-    (c) => c.enabled && String(c.provider || '').toLowerCase() === 'pathao' && c.clientId && c.username
-  );
-  if (pathaoAcc) {
+  const checkPathaoTask = async () => {
+    if (!pathaoAcc) return [];
+    const out = [];
     try {
-      const token = await getPathaoToken(pathaoAcc);
+      const token = await Promise.race([
+        getPathaoToken(pathaoAcc),
+        new Promise((resolve) => setTimeout(() => resolve(null), Math.min(3500, providerTimeoutMs))),
+      ]);
       if (token) {
         const pRes = await fetchIPv4(`https://api-hermes.pathao.com/aladdin/api/v1/user/success-rate?phone=${p0}`, {
+          timeout: providerTimeoutMs,
           headers: {
             'Authorization': `Bearer ${token}`,
             'Accept': 'application/json',
@@ -6057,7 +6069,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
           let t = Number(pInfo.total_order ?? pInfo.total_parcel ?? pInfo.total ?? 0);
           if (t < d + c) t = d + c;
           if (t > 0 || d > 0 || c > 0) {
-            couriersList.push({
+            out.push({
               courier: 'Pathao',
               source: 'pathao',
               total: t,
@@ -6069,18 +6081,23 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
           }
         }
       }
-    } catch (err) {}
-  }
+    } catch (_) {}
+    return out;
+  };
 
-  // 4. External Aggregated Fraud Check (BDCourier, FraudChecker, Custom API)
-  if (fr.enabled && (fr.url || fr.bdcourierApiKey)) {
+  const checkExternalTask = async () => {
+    const out = [];
+    let localAggSummary = null;
+    let localRiskVerdict = null;
+    if (!(fr.enabled && (fr.url || fr.bdcourierApiKey))) {
+      return { items: out, aggSummary: null, verdict: null };
+    }
     try {
       let url = fr.url;
       let method = (fr.method || 'GET').toUpperCase();
       let headers = { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
       let body = undefined;
 
-      // Direct BDCourier Integration if API key is configured or URL is bdcourier
       if (fr.bdcourierApiKey || (url && url.includes('bdcourier'))) {
         const apiKey = String(fr.bdcourierApiKey || '').trim() || (fr.headers ? (() => { try { return JSON.parse(fr.headers).Authorization?.replace(/^Bearer\s+/i, ''); } catch { return ''; } })() : '');
         url = url || 'https://api.bdcourier.com/courier-check';
@@ -6098,15 +6115,15 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
 
       let extRes;
       try {
-        extRes = await fetchIPv4(url, { method, headers, body });
+        extRes = await fetchIPv4(url, { method, headers, body, timeout: providerTimeoutMs });
         if (!extRes.ok && url && url.includes('bdcourier.com/courier-check')) {
           try {
-            const fallbackRes = await fetchIPv4('https://api.bdcourier.com/old/courier-check', { method, headers, body });
+            const fallbackRes = await fetchIPv4('https://api.bdcourier.com/old/courier-check', { method, headers, body, timeout: Math.min(3500, providerTimeoutMs) });
             if (fallbackRes.ok) extRes = fallbackRes;
           } catch {}
         }
       } catch (networkErr) {
-        couriersList.push({
+        out.push({
           courier: 'BD Courier API',
           source: 'aggregator',
           total: 0,
@@ -6129,7 +6146,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
           if (extRes.status === 401 || (errMsg && errMsg.toLowerCase().includes('token not found'))) {
             errMsg = 'Invalid Bearer token: Token not found in database. Please click copy (📋) next to API Key on app.courier.com.bd/api and save.';
           }
-          couriersList.push({
+          out.push({
             courier: 'BD Courier API',
             source: 'aggregator',
             total: 0,
@@ -6143,18 +6160,17 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
         }
       }
 
-      // Check if extData has courier breakdown:
-      riskVerdict = extData.risk_verdict || null;
+      localRiskVerdict = extData.risk_verdict || null;
 
       if (extRes && extRes.ok && extData.status !== 'error') {
         const courierMap = extData.courierData || extData.courier_data || extData.couriers || extData.data?.courierData || extData.data?.couriers || extData.data;
-        aggregatorSummary = extData.data?.summary || extData.summary || null;
+        localAggSummary = extData.data?.summary || extData.summary || null;
         const knownCouriers = ['steadfast', 'pathao', 'redx', 'carrybee', 'paperfly', 'ecourier', 'e_courier', 'sundarban', 'sa_paribahan', 'courrierfast', 'parceldex'];
         let foundNested = false;
 
         if (typeof courierMap === 'object' && courierMap !== null) {
           for (const k of Object.keys(courierMap)) {
-            if (k.toLowerCase() === 'summary') continue; // Skip summary row so it never double counts
+            if (k.toLowerCase() === 'summary') continue;
             const lk = k.toLowerCase().replace(/[^a-z0-9]/g, '');
             const matchedKnown = knownCouriers.find((c) => lk.includes(c));
             if (matchedKnown || (courierMap[k] && typeof courierMap[k] === 'object' && ('total' in courierMap[k] || 'delivered' in courierMap[k] || 'total_parcel' in courierMap[k]))) {
@@ -6170,34 +6186,17 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
               const subRate = sub.success_ratio != null ? Math.round(Number(sub.success_ratio)) : (t > 0 ? Math.round((d / t) * 100) : 0);
               const subReturnRate = t > 0 ? (sub.success_ratio != null ? Math.max(0, 100 - subRate) : Math.round((c / t) * 100)) : 0;
 
-              const existingIdx = couriersList.findIndex((x) => x.courier.toLowerCase() === cName.toLowerCase());
-              if (existingIdx >= 0) {
-                if (t >= couriersList[existingIdx].total) {
-                  couriersList[existingIdx] = {
-                    courier: cName,
-                    source: 'aggregator',
-                    total: t,
-                    delivered: d,
-                    cancelled: c,
-                    rate: subRate,
-                    returnRate: subReturnRate,
-                    logo,
-                    notice,
-                  };
-                }
-              } else {
-                couriersList.push({
-                  courier: cName,
-                  source: 'aggregator',
-                  total: t,
-                  delivered: d,
-                  cancelled: c,
-                  rate: subRate,
-                  returnRate: subReturnRate,
-                  logo,
-                  notice,
-                });
-              }
+              out.push({
+                courier: cName,
+                source: 'aggregator',
+                total: t,
+                delivered: d,
+                cancelled: c,
+                rate: subRate,
+                returnRate: subReturnRate,
+                logo,
+                notice,
+              });
             }
           }
         }
@@ -6209,7 +6208,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
           let extTot = num(dig(extData, fr.totalPath) ?? extData.total_parcel ?? extData.total ?? extData.totalParcel);
           if (extTot < extDel + extCan) extTot = extDel + extCan;
           if (extTot > 0) {
-            couriersList.push({
+            out.push({
               courier: 'Courier Aggregator History',
               source: 'aggregator',
               total: extTot,
@@ -6222,7 +6221,34 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
         }
       }
     } catch (err) {
-      console.error('External fraud API error:', err);
+      console.error('External fraud API error:', err?.message || err);
+    }
+    return { items: out, aggSummary: localAggSummary, verdict: localRiskVerdict };
+  };
+
+  const [sfResAll, pathaoResAll, extResAll] = await Promise.allSettled([
+    checkSteadfastTask(),
+    checkPathaoTask(),
+    checkExternalTask(),
+  ]);
+  if (sfResAll.status === 'fulfilled' && Array.isArray(sfResAll.value)) {
+    couriersList.push(...sfResAll.value);
+  }
+  if (pathaoResAll.status === 'fulfilled' && Array.isArray(pathaoResAll.value)) {
+    couriersList.push(...pathaoResAll.value);
+  }
+  if (extResAll.status === 'fulfilled' && extResAll.value) {
+    if (extResAll.value.aggSummary) aggregatorSummary = extResAll.value.aggSummary;
+    if (extResAll.value.verdict) riskVerdict = extResAll.value.verdict;
+    for (const item of (extResAll.value.items || [])) {
+      const existingIdx = couriersList.findIndex((x) => x.courier.toLowerCase() === item.courier.toLowerCase());
+      if (existingIdx >= 0) {
+        if (item.total >= couriersList[existingIdx].total) {
+          couriersList[existingIdx] = item;
+        }
+      } else {
+        couriersList.push(item);
+      }
     }
   }
 

@@ -696,6 +696,9 @@ export function updateOrder(id, patch) {
     };
   }
   if (typeof patch.adminNote === 'string') o.adminNote = patch.adminNote.slice(0, 500);
+  if (patch.saikaVerification && typeof patch.saikaVerification === 'object') {
+    o.saikaVerification = patch.saikaVerification;
+  }
   if (patch.paymentStatus === 'paid' || patch.paymentStatus === 'unpaid') {
     o.paymentStatus = patch.paymentStatus;
     o.paymentUpdatedAt = new Date().toISOString();
