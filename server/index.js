@@ -2015,6 +2015,15 @@ app.post('/api/orders', async (req, res) => {
   } catch (_) {}
   notifyOrder(order, 'placed');
   try { linkSubscriberPhone(deviceId, order.customer.phone); } catch (_) {}
+  try {
+    saveAiDeviceMemory(deviceId, '', {
+      name: order.customer.name,
+      phone: order.customer.phone,
+      address: order.customer.address,
+      lastProduct: order.items?.[0]?.name || '',
+      lastOrderId: order.id,
+    }, clientIp);
+  } catch (_) {}
   trackPurchase(order).catch(() => {}); // server-side FB CAPI + TikTok Events (best effort)
 
   // Link order to customer & mark welcome coupon used if applied
@@ -11218,66 +11227,110 @@ function readAiDeviceMemory() {
   return { devices: {} };
 }
 
-function lookupAiDeviceMemory(deviceId, fingerprint) {
+function lookupAiDeviceMemory(deviceId, fingerprint, legacyDeviceId = '') {
   const store = readAiDeviceMemory();
   const keys = [];
+  if (deviceId && deviceId !== 'unknown_device') keys.push(`dev:${deviceId}`);
+  if (legacyDeviceId && legacyDeviceId !== deviceId) keys.push(`dev:${legacyDeviceId}`);
   if (fingerprint) keys.push(`fp:${fingerprint}`);
-  if (deviceId) keys.push(`dev:${deviceId}`);
   for (const k of keys) {
     if (store.devices?.[k]) return store.devices[k];
   }
   return null;
 }
 
-function saveAiDeviceMemory(deviceId, fingerprint, patch) {
-  if (!deviceId && !fingerprint) return;
+function saveAiDeviceMemory(deviceId, fingerprint, patch, clientIp = '') {
+  const cleanDev = deviceId && deviceId !== 'unknown_device' ? String(deviceId).trim() : '';
+  const cleanFp = fingerprint ? String(fingerprint).trim() : '';
+  if (!cleanDev && !cleanFp) return;
   try {
     const store = readAiDeviceMemory();
     if (!store.devices) store.devices = {};
-    const existing = lookupAiDeviceMemory(deviceId, fingerprint) || {};
+    const existing = lookupAiDeviceMemory(cleanDev, cleanFp) || {};
     const merged = {
-      name: (patch?.name && patch.name !== 'Customer') ? patch.name : (existing.name || ''),
+      name: (patch?.name && patch.name !== 'Customer' && patch.name !== 'Voice Customer') ? patch.name : (existing.name || ''),
       phone: (patch?.phone && patch.phone !== 'Website Visitor') ? patch.phone : (existing.phone || ''),
       address: patch?.address || existing.address || '',
       lastProduct: patch?.lastProduct || existing.lastProduct || '',
       lastOrderId: patch?.lastOrderId || existing.lastOrderId || null,
       lastCallSummary: patch?.lastCallSummary || existing.lastCallSummary || '',
+      lastIp: (clientIp && clientIp !== 'unknown' && clientIp !== 'unknown_ip') ? clientIp : (existing.lastIp || ''),
       callCount: Number(existing.callCount || 0) + (patch?.incrementCall ? 1 : 0),
       updatedAt: new Date().toISOString()
     };
-    if (fingerprint) store.devices[`fp:${fingerprint}`] = merged;
-    if (deviceId) store.devices[`dev:${deviceId}`] = merged;
+    if (cleanFp) store.devices[`fp:${cleanFp}`] = merged;
+    if (cleanDev) store.devices[`dev:${cleanDev}`] = merged;
     writeFileSync(getAiDeviceMemPath(), JSON.stringify(store, null, 2));
   } catch (_) {}
 }
 
-function buildAiCustomerContext(rawPhone, rawOrderId, deviceId, fingerprint) {
-  const knownDevice = lookupAiDeviceMemory(deviceId, fingerprint);
+function buildAiCustomerContext(rawPhone, rawOrderId, deviceId, fingerprint, clientIp = '', legacyDeviceId = '') {
+  let knownDevice = lookupAiDeviceMemory(deviceId, fingerprint, legacyDeviceId);
+  const allOrders = getOrders() || [];
+  const cleanDev = deviceId && deviceId !== 'unknown_device' ? String(deviceId).trim() : '';
+  const cleanLegacy = legacyDeviceId && legacyDeviceId !== 'unknown_device' ? String(legacyDeviceId).trim() : '';
+
+  // Also recognize customer directly from Website / Landing Page orders & customer accounts matching this unified Device ID!
+  const deviceOrders = (cleanDev || cleanLegacy)
+    ? allOrders.filter((o) => {
+        const od = String(o.deviceId || '').trim();
+        return od && (od === cleanDev || (cleanLegacy && od === cleanLegacy));
+      })
+    : [];
+  const latestDeviceOrder = deviceOrders.find((o) => o.status !== 'incomplete') || deviceOrders[0] || null;
+  const deviceAccount = cleanDev
+    ? (getCustomers() || []).find((c) => String(c.deviceId || '').trim() === cleanDev) || null
+    : null;
+
+  if (latestDeviceOrder || deviceAccount) {
+    knownDevice = {
+      name: knownDevice?.name || latestDeviceOrder?.customer?.name || deviceAccount?.name || '',
+      phone: knownDevice?.phone || latestDeviceOrder?.customer?.phone || deviceAccount?.phone || '',
+      address: knownDevice?.address || latestDeviceOrder?.customer?.address || deviceAccount?.savedAddress?.address || deviceAccount?.address || '',
+      lastProduct: knownDevice?.lastProduct || latestDeviceOrder?.items?.[0]?.name || '',
+      lastOrderId: knownDevice?.lastOrderId || latestDeviceOrder?.id || null,
+      lastCallSummary: knownDevice?.lastCallSummary || '',
+      callCount: knownDevice?.callCount || 0,
+      recognizedVia: knownDevice ? 'device_memory' : (latestDeviceOrder ? 'website_order_device' : 'customer_account_device'),
+    };
+  }
+
   const effectivePhone = rawPhone || knownDevice?.phone || '';
-  const allOrders = getOrders();
   const cleanPhone = String(effectivePhone || '').replace(/\D/g, '').replace(/^88/, '');
-  const matchedOrders = cleanPhone.length >= 6
+  const phoneOrders = cleanPhone.length >= 6
     ? allOrders.filter((o) => {
         const op = String(o.customer?.phone || '').replace(/\D/g, '').replace(/^88/, '');
         return op && (op.endsWith(cleanPhone.slice(-8)) || cleanPhone.endsWith(op.slice(-8)));
       })
     : [];
+  // Merge phone-matched & device-matched orders without duplicates
+  const seenIds = new Set();
+  const matchedOrders = [];
+  for (const o of [...phoneOrders, ...deviceOrders]) {
+    if (o && o.id && !seenIds.has(o.id)) {
+      seenIds.add(o.id);
+      matchedOrders.push(o);
+    }
+  }
+  const realMatchedOrders = matchedOrders.filter((o) => o.status !== 'incomplete');
+
   const targetOrder = rawOrderId
-    ? allOrders.find((o) => String(o.id) === String(rawOrderId)) || matchedOrders[0] || null
-    : matchedOrders[0] || null;
-  const cancelledCount = matchedOrders.filter((o) => o.status === 'cancelled' || o.status === 'return').length;
-  const deliveredCount = matchedOrders.filter((o) => o.status === 'delivered').length;
+    ? allOrders.find((o) => String(o.id) === String(rawOrderId)) || realMatchedOrders[0] || matchedOrders[0] || null
+    : realMatchedOrders[0] || matchedOrders[0] || null;
+  const cancelledCount = realMatchedOrders.filter((o) => o.status === 'cancelled' || o.status === 'return').length;
+  const deliveredCount = realMatchedOrders.filter((o) => o.status === 'delivered').length;
   let customerTier = 'New Customer';
   if (cancelledCount >= 2 && deliveredCount === 0) customerTier = 'High Risk (Multiple Cancels/Returns)';
-  else if (deliveredCount >= 2 || matchedOrders.length >= 3) customerTier = 'VIP / Repeat Customer';
-  else if (knownDevice?.phone || matchedOrders.length >= 1) customerTier = 'Returning Customer';
+  else if (deliveredCount >= 2 || realMatchedOrders.length >= 3) customerTier = 'VIP / Repeat Customer';
+  else if (knownDevice?.phone || realMatchedOrders.length >= 1) customerTier = 'Returning Customer';
   return {
     targetOrder,
-    totalOrders: matchedOrders.length,
+    totalOrders: realMatchedOrders.length,
     cancelledCount,
     deliveredCount,
     customerTier,
-    knownDevice
+    knownDevice,
+    clientIp
   };
 }
 
@@ -12004,8 +12057,8 @@ function executeAiCallTool(name, args, session) {
     const rawItems = Array.isArray(args?.items) && args.items.length > 0
       ? args.items
       : (args?.productName ? [{ productName: args.productName, variationName: args.variationName, quantity: args.quantity || 1 }] : []);
-    if (!/^01[3-9]\d{8}$/.test(cPhone)) {
-      return { result: { ok: false, error: 'Please ask the customer for a valid 11-digit Bangladesh mobile number (starting with 01).' }, actions };
+    if (!/^01[3-9]\d{8}$/.test(cPhone) || isFakeBDPhone(cPhone)) {
+      return { result: { ok: false, error: 'Invalid or fake Bangladesh mobile number. Please politely ask the customer for a real active 11-digit mobile number starting with 01.' }, actions };
     }
     if (cName.length < 2) {
       return { result: { ok: false, error: 'Please ask the customer for their full name.' }, actions };
@@ -12015,6 +12068,20 @@ function executeAiCallTool(name, args, session) {
     }
     if (rawItems.length === 0 || rawItems.length > 5) {
       return { result: { ok: false, error: 'Please confirm which product and quantity the customer wants to order.' }, actions };
+    }
+
+    // Anti-Fraud Guard 1: Customer Blacklist & AI Caller Blocklist
+    const existingCustRec = getCustomerByPhone(cPhone);
+    const aiBlockCheck = isAiCallerBlocked(session?.clientIp, session?.deviceId, cPhone, session?.fingerprint);
+    if (existingCustRec?.blacklisted || aiBlockCheck.blocked) {
+      return {
+        result: {
+          ok: false,
+          fraudBlocked: true,
+          error: 'This phone number or device is restricted from placing new COD orders. Politely tell the customer in Bengali that their order request could not be processed automatically and ask them to contact our support desk on WhatsApp.'
+        },
+        actions
+      };
     }
 
     const customerTranscript = (session.history || []).filter((turn) => turn.role === 'user').map((turn) => turn.text).join(' ');
@@ -12135,6 +12202,65 @@ function executeAiCallTool(name, args, session) {
 
     const delivery = maxDelivery;
     const total = itemsTotal + delivery;
+
+    // Anti-Fraud Guard 2: Unified Store Fraud Detector (Phone + Device ID + IP + Same-Product Cooldown)
+    const fd = (getSettings() || {}).fraudDetector || {};
+    if (fd.enabled !== false) {
+      const isLandingOrder = !!(ls || session?.landingSlug);
+      if (!(isLandingOrder && fd.applyOnLandingPages === false)) {
+        const nowMs = Date.now();
+        const cooldownMs = (Number(fd.cooldownHours) || 24) * 60 * 60 * 1000;
+        const dayMs = 24 * 60 * 60 * 1000;
+        const minSecMs = (Number(fd.minSecondsBetweenOrders) || 30) * 1000;
+        const maxOrdersDevice = Number(fd.maxOrdersPerDay) || 1;
+        const maxOrdersIp = Number(fd.maxOrdersPerIp) || 2;
+        const maxSameProduct = Number(fd.sameProductLimit) || 1;
+        const voiceDevId = String(session?.deviceId || '').trim();
+        const voiceIp = String(session?.clientIp || '').trim();
+        const recentOrders = (getOrders() || []).filter((o) => {
+          if (o.status === 'cancelled' || o.status === 'incomplete' || o.status === 'awaiting_advance') return false;
+          const t = new Date(o.createdAt).getTime();
+          return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs);
+        });
+        const incomingItemIds = new Set(orderItems.map((it) => String(it.id || it.name || '').toLowerCase()));
+        let devPhoneCount24h = 0;
+        let ipCount24h = 0;
+        let lastOrderMs = 0;
+        let sameProdCount = 0;
+        for (const o of recentOrders) {
+          const oTime = new Date(o.createdAt).getTime();
+          const isSameDev = !!(voiceDevId && voiceDevId !== 'unknown_device' && o.deviceId && o.deviceId === voiceDevId);
+          const isSamePhone = !!(fd.blockByPhone !== false && cPhone && cleanBDPhone(o.customer?.phone) === cPhone);
+          const isSameIp = !!(fd.blockByIp !== false && voiceIp && voiceIp !== 'unknown' && voiceIp !== 'unknown_ip' && o.ip && o.ip === voiceIp);
+          if (isSameDev || isSamePhone || isSameIp) {
+            if (oTime > lastOrderMs) lastOrderMs = oTime;
+          }
+          if (isSameDev || isSamePhone) {
+            if ((nowMs - oTime) < dayMs) devPhoneCount24h++;
+            if ((nowMs - oTime) < cooldownMs) {
+              const oItems = Array.isArray(o.items) ? o.items : [];
+              const hasSameItem = oItems.some((it) => incomingItemIds.has(String(it.id || it.name || '').toLowerCase()));
+              const hasSameLanding = !!(session?.landingSlug && o.landing && String(o.landing) === String(session.landingSlug));
+              if (hasSameItem || hasSameLanding) sameProdCount++;
+            }
+          }
+          if (isSameIp && (nowMs - oTime) < dayMs) ipCount24h++;
+        }
+        if (lastOrderMs > 0 && (nowMs - lastOrderMs) < minSecMs) {
+          return { result: { ok: false, fraudBlocked: true, error: fd.rapidOrderNoticeBn || 'এইমাত্র একটি অর্ডার তৈরি হয়েছে। অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করুন।' }, actions };
+        }
+        if (sameProdCount >= maxSameProduct) {
+          return { result: { ok: false, fraudBlocked: true, error: fd.sameProductNoticeBn || 'আপনি ইতিমধ্যে এই পণ্যটির জন্য একটি অর্ডার করেছেন। আমাদের টিম শিগগিরই আগের অর্ডারটি কনফার্ম করবে।' }, actions };
+        }
+        if (devPhoneCount24h >= maxOrdersDevice) {
+          return { result: { ok: false, fraudBlocked: true, error: fd.maxOrdersNoticeBn || 'আপনার নম্বর বা ডিভাইস থেকে আজকের সর্বোচ্চ অর্ডার সংখ্যা পূর্ণ হয়েছে। অতিরিক্ত অর্ডারের জন্য অনুগ্রহ করে হোয়াটসঅ্যাপে যোগাযোগ করুন।' }, actions };
+        }
+        if (ipCount24h >= maxOrdersIp) {
+          return { result: { ok: false, fraudBlocked: true, error: fd.ipLimitNoticeBn || 'আপনার নেটওয়ার্ক (IP) থেকে আজকের সর্বোচ্চ অর্ডারের সীমা পূর্ণ হয়েছে। সাহায্যের জন্য হোয়াটসঅ্যাপে যোগাযোগ করুন।' }, actions };
+        }
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const orderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
     const created = addOrder({
@@ -12143,6 +12269,9 @@ function executeAiCallTool(name, args, session) {
       status: 'pending',
       payment: 'cash_on_delivery',
       source: orderSource,
+      landing: session?.landingSlug || '',
+      deviceId: session?.deviceId || '',
+      ip: session?.clientIp || '',
       customer: {
         name: cName,
         phone: cPhone,
@@ -12174,6 +12303,16 @@ function executeAiCallTool(name, args, session) {
       history: [{ status: 'pending', at: nowIso, note: `Order created via Saika AI Voice Call (${orderItems.length} item(s))` }]
     });
     if (!created?.id) return { result: { ok: false, error: 'Order save failed; do not tell the customer an order was created.' }, actions };
+    try {
+      saveAiDeviceMemory(session?.deviceId, session?.fingerprint, {
+        name: cName,
+        phone: cPhone,
+        address: cAddr,
+        lastProduct: orderItems[0]?.name || '',
+        lastOrderId: created.id,
+      }, session?.clientIp);
+      if (session?.deviceId) linkSubscriberPhone(session.deviceId, cPhone);
+    } catch (_) {}
     session.customerName = cName;
     session.customerPhone = cPhone;
     session.customerAddress = cAddr;
@@ -15183,7 +15322,10 @@ if (WebSocketServer) {
       return;
     }
     const clientIp = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']?.split(',')[0] || req.socket?.remoteAddress || 'unknown').trim();
-    const rawPhone = mode === 'website_inbound' ? '' : String(urlObj.searchParams.get('phone') || '').trim();
+    const rawPhoneParam = cleanBDPhone(urlObj.searchParams.get('phone') || '');
+    const rawPhone = mode === 'website_inbound'
+      ? (/^01[3-9]\d{8}$/.test(rawPhoneParam) ? rawPhoneParam : '')
+      : String(urlObj.searchParams.get('phone') || '').trim();
     const rawName = String(urlObj.searchParams.get('name') || '').trim();
     const rawOrderId = mode !== 'website_inbound' && urlObj.searchParams.get('orderId') ? String(urlObj.searchParams.get('orderId')).trim() : null;
     const rawLandingSlug = String(urlObj.searchParams.get('landingSlug') || '').trim().toLowerCase();
@@ -15193,6 +15335,7 @@ if (WebSocketServer) {
     const rawCartSummary = String(urlObj.searchParams.get('cartSummary') || '').trim().slice(0, 600);
     const rawPageUrl = String(urlObj.searchParams.get('pageUrl') || '').trim().slice(0, 300);
     const rawDeviceId = String(urlObj.searchParams.get('deviceId') || '').trim();
+    const rawLegacyDeviceId = String(urlObj.searchParams.get('legacyDeviceId') || '').trim();
     const rawFingerprint = String(urlObj.searchParams.get('fp') || '').trim();
     const blockCheck = isAiCallerBlocked(clientIp, rawDeviceId, rawPhone, rawFingerprint);
     if (blockCheck.blocked) {
@@ -15280,8 +15423,10 @@ if (WebSocketServer) {
     const ctx = buildAiCustomerContext(
       rawPhone,
       rawOrderId,
-      mode === 'website_inbound' ? '' : rawDeviceId,
-      mode === 'website_inbound' ? '' : rawFingerprint
+      rawDeviceId,
+      rawFingerprint,
+      clientIp,
+      rawLegacyDeviceId
     );
     sessionId = 'ailive_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     const initialPageCtx = mode !== 'saika_assistant'

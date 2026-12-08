@@ -1,3 +1,5 @@
+import { getDeviceId } from './api';
+
 export interface LiveAiCallCallbacks {
   onStatus: (status: 'connecting' | 'ringing' | 'connected' | 'ended' | 'error', info?: any) => void;
   onTranscript?: (role: 'user' | 'ai' | 'sys', text: string) => void;
@@ -451,12 +453,17 @@ export class LiveAiCallClient {
     if (params.cartSummary) q.set('cartSummary', params.cartSummary.slice(0, 600));
     if (params.pageUrl) q.set('pageUrl', params.pageUrl.slice(0, 300));
     try {
-      let devId = localStorage.getItem('dot_ai_device_id');
-      if (!devId) {
-        devId = 'dev_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
-        localStorage.setItem('dot_ai_device_id', devId);
+      const unifiedDid = getDeviceId();
+      if (unifiedDid && unifiedDid !== 'unknown_device') {
+        q.set('deviceId', unifiedDid);
       }
-      q.set('deviceId', devId);
+      const legacyDid = localStorage.getItem('dot_ai_device_id');
+      if (legacyDid && legacyDid !== unifiedDid) {
+        q.set('legacyDeviceId', legacyDid);
+      }
+      if (unifiedDid && unifiedDid !== 'unknown_device') {
+        localStorage.setItem('dot_ai_device_id', unifiedDid);
+      }
     } catch (_) {}
 
     try {
