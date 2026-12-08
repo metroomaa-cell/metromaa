@@ -152,63 +152,81 @@ STRICT MATCHING RULES:
 
 4. If uncertain, blurry, partly hidden, or several catalog variants look similar, return reason="unclear_image". Never guess stock, price, or variant.`;
 
-  const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.5-flash'];
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'];
   let lastError = null;
 
   for (const model of models) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  inlineData: {
-                    mimeType,
-                    data: imageBuffer.toString('base64'),
-                  },
-                },
-                {
-                  text: systemPrompt,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
+    for (const useMinimalThinking of [true, false]) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9500);
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const generationConfig = {
           temperature: 0,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
-
-      if (!res.ok) {
-        const errText = await res.text();
-        console.warn(`[Gemini Vision API] Model ${model} responded ${res.status}:`, errText);
-        continue;
-      }
-
-      const data = await res.json();
-      const rawJson = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawJson) continue;
-
-      const parsed = JSON.parse(rawJson);
-      if (parsed?.matched === true) {
-        const product = catalog.find((p) => String(p.id) === String(parsed.productId));
-        const confidence = Number(parsed.confidence);
-        const modelName = String(parsed.productName || '').trim().toLocaleLowerCase();
-        if (!product || !Number.isFinite(confidence) || confidence < 0.93 || (modelName && modelName !== String(product.name || '').trim().toLocaleLowerCase())) {
-          return { matched: false, confidence: 0, reason: 'unclear_image', detectedProduct: String(parsed.detectedProduct || '') };
+          responseMimeType: 'application/json',
+        };
+        if (useMinimalThinking) {
+          generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
         }
-        return { ...parsed, productName: product.name };
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType,
+                      data: imageBuffer.toString('base64'),
+                    },
+                  },
+                  {
+                    text: systemPrompt,
+                  },
+                ],
+              },
+            ],
+            generationConfig,
+          }),
+        });
+        clearTimeout(timer);
+
+        if (!res.ok) {
+          const errText = await res.text();
+          console.warn(`[Gemini Vision API] Model ${model} responded ${res.status}:`, errText.slice(0, 180));
+          if (res.status === 400 && useMinimalThinking) continue;
+          break;
+        }
+
+        const data = await res.json();
+        const rawJson = (data.candidates?.[0]?.content?.parts || [])
+          .filter((pt) => !pt.thought)
+          .map((pt) => pt.text || '')
+          .join('')
+          .trim();
+        if (!rawJson) break;
+
+        const cleanedJson = rawJson.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        const parsed = JSON.parse(cleanedJson);
+        if (parsed?.matched === true) {
+          const product = catalog.find((p) => String(p.id) === String(parsed.productId));
+          const confidence = Number(parsed.confidence);
+          const modelName = String(parsed.productName || '').trim().toLocaleLowerCase();
+          if (!product || !Number.isFinite(confidence) || confidence < 0.93 || (modelName && modelName !== String(product.name || '').trim().toLocaleLowerCase())) {
+            return { matched: false, confidence: 0, reason: 'unclear_image', detectedProduct: String(parsed.detectedProduct || '') };
+          }
+          return { ...parsed, productName: product.name };
+        }
+        if (parsed?.reason === 'not_in_catalog' && Number(parsed.confidence) >= 0.9 && parsed.detectedProduct) return parsed;
+        return { matched: false, confidence: 0, reason: 'unclear_image', detectedProduct: String(parsed?.detectedProduct || '') };
+      } catch (err) {
+        clearTimeout(timer);
+        lastError = err;
+        console.warn(`[Gemini Vision API Error with ${model}]:`, err?.message || err);
+        break;
       }
-      if (parsed?.reason === 'not_in_catalog' && Number(parsed.confidence) >= 0.9 && parsed.detectedProduct) return parsed;
-      return { matched: false, confidence: 0, reason: 'unclear_image', detectedProduct: String(parsed?.detectedProduct || '') };
-    } catch (err) {
-      lastError = err;
-      console.warn(`[Gemini Vision API Error with ${model}]:`, err?.message || err);
     }
   }
 

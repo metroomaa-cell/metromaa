@@ -310,38 +310,72 @@ async function callGeminiSmartAgent({ apiKey, systemPrompt, parts }) {
   let lastError = null;
 
   for (const model of models) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.75,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+    for (const useMinimalThinking of [true, false]) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9500);
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const generationConfig = {
+          temperature: 0.55,
+          maxOutputTokens: 900,
+          responseMimeType: 'application/json',
+        };
+        if (useMinimalThinking) {
+          generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+        }
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig,
+          }),
+        });
+        clearTimeout(timer);
 
-      if (!res.ok) {
-        const errText = await res.text();
-        lastError = `${model} (${res.status}): ${errText.slice(0, 180)}`;
-        continue;
+        if (!res.ok) {
+          const errText = await res.text();
+          lastError = `${model} (${res.status}): ${errText.slice(0, 180)}`;
+          if (res.status === 400 && useMinimalThinking) continue;
+          break;
+        }
+
+        const data = await res.json();
+        const rawOut = (data?.candidates?.[0]?.content?.parts || [])
+          .filter((pt) => !pt.thought)
+          .map((pt) => pt.text || '')
+          .join('')
+          .trim();
+        if (!rawOut) {
+          lastError = `${model}: empty response`;
+          break;
+        }
+
+        const cleaned = rawOut.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        try {
+          return JSON.parse(cleaned);
+        } catch (parseErr) {
+          // Safe regex fallback — NEVER crash or leak raw JSON to WhatsApp customer!
+          const replyMatch = cleaned.match(/"replyText"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+          if (replyMatch && replyMatch[1]) {
+            let safeReply = '';
+            try {
+              safeReply = JSON.parse(`"${replyMatch[1]}"`);
+            } catch {
+              safeReply = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+            }
+            return { confidence: 'high', intent: 'faq', transcript: '', replyText: safeReply.trim(), escalateReason: '', orderDraft: null };
+          }
+          lastError = `${model}: ${parseErr?.message || parseErr}`;
+          break;
+        }
+      } catch (e) {
+        clearTimeout(timer);
+        lastError = `${model}: ${e?.message || e}`;
+        break;
       }
-
-      const data = await res.json();
-      const rawOut = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      if (!rawOut) {
-        lastError = `${model}: empty response`;
-        continue;
-      }
-
-      const cleaned = rawOut.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-      return JSON.parse(cleaned);
-    } catch (e) {
-      lastError = `${model}: ${e?.message || e}`;
     }
   }
 
@@ -430,8 +464,8 @@ export async function handleSmartWhatsAppAI({
 
     const settings = getSettings();
     const storeName = settings.storeName || 'Secrate';
-    const deliveryInside = Number(settings.deliveryInsideDhaka ?? 60);
-    const deliveryOutside = Number(settings.deliveryOutsideDhaka ?? 120);
+    const deliveryInside = Number(settings.deliveryInside ?? settings.deliveryInsideDhaka ?? settings.shippingDhaka ?? 80);
+    const deliveryOutside = Number(settings.deliveryOutside ?? settings.deliveryOutsideDhaka ?? settings.shippingOutside ?? 130);
 
     const ig = getIntegrations() || {};
     const productKbMap = ig.productAiKnowledge && typeof ig.productAiKnowledge === 'object' ? ig.productAiKnowledge : {};
@@ -440,14 +474,27 @@ export async function handleSmartWhatsAppAI({
       ? sfTrain.faqEntries.slice(0, 30).map((f) => ({ q: f.question, a: f.answer }))
       : [];
 
-    const catalog = getActiveVisionCatalog()
-      .slice(0, 60)
+    const qWords = String(trimmedText || '').toLowerCase().split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
+    const rankedCatalog = [...getActiveVisionCatalog()].sort((a, b) => {
+      if (!qWords.length) return 0;
+      const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''}`.toLowerCase();
+      const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''}`.toLowerCase();
+      let sa = 0; let sb = 0;
+      for (const w of qWords) {
+        if (ha.includes(w)) sa += w.length >= 4 ? 3 : 1;
+        if (hb.includes(w)) sb += w.length >= 4 ? 3 : 1;
+      }
+      return sb - sa;
+    });
+
+    const catalog = rankedCatalog
+      .slice(0, 80)
       .map((p) => {
         const kb = productKbMap[String(p.id || '')] || productKbMap[String(p.slug || '')] || null;
         return {
           id: p.id,
           name: p.name,
-          price: Number(p.price || 0),
+          price: Number(p.salePrice || p.price || 0),
           stock: p.stock ?? null,
           soldOut: p.soldOut === true,
           variations: Array.isArray(p.variations) ? p.variations.map((v) => ({ name: v.name || v.label || v.title || v.size || '', price: Number(v.price ?? p.price ?? 0), stock: v.stock ?? p.stock ?? null, soldOut: p.soldOut === true || v.soldOut === true })) : [],
@@ -506,6 +553,7 @@ ${JSON.stringify(memory.lastAiReplies)}
 NEVER repeat the same opening, phrasing, or canned sentence twice! Vary your wording naturally every single time.` : ''}
 
 CAPABILITIES & RULES:
+0. GENDER-NEUTRAL & LANGUAGE MATCHING: NEVER guess customer gender! Never call a customer "আপু" or "ভাইয়া" unless they explicitly identify themselves — always use polite gender-neutral "আপনি" / "স্যার/ম্যাম". If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polite English; otherwise reply in natural Bangladeshi Bengali.
 1. Answer product questions (price, availability, recommendations, delivery fee) using ONLY the LIVE PRODUCT CATALOG & FAQ KNOWLEDGE BASE above. Never invent products, fake prices, or fake policies. If stock is null/unknown, say stock needs confirmation; do not claim it is available.
 2. If the customer asks about their order or courier tracking, use THIS CUSTOMER'S RECENT ORDERS above. If no order is found for their number, politely ask for their Order ID (e.g. DOT-XXXX) or the phone number used when ordering.
 3. CHAT-TO-ORDER (${aiConfig.chatToOrderEnabled ? 'ENABLED' : 'DISABLED'}):

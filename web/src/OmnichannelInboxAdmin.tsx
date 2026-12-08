@@ -192,6 +192,7 @@ export function OmnichannelInboxAdmin() {
   const [ordItems, setOrdItems] = useState<Array<{ id: string; name: string; price: number; qty: number; image?: string }>>([]);
   const [ordBusy, setOrdBusy] = useState(false);
   const [ordSendReceipt, setOrdSendReceipt] = useState(true);
+  const [storeDelFees, setStoreDelFees] = useState<{ inside: number; outside: number }>({ inside: 80, outside: 130 });
 
   // Config & Modals
   const [config, setConfig] = useState<any>(null);
@@ -260,6 +261,17 @@ export function OmnichannelInboxAdmin() {
     fetch('/api/products')
       .then((r) => (r.ok ? r.json() : []))
       .then((list) => setCatalogProducts(Array.isArray(list) ? list : (Array.isArray(list?.products) ? list.products : [])))
+      .catch(() => {});
+    fetch('/api/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((st) => {
+        if (st && typeof st === 'object') {
+          setStoreDelFees({
+            inside: Number(st.deliveryInside ?? st.deliveryInsideDhaka ?? 80),
+            outside: Number(st.deliveryOutside ?? st.deliveryOutsideDhaka ?? 130),
+          });
+        }
+      })
       .catch(() => {});
   }, [loadConfig]);
 
@@ -385,7 +397,7 @@ export function OmnichannelInboxAdmin() {
     setOrdBusy(true);
     try {
       const cleanPh = ordPhone.replace(/\D/g, '').slice(-11);
-      const delFee = ordArea === 'inside' ? 80 : 130;
+      const delFee = ordArea === 'inside' ? storeDelFees.inside : storeDelFees.outside;
       const source = activeThread?.channel || 'messenger';
       const res = await omniFetch('/api/admin/orders/quick-create', {
         method: 'POST',
@@ -1038,6 +1050,13 @@ export function OmnichannelInboxAdmin() {
                   <div style={{ textAlign: 'center', color: '#64748b', fontSize: 12, padding: 24 }}>{L('No messages yet', 'এখনো কোনো মেসেজ নেই')}</div>
                 ) : (
                   messages.map((m) => {
+                    if (m.senderType === 'system') {
+                      return (
+                        <div key={m.id} style={{ alignSelf: 'center', fontSize: 10.5, color: '#94a3b8', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.07)', padding: '4px 11px', borderRadius: 999 }}>
+                          {m.text}
+                        </div>
+                      );
+                    }
                     const isOut = m.direction === 'out';
                     const isAi = m.senderType === 'ai';
                     return (
@@ -1305,7 +1324,7 @@ export function OmnichannelInboxAdmin() {
                       {p.image && <img src={p.image} alt={p.name} style={{ width: 38, height: 38, borderRadius: 7, objectFit: 'cover', flexShrink: 0 }} />}
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 11.5, fontWeight: 700, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
-                        <div style={{ fontSize: 11, fontWeight: 800, color: '#f6dc93' }}>৳{p.price}</div>
+                        <div style={{ fontSize: 11, fontWeight: 800, color: '#f6dc93' }}>৳{Number(p.salePrice || p.price || 0)}</div>
                       </div>
                       <button
                         type="button"
@@ -1327,10 +1346,10 @@ export function OmnichannelInboxAdmin() {
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                   <button type="button" onClick={() => setOrdArea('inside')} style={{ padding: '7px 6px', borderRadius: 8, border: ordArea === 'inside' ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.1)', background: ordArea === 'inside' ? 'rgba(16,185,129,0.18)' : 'transparent', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
-                    {L('Inside Dhaka (৳80)', 'ঢাকার ভেতরে (৳৮০)')}
+                    {L(`Inside Dhaka (৳${storeDelFees.inside})`, `ঢাকার ভেতরে (৳${storeDelFees.inside})`)}
                   </button>
                   <button type="button" onClick={() => setOrdArea('outside')} style={{ padding: '7px 6px', borderRadius: 8, border: ordArea === 'outside' ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.1)', background: ordArea === 'outside' ? 'rgba(16,185,129,0.18)' : 'transparent', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
-                    {L('Outside Dhaka (৳130)', 'ঢাকার বাইরে (৳১৩০)')}
+                    {L(`Outside Dhaka (৳${storeDelFees.outside})`, `ঢাকার বাইরে (৳${storeDelFees.outside})`)}
                   </button>
                 </div>
 
@@ -1345,14 +1364,14 @@ export function OmnichannelInboxAdmin() {
                           setOrdItems((prev) => {
                             const ex = prev.find((x) => x.id === p.id);
                             if (ex) return prev.map((x) => (x.id === p.id ? { ...x, qty: x.qty + 1 } : x));
-                            return [...prev, { id: p.id, name: p.name, price: Number(p.price) || 0, qty: 1, image: p.image || '' }];
+                            return [...prev, { id: p.id, name: p.name, price: Number(p.salePrice || p.price) || 0, qty: 1, image: p.image || '' }];
                           });
                           setProdSearch('');
                         }}
                         style={{ textAlign: 'left', padding: '6px 8px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 11, cursor: 'pointer', display: 'flex', justifyContent: 'space-between' }}
                       >
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
-                        <strong style={{ color: '#f6dc93', marginLeft: 6 }}>+ ৳{p.price}</strong>
+                        <strong style={{ color: '#f6dc93', marginLeft: 6 }}>+ ৳{Number(p.salePrice || p.price || 0)}</strong>
                       </button>
                     ))}
                   </div>
@@ -1369,7 +1388,7 @@ export function OmnichannelInboxAdmin() {
                     ))}
                     <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 5, display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 800, color: '#6ee7b7' }}>
                       <span>{L('Total (incl. delivery)', 'মোট (ডেলিভারিসহ)')}</span>
-                      <span>৳{ordItems.reduce((s, x) => s + x.price * x.qty, 0) + (ordArea === 'inside' ? 80 : 130)}</span>
+                      <span>৳{ordItems.reduce((s, x) => s + x.price * x.qty, 0) + (ordArea === 'inside' ? storeDelFees.inside : storeDelFees.outside)}</span>
                     </div>
                   </div>
                 )}

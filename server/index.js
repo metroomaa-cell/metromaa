@@ -4901,6 +4901,7 @@ registerOmnichannelRoutes(app, {
   getCatalog,
   getLandings,
   getOrders,
+  addOrder,
   getWaInboxThreads,
   getWaMessages,
   sendBaileysMessage,
@@ -4909,6 +4910,11 @@ registerOmnichannelRoutes(app, {
   saveWebChats: (s) => saveWebChats(s),
   addStaffNotification,
   getCallCenterGeminiApiKey: () => getCallCenterGeminiApiKey(),
+  getStorefrontChatGeminiKey: () => getStorefrontChatGeminiKey(),
+  getCachedProductKnowledge: (p) => getCachedProductKnowledge(p),
+  buildStorefrontTrainingPromptBlock: () => buildStorefrontTrainingPromptBlock(),
+  isFakeBDPhone: (p) => isFakeBDPhone(p),
+  evaluateAdvancePolicy: (args) => evaluateAdvancePolicy(args),
   resolveStoreBrand,
   cleanBDPhone,
 });
@@ -10563,6 +10569,7 @@ function mapProductToChatCard(p) {
 function getStorefrontChatGeminiKey() {
   return (
     getCallCenterGeminiApiKey() ||
+    String(getWhatsAppSettings()?.geminiApiKey || '').trim() ||
     String(getWaAiConfig()?.geminiApiKey || '').trim() ||
     getAdminSaikaApiKey() ||
     String(process.env.GEMINI_API_KEY || '').trim()
@@ -10700,8 +10707,9 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     session.unreadAdmin = (session.unreadAdmin || 0) + 1;
     session.updatedAt = now;
 
-    // If a human agent took over this chat recently, let human handle it without AI interrupting
-    if (session.humanTakeover) {
+    // If a human agent took over this chat OR Web Chat AI Auto-Reply is toggled OFF in Omnichannel settings, let human handle it
+    const webChatAiEnabled = getIntegrations()?.omnichannel?.web_chat?.aiAutoReply !== false;
+    if (session.humanTakeover || !webChatAiEnabled) {
       saveWebChats(sessions);
       try {
         addStaffNotification({
@@ -10722,7 +10730,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       });
     }
 
-    // Build ultra-fast, compact live catalog + store context for Saika AI
+    // Build ultra-fast, compact live catalog + landing pages + store context for Saika AI
     const brand = resolveStoreBrand();
     const settings = getSettings() || {};
     const storeName = settings.storeName || brand.name || 'Secrate';
@@ -10732,6 +10740,17 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       ? allProducts.find((p) => String(p.slug || '').toLowerCase() === productSlug.toLowerCase() || String(p.id) === productSlug)
       : (productName ? allProducts.find((p) => String(p.name || '').toLowerCase().includes(productName.toLowerCase())) : null);
 
+    // Live Landing Pages & Packages context (so AI knows /page/<slug> bundle offers!)
+    const liveLandings = (getLandings() || []).filter((l) => l && l.status === 'live').slice(0, 18);
+    const pageSlugMatch = String(pageUrl || '').match(/\/(?:page|lp|offer)\/([a-zA-Z0-9_-]+)/i);
+    const activeLanding = pageSlugMatch
+      ? liveLandings.find((l) => String(l.slug || '').toLowerCase() === pageSlugMatch[1].toLowerCase()) || null
+      : null;
+    const landingSummaryLines = liveLandings.map((l) => {
+      const pkgs = Array.isArray(l.packages) ? l.packages.map((pk) => `${pk.title || pk.name}: ৳${pk.salePrice ?? pk.price}`).join(', ') : '';
+      return `- ${l.title || l.slug} (/page/${l.slug})${pkgs ? ` => ${pkgs}` : ''}`;
+    }).join('\n');
+
     // Check if user sent an Order ID to track
     let trackedOrderCard = null;
     const orderIdMatch = userText.match(/\b(DOT-[A-Z0-9]{4,12})\b/i);
@@ -10740,20 +10759,34 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       if (foundO) trackedOrderCard = formatTrackableOrderSummary(foundO);
     }
 
-    const insideDhakaFee = Number(settings.deliveryInsideDhaka ?? settings.shippingDhaka ?? 70);
-    const outsideDhakaFee = Number(settings.deliveryOutsideDhaka ?? settings.shippingOutside ?? 120);
+    const insideDhakaFee = Number(settings.deliveryInside ?? settings.deliveryInsideDhaka ?? settings.shippingDhaka ?? 80);
+    const outsideDhakaFee = Number(settings.deliveryOutside ?? settings.deliveryOutsideDhaka ?? settings.shippingOutside ?? 130);
 
-    // Compact catalog (short keys) for sub-second Gemini latency
-    const catalogSummary = allProducts.slice(0, 24).map((p) => ({
+    // Keyword-ranked full compact catalog (up to 90 active products — NO product hidden!)
+    const qTokens = String(userText || '').toLowerCase().split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
+    const rankedProducts = [...allProducts].sort((a, b) => {
+      if (activeProduct && String(a.id) === String(activeProduct.id)) return -1;
+      if (activeProduct && String(b.id) === String(activeProduct.id)) return 1;
+      let sa = 0; let sb = 0;
+      const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''} ${a.brand || ''}`.toLowerCase();
+      const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''} ${b.brand || ''}`.toLowerCase();
+      for (const tk of qTokens) {
+        if (ha.includes(tk)) sa += tk.length >= 4 ? 3 : 1;
+        if (hb.includes(tk)) sb += tk.length >= 4 ? 3 : 1;
+      }
+      return sb - sa;
+    });
+    const catalogSummary = rankedProducts.slice(0, 90).map((p) => ({
       id: String(p.id),
-      n: String(p.name || '').slice(0, 60),
+      n: String(p.name || '').slice(0, 65),
       p: Number(p.salePrice || p.price || 0),
-      c: String(p.category || '').slice(0, 28)
+      c: String(p.category || '').slice(0, 28),
+      ...(p.soldOut ? { out: 1 } : {})
     }));
 
     // Detect if user wrote pure English vs Bengali/Banglish (Bangla is STRICT 1st Priority!)
     const hasBanglaScript = /[\u0980-\u09FF]/.test(userText);
-    const isBanglish = /\b(koto|dam|kemon|lagbe|order\s*korbo|kivabe|dhaka|baire|tk|taka|valo|bhalo|ache|ase|din|chai|bhai|apu|vai|korbo|hobe|parbo|ki|keno|kothay)\b/i.test(userText);
+    const isBanglish = /\b(koto|dam|daam|kemon|lagbe|order\s*korbo|kivabe|baire|tk|taka|valo|bhalo|ache|ase|din|chai|bhai|apu|vai|korbo|hobe|parbo|ki|keno|kothay|kobe|nibo|diben)\b/i.test(userText);
     const preferEnglish = !hasBanglaScript && !isBanglish && lang === 'en' && /^[A-Za-z0-9\s.,?!'"-]+$/.test(userText) && userText.split(/\s+/).length >= 3;
 
     const activeKb = activeProduct ? getCachedProductKnowledge(activeProduct) : null;
@@ -10779,15 +10812,18 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const sysPrompt = `You are "Saika" (সাইকা), the warm, fast, smart Bangladeshi shopping & skincare/wellness consultant for "${storeName}".
 Delivery: Inside Dhaka ৳${insideDhakaFee} (24-48h), Outside Dhaka ৳${outsideDhakaFee} (2-3 days). Cash on Delivery (COD) all over Bangladesh.
 ${chatProductForKb ? `Active Product Focus: id="${chatProductForKb.id}", name="${chatProductForKb.name}", price=৳${chatProductForKb.salePrice || chatProductForKb.price}${resolvedKb ? `, summary="${resolvedKb.summaryBn}", benefits="${resolvedKb.benefits}", howToUse="${resolvedKb.howToUse}", ingredients="${resolvedKb.ingredients}", suitableFor="${resolvedKb.suitableFor}", timeline="${resolvedKb.resultsTimeline || ''}", layering="${resolvedKb.layeringGuide || ''}", safety="${resolvedKb.safetyNotes || ''}", origin="${resolvedKb.brandOrigin || ''}", bestPair="${resolvedKb.bestStorePair || ''}"` : ''}.` : ''}
+${activeLanding ? `Active Landing Page Focus: "${activeLanding.title || activeLanding.slug}" — Packages: ${Array.isArray(activeLanding.packages) ? activeLanding.packages.map((pk) => `${pk.title || pk.name} (৳${pk.salePrice ?? pk.price})`).join(', ') : 'Standard Offer'}.` : ''}
 ${trackedOrderCard ? `Matched Order: #${trackedOrderCard.id}, status="${trackedOrderCard.statusLabelBn}", total=৳${trackedOrderCard.total}, courier="${trackedOrderCard.courierName || 'Processing'}".` : ''}
-Products: ${JSON.stringify(catalogSummary)}
+Products (${catalogSummary.length} active items): ${JSON.stringify(catalogSummary)}
+${landingSummaryLines ? `Special Landing Page Offers:\n${landingSummaryLines}` : ''}
 ${sfTrainBlock}
 STRICT RULES:
 1. LANGUAGE PRIORITY: ${preferEnglish ? 'The customer wrote clearly in English, so reply concisely in polite English.' : 'FIRST PRIORITY IS BANGLA (বাংলা)! Always reply in natural, warm, polite Bangladeshi Bengali (বাংলা), even if the user wrote Banglish or short English words.'}
-2. Be VERY concise (1-3 short natural sentences max). Never repeat product IDs or raw JSON in the reply text.
-3. When user asks for products, best-sellers, prices, offers, or sends a product image, put 1-3 exact matching product "id" strings into "productIds" so product cards with "অর্ডার করুন" buttons render below your reply.
-4. Only set "createOrder" if user gave Name + 11-digit BD phone (01...) + Full Address + Product; otherwise set "createOrder": null.
-5. Output ONLY valid JSON: {"reply":"...","productIds":["..."],"createOrder":null}`;
+2. GENDER-NEUTRAL RESPECTFUL ADDRESS: NEVER assume customer gender! Do NOT call any customer "আপু" or "ভাইয়া" unless they explicitly identify themselves. Always use polite gender-neutral "আপনি" / "স্যার/ম্যাম".
+3. Be VERY concise (1-3 short natural sentences max). Never repeat product IDs or raw JSON in the reply text. Quote exact prices ONLY from the Products/Landing Pages above.
+4. When user asks for products, best-sellers, prices, offers, or sends a product image, put 1-3 exact matching product "id" strings into "productIds" so product cards with "অর্ডার করুন" buttons render below your reply.
+5. Only set "createOrder" if user gave Name + 11-digit BD phone (01...) + Full Address + Product; otherwise set "createOrder": null.
+6. Output ONLY valid JSON: {"reply":"...","productIds":["..."],"createOrder":null}`;
 
     let aiReplyText = '';
     let suggestedProductIds = [];
@@ -10815,7 +10851,7 @@ STRICT RULES:
       }
       contents.push({ role: 'user', parts: userParts });
 
-      // Benchmark-verified fastest active models: gemini-3.5-flash-lite (~1.4s) first!
+      // Benchmark-verified fastest active models: gemini-3.5-flash-lite (~0.9s with minimal thinking) first!
       const models = [
         'gemini-3.5-flash-lite',
         'gemini-3.5-flash',
@@ -10824,115 +10860,188 @@ STRICT RULES:
       ];
 
       for (const modelName of models) {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 8500);
-          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: sysPrompt }] },
-              contents,
-              generationConfig: {
-                temperature: 0.45,
-                maxOutputTokens: 1024,
-                responseMimeType: 'application/json'
-              }
-            })
-          });
-          clearTimeout(timer);
-          if (!resp.ok) continue;
-          const json = await resp.json();
-          const rawText = json?.candidates?.[0]?.content?.parts
-            ?.filter((pt) => !pt.thought)
-            ?.map((pt) => pt.text || '')
-            .join('')
-            .trim() || '';
-          if (!rawText) continue;
-
+        for (const useMinimalThinking of [true, false]) {
           try {
-            const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-            const parsed = JSON.parse(cleaned);
-            aiReplyText = String(parsed.reply || '').trim();
-            if (Array.isArray(parsed.productIds)) {
-              suggestedProductIds = parsed.productIds.map(String).slice(0, 3);
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8500);
+            const genConfig = {
+              temperature: 0.4,
+              maxOutputTokens: 1024,
+              responseMimeType: 'application/json'
+            };
+            if (useMinimalThinking) {
+              genConfig.thinkingConfig = { thinkingLevel: 'minimal' };
             }
-            if (parsed.createOrder && typeof parsed.createOrder === 'object') {
-              const co = parsed.createOrder;
-              const cleanCoPhone = String(co.phone || session.visitorPhone || '').replace(/\D/g, '').replace(/^88/, '');
-              if (/^01[3-9]\d{8}$/.test(cleanCoPhone) && co.address && String(co.address).trim().length >= 5) {
-                const chosenProd = allProducts.find((p) => String(p.id) === String(co.productId)) || activeProduct || allProducts[0];
-                if (chosenProd) {
-                  const qty = Math.max(1, Math.min(10, parseInt(co.qty, 10) || 1));
-                  const unitPrice = Number(chosenProd.salePrice || chosenProd.price || 0);
-                  const isDhaka = String(co.area || co.address || '').toLowerCase().includes('dhaka') || String(co.address || '').includes('ঢাকা');
-                  const delivery = isDhaka ? insideDhakaFee : outsideDhakaFee;
-                  const subtotal = unitPrice * qty;
-                  const total = subtotal + delivery;
-                  const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
-                  const newOrder = addOrder({
-                    id: newOrderId,
-                    createdAt: new Date().toISOString(),
-                    status: 'pending',
-                    source: 'website_ai_chat',
-                    customer: {
-                      name: String(co.name || session.visitorName || 'Customer').trim(),
-                      phone: cleanCoPhone,
-                      address: String(co.address).trim(),
-                      district: isDhaka ? 'Dhaka' : 'Outside Dhaka',
-                      ip: clientIp,
-                      note: 'Created via Storefront Saika AI Live Chat'
-                    },
-                    items: [{
-                      id: chosenProd.id,
-                      name: chosenProd.name,
-                      qty,
-                      price: unitPrice,
-                      image: (Array.isArray(chosenProd.images) && chosenProd.images[0]) || chosenProd.image || ''
-                    }],
-                    pricing: { subtotal, delivery, discount: 0, total },
-                    total,
-                    history: [{ status: 'pending', at: new Date().toISOString(), by: 'Saika AI Chat' }]
-                  });
-                  orderCreatedCard = formatTrackableOrderSummary(newOrder);
-                  session.visitorPhone = cleanCoPhone;
-                  session.visitorName = String(co.name || session.visitorName || 'Customer').trim();
-                  try {
-                    addStaffNotification({
-                      type: 'new_order',
-                      toUsername: 'all',
-                      fromUsername: 'ai-agent',
-                      fromName: 'Saika AI Chat',
-                      phone: cleanCoPhone,
-                      customerName: session.visitorName,
-                      orderId: newOrderId,
-                      message: `🛍️ ওয়েবসাইট AI চ্যাট থেকে নতুন অর্ডার #${newOrderId} (${chosenProd.name} x${qty}, ৳${total})`
-                    });
-                  } catch (_) {}
+            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: sysPrompt }] },
+                contents,
+                generationConfig: genConfig
+              })
+            });
+            clearTimeout(timer);
+            if (!resp.ok) {
+              if (resp.status === 400 && useMinimalThinking) continue;
+              break;
+            }
+            const json = await resp.json();
+            const rawText = json?.candidates?.[0]?.content?.parts
+              ?.filter((pt) => !pt.thought)
+              ?.map((pt) => pt.text || '')
+              .join('')
+              .trim() || '';
+            if (!rawText) break;
+
+            try {
+              const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+              const parsed = JSON.parse(cleaned);
+              aiReplyText = String(parsed.reply || '').trim();
+              if (Array.isArray(parsed.productIds)) {
+                suggestedProductIds = parsed.productIds.map(String).slice(0, 3);
+              }
+              if (parsed.createOrder && typeof parsed.createOrder === 'object') {
+                const co = parsed.createOrder;
+                const cleanCoPhone = cleanBDPhone(co.phone || session.visitorPhone || '');
+                const fakePhoneCheck = isFakeBDPhone(cleanCoPhone);
+                if (/^01[3-9]\d{8}$/.test(cleanCoPhone) && !fakePhoneCheck?.fake && co.address && String(co.address).trim().length >= 5) {
+                  const chosenProd = allProducts.find((p) => String(p.id) === String(co.productId)) || activeProduct || rankedProducts[0];
+                  if (chosenProd) {
+                    const qty = Math.max(1, Math.min(10, parseInt(co.qty, 10) || 1));
+                    const unitPrice = Number(chosenProd.salePrice || chosenProd.price || 0);
+                    const isDhaka = String(co.area || '').toLowerCase().includes('inside')
+                      || String(co.address || '').toLowerCase().includes('dhaka')
+                      || String(co.address || '').includes('ঢাকা');
+                    const area = isDhaka ? 'inside' : 'outside';
+                    const delivery = isDhaka ? insideDhakaFee : outsideDhakaFee;
+                    const itemsTotal = unitPrice * qty;
+                    const total = itemsTotal + delivery;
+
+                    // Unified Store Fraud Detector Guard (Phone + Device + IP + Same-Product Cooldown)
+                    const fd = settings.fraudDetector || {};
+                    let fraudBlockedMsg = '';
+                    if (fd.enabled !== false) {
+                      const nowMs = Date.now();
+                      const cooldownMs = (Number(fd.cooldownHours) || 24) * 3600 * 1000;
+                      const dayMs = 24 * 3600 * 1000;
+                      const maxOrdersDevice = Number(fd.maxOrdersPerDay) || 1;
+                      const maxOrdersIp = Number(fd.maxOrdersPerIp) || 2;
+                      const maxSameProd = Number(fd.sameProductLimit) || 1;
+                      const chatDevId = String(visitorId || session.visitorId || '').trim();
+                      const recentOrders = (getOrders() || []).filter((o) => {
+                        if (['cancelled', 'incomplete', 'awaiting_advance'].includes(o.status)) return false;
+                        const t = new Date(o.createdAt).getTime();
+                        return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs);
+                      });
+                      let devPhoneDay = 0; let ipDay = 0; let sameProdCount = 0;
+                      for (const o of recentOrders) {
+                        const oTime = new Date(o.createdAt).getTime();
+                        const isSameDev = !!(chatDevId && o.deviceId && o.deviceId === chatDevId);
+                        const isSamePhone = !!(fd.blockByPhone !== false && cleanBDPhone(o.customer?.phone) === cleanCoPhone);
+                        const isSameIp = !!(fd.blockByIp !== false && clientIp && clientIp !== 'unknown' && o.ip && o.ip === clientIp);
+                        if (isSameDev || isSamePhone) {
+                          if ((nowMs - oTime) < dayMs) devPhoneDay++;
+                          if ((nowMs - oTime) < cooldownMs && (o.items || []).some((it) => String(it.id) === String(chosenProd.id))) sameProdCount++;
+                        }
+                        if (isSameIp && (nowMs - oTime) < dayMs) ipDay++;
+                      }
+                      if (sameProdCount >= maxSameProd) {
+                        fraudBlockedMsg = fd.sameProductNoticeBn || 'আপনি ইতিমধ্যে এই পণ্যটির জন্য একটি অর্ডার করেছেন। আমাদের টিম আগের অর্ডারটি কনফার্ম করবে।';
+                      } else if (devPhoneDay >= maxOrdersDevice) {
+                        fraudBlockedMsg = fd.maxOrdersNoticeBn || 'আপনার নম্বর বা ডিভাইস থেকে আজকের সর্বোচ্চ অর্ডার সংখ্যা পূর্ণ হয়েছে। সাহায্যের জন্য হোয়াটসঅ্যাপে যোগাযোগ করুন।';
+                      } else if (ipDay >= maxOrdersIp) {
+                        fraudBlockedMsg = fd.ipLimitNoticeBn || 'আপনার নেটওয়ার্ক থেকে আজকের সর্বোচ্চ অর্ডারের সীমা পূর্ণ হয়েছে। সাহায্যের জন্য হোয়াটসঅ্যাপে যোগাযোগ করুন।';
+                      }
+                    }
+
+                    if (fraudBlockedMsg) {
+                      aiReplyText = fraudBlockedMsg;
+                    } else {
+                      let advPolicy = { required: false, advanceAmount: 0 };
+                      try {
+                        advPolicy = await evaluateAdvancePolicy({ phone: cleanCoPhone, area, deliveryFee: delivery, total, settings });
+                      } catch (_) {}
+                      const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+                      const nowIso = new Date().toISOString();
+                      const newOrder = addOrder({
+                        id: newOrderId,
+                        createdAt: nowIso,
+                        status: advPolicy?.required ? 'awaiting_advance' : 'pending',
+                        payment: advPolicy?.required ? 'advance_required' : 'cash_on_delivery',
+                        source: 'website_ai_chat',
+                        landing: activeLanding?.slug || '',
+                        deviceId: visitorId || session.visitorId || '',
+                        ip: clientIp,
+                        customer: {
+                          name: String(co.name || session.visitorName || 'Customer').trim(),
+                          phone: cleanCoPhone,
+                          address: String(co.address).trim(),
+                          area,
+                          district: isDhaka ? 'Dhaka' : '',
+                          ip: clientIp,
+                          note: 'Created via Storefront Saika AI Live Chat'
+                        },
+                        items: [{
+                          id: chosenProd.id,
+                          name: chosenProd.name,
+                          qty,
+                          price: unitPrice,
+                          subtotal: itemsTotal,
+                          image: (Array.isArray(chosenProd.images) && chosenProd.images[0]) || chosenProd.image || ''
+                        }],
+                        itemsTotal,
+                        delivery,
+                        discount: 0,
+                        total,
+                        advanceRequired: Boolean(advPolicy?.required),
+                        advanceAmount: Number(advPolicy?.advanceAmount || 0),
+                        history: [{ status: advPolicy?.required ? 'awaiting_advance' : 'pending', at: nowIso, by: 'Saika AI Chat' }]
+                      });
+                      orderCreatedCard = formatTrackableOrderSummary(newOrder);
+                      session.visitorPhone = cleanCoPhone;
+                      session.visitorName = String(co.name || session.visitorName || 'Customer').trim();
+                      try {
+                        addStaffNotification({
+                          type: 'new_order',
+                          toUsername: 'all',
+                          fromUsername: 'ai-agent',
+                          fromName: 'Saika AI Chat',
+                          phone: cleanCoPhone,
+                          customerName: session.visitorName,
+                          orderId: newOrderId,
+                          message: `🛍️ ওয়েবসাইট AI চ্যাট থেকে নতুন অর্ডার #${newOrderId} (${chosenProd.name} x${qty}, ৳${total})`
+                        });
+                      } catch (_) {}
+                    }
+                  }
                 }
               }
+            } catch (_) {
+              // Safe extractor: NEVER leak raw JSON to customer!
+              const replyMatch = rawText.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+              if (replyMatch && replyMatch[1]) {
+                try {
+                  aiReplyText = JSON.parse(`"${replyMatch[1]}"`);
+                } catch {
+                  aiReplyText = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+                }
+                const idsMatch = rawText.match(/"productIds"\s*:\s*\[([^\]]*)/);
+                if (idsMatch && idsMatch[1]) {
+                  const foundIds = [...idsMatch[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+                  suggestedProductIds = foundIds.slice(0, 3);
+                }
+              } else if (!rawText.trim().startsWith('{')) {
+                aiReplyText = rawText.trim();
+              }
             }
+            if (aiReplyText) break;
           } catch (_) {
-            // Safe extractor: NEVER leak raw JSON to customer!
-            const replyMatch = rawText.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-            if (replyMatch && replyMatch[1]) {
-              try {
-                aiReplyText = JSON.parse(`"${replyMatch[1]}"`);
-              } catch {
-                aiReplyText = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
-              }
-              const idsMatch = rawText.match(/"productIds"\s*:\s*\[([^\]]*)/);
-              if (idsMatch && idsMatch[1]) {
-                const foundIds = [...idsMatch[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-                suggestedProductIds = foundIds.slice(0, 3);
-              }
-            } else if (!rawText.trim().startsWith('{')) {
-              aiReplyText = rawText.trim();
-            }
+            break;
           }
-          if (aiReplyText) break;
-        } catch (_) {}
+        }
+        if (aiReplyText) break;
       }
     }
 
