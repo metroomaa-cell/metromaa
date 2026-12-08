@@ -1217,7 +1217,8 @@ or when creating an order:
     try {
       const cfg = getOmniConfig();
       const pageToken = String(req.body?.pageAccessToken || cfg.messenger.pageAccessToken || '').trim();
-      const igToken = String(req.body?.igAccessToken || cfg.instagram.accessToken || pageToken).trim();
+      const explicitIgToken = String(req.body?.igAccessToken || cfg.instagram.accessToken || '').trim();
+      const igToken = explicitIgToken || pageToken;
       if (!pageToken && !igToken) {
         return res.status(400).json({ error: 'কমপক্ষে একটি Meta Page বা Instagram Access Token দিন' });
       }
@@ -1261,14 +1262,48 @@ or when creating an order:
             report.instagram = { ok: true, igAccountId: d.instagram_business_account.id, igUsername: d.instagram_business_account.username || '' };
           }
         } else {
-          const errMsg = d?.error?.message || `HTTP ${r.status}`;
-          report.messenger = { ok: false, error: errMsg };
-          patch.messenger = { lastHealthCheckAt: nowIso, lastHealthOk: false, lastHealthError: errMsg };
+          // Fallback for Messenger-only Page Tokens (pages_messaging without pages_read_engagement)
+          const rConv = await fetch(`https://graph.facebook.com/v21.0/me/conversations?limit=1&access_token=${encodeURIComponent(pageToken)}`);
+          const dConv = await rConv.json().catch(() => ({}));
+          if (rConv.ok && Array.isArray(dConv.data)) {
+            const linkMatch = String(dConv.data[0]?.link || '').match(/^\/(\d+)\//);
+            const inferredPageId = (linkMatch && linkMatch[1]) || cfg.messenger.pageId || '';
+            const brand = resolveStoreBrand();
+            const inferredName = cfg.messenger.pageName || `${brand.name} Page`;
+            report.messenger = { ok: true, pageId: inferredPageId, pageName: inferredName, messagingVerified: true };
+            patch.messenger = {
+              enabled: true,
+              pageId: inferredPageId,
+              pageName: inferredName,
+              pageAccessToken: pageToken,
+              lastHealthCheckAt: nowIso,
+              lastHealthOk: true,
+              lastHealthError: '',
+            };
+            // Silently probe if this Page Token also has Instagram DM access
+            try {
+              const rIgConv = await fetch(`https://graph.facebook.com/v21.0/me/conversations?platform=instagram&limit=1&access_token=${encodeURIComponent(pageToken)}`);
+              const dIgConv = await rIgConv.json().catch(() => ({}));
+              if (rIgConv.ok && Array.isArray(dIgConv.data)) {
+                report.instagram = { ok: true, igUsername: cfg.instagram.igUsername || 'Instagram DM Connected' };
+                patch.instagram = {
+                  enabled: true,
+                  lastHealthCheckAt: nowIso,
+                  lastHealthOk: true,
+                  lastHealthError: '',
+                };
+              }
+            } catch (_) {}
+          } else {
+            const errMsg = d?.error?.message || dConv?.error?.message || `HTTP ${r.status}`;
+            report.messenger = { ok: false, error: errMsg };
+            patch.messenger = { lastHealthCheckAt: nowIso, lastHealthOk: false, lastHealthError: errMsg };
+          }
         }
       }
 
-      if (igToken && !report.instagram) {
-        const rIg = await fetch(`https://graph.facebook.com/v21.0/me?fields=id,username,name&access_token=${encodeURIComponent(igToken)}`);
+      if (explicitIgToken && !report.instagram) {
+        const rIg = await fetch(`https://graph.facebook.com/v21.0/me?fields=id,username,name&access_token=${encodeURIComponent(explicitIgToken)}`);
         const dIg = await rIg.json().catch(() => ({}));
         if (rIg.ok && dIg.id) {
           report.instagram = { ok: true, igAccountId: dIg.id, igUsername: dIg.username || dIg.name || '' };
@@ -1276,7 +1311,7 @@ or when creating an order:
             enabled: true,
             igAccountId: dIg.id,
             igUsername: dIg.username || dIg.name || cfg.instagram.igUsername,
-            accessToken: igToken,
+            accessToken: explicitIgToken,
             lastHealthCheckAt: nowIso,
             lastHealthOk: true,
             lastHealthError: '',
