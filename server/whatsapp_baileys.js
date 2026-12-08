@@ -752,7 +752,7 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
 
   // If the customer message is quoting a message from the store representative, also pause bot!
   const quotedParticipant = m.message?.extendedTextMessage?.contextInfo?.participant || '';
-  if (quotedParticipant && (quotedParticipant.includes(myJidNum) || quotedParticipant.includes('8801916691768'))) {
+  if (quotedParticipant && myJidNum && quotedParticipant.includes(myJidNum)) {
     humanRepresentativeActiveChats.set(remoteJid, Date.now());
     if (phone) humanRepresentativeActiveChats.set(phone, Date.now());
     pauseAiForChat(remoteJid, phone, 'customer_replied_to_staff');
@@ -1364,7 +1364,7 @@ export async function sendBaileysMessage(phone, text, orderId = null, eventType 
   }
 
   // Deduplication for automated order triggers (prevent double sending within 15 mins; manual admin actions bypass dedupe)
-  const isManualAdmin = eventType === 'manual_admin' || eventType === 'admin_quick_msg' || eventType === 'escalation_reply' || eventType === 'inbox_reply';
+  const isManualAdmin = eventType === 'manual_admin' || eventType === 'admin_quick_msg' || eventType === 'escalation_reply' || eventType === 'inbox_reply' || eventType === 'omnichannel_reply';
   if (isManualAdmin) {
     pauseAiForChat(null, digits, 'admin_manual_reply');
   }

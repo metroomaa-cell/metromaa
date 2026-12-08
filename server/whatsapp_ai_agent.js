@@ -685,8 +685,14 @@ Return STRICT JSON ONLY:
       }
       const areaSignals = [...userDisplayText.matchAll(/ঢাকার\s*(ভিতরে|ভেতরে|মধ্যে|বাইরে)|\b(inside|within|outside)\s+dhaka\b/gi)];
       const lastAreaSignal = areaSignals[areaSignals.length - 1]?.[0] || '';
-      const explicitArea = lastAreaSignal && (/বাইরে|outside/i.test(lastAreaSignal) ? 'outside_dhaka' : 'inside_dhaka');
-      if (!explicitArea || d.deliveryArea !== explicitArea) {
+      const addrStr = String(d.address || '');
+      const inferredDhaka = (addrStr.includes('ঢাকা') && !/নারায়ণগঞ্জ|গাজীপুর|সাভার|টঙ্গী|কেরানীগঞ্জ|ধামরাই/.test(addrStr))
+        || (addrStr.toLowerCase().includes('dhaka') && !/narayanganj|gazipur|savar|tongi|keraniganj|dhamrai/i.test(addrStr));
+      const inferredOutside = /নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|কুমিল্লা|গাজীপুর|সাভার|টঙ্গী|বগুড়া|যশোর|নরসিংদী|ফরিদপুর|টাঙ্গাইল|কক্সবাজার|narayanganj|chittagong|chattogram|sylhet|rajshahi|khulna|barisal|rangpur|mymensingh|comilla|gazipur|savar|tongi|bogra|jessore|cox/i.test(addrStr);
+      const explicitArea = lastAreaSignal
+        ? (/বাইরে|outside/i.test(lastAreaSignal) ? 'outside_dhaka' : 'inside_dhaka')
+        : (inferredDhaka ? 'inside_dhaka' : (inferredOutside ? 'outside_dhaka' : (d.deliveryArea === 'inside_dhaka' || d.deliveryArea === 'outside_dhaka' ? d.deliveryArea : '')));
+      if (!explicitArea) {
         const areaReply = 'ডেলিভারি চার্জ ঠিক রাখতে নিশ্চিত করবেন—আপনার ঠিকানাটি ঢাকার ভেতরে, নাকি ঢাকার বাইরে?';
         await simulateHumanTypingAndSend(remoteJid, areaReply);
         recordTurn(chatKey, 'assistant', areaReply);
@@ -694,7 +700,11 @@ Return STRICT JSON ONLY:
       }
 
       const normalizedCatalogName = normalizeDraftText(matchedProduct.name);
-      if (!normalizedCatalogName || !normalizedCustomerMessages.includes(normalizedCatalogName)) {
+      const catalogTokens = normalizedCatalogName.split(' ').filter((w) => w.length >= 4);
+      const fuzzyProductMatched = normalizedCatalogName
+        && (normalizedCustomerMessages.includes(normalizedCatalogName)
+          || catalogTokens.filter((tk) => normalizedCustomerMessages.includes(tk)).length >= Math.min(2, catalogTokens.length));
+      if (!fuzzyProductMatched) {
         const repeatProduct = 'পণ্যের সঠিক নামটি নিশ্চিত করবেন? আমি "' + matchedProduct.name + '" বুঝেছি—এটাই কি নিতে চান?';
         await simulateHumanTypingAndSend(remoteJid, repeatProduct);
         recordTurn(chatKey, 'assistant', repeatProduct);
@@ -763,12 +773,44 @@ Return STRICT JSON ONLY:
         const subtotal = unitPrice * qty;
         const total = subtotal + deliveryFee;
 
+        // Unified Fraud Detector Guard for WhatsApp Chat-to-Order
+        const fd = settings.fraudDetector || {};
+        if (fd.enabled !== false) {
+          const nowMs = Date.now();
+          const cooldownMs = (Number(fd.cooldownHours) || 24) * 3600 * 1000;
+          const dayMs = 24 * 3600 * 1000;
+          const maxPerDay = Number(fd.maxOrdersPerDay) || 1;
+          const maxSameProd = Number(fd.sameProductLimit) || 1;
+          const allOrd = getOrders() || [];
+          const recent = allOrd.filter((o) => {
+            if (['cancelled', 'incomplete', 'awaiting_advance'].includes(o.status)) return false;
+            const t = new Date(o.createdAt).getTime();
+            return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs) && normalizePhoneBD(o.customer?.phone) === validPhone;
+          });
+          const dayCount = recent.filter((o) => (nowMs - new Date(o.createdAt).getTime()) < dayMs).length;
+          const sameCount = recent.filter((o) => (o.items || []).some((it) => String(it.id) === String(matchedProduct.id))).length;
+          const existingRef = recent[0]?.id ? ` (আগের অর্ডার: #${recent[0].id})` : '';
+          if (sameCount >= maxSameProd) {
+            const blocked = `${fd.sameProductNoticeBn || 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।'}${existingRef}`;
+            await simulateHumanTypingAndSend(remoteJid, blocked);
+            recordTurn(chatKey, 'assistant', blocked);
+            return true;
+          }
+          if (dayCount >= maxPerDay) {
+            const blocked = `${fd.maxOrdersNoticeBn || 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।'}${existingRef}`;
+            await simulateHumanTypingAndSend(remoteJid, blocked);
+            recordTurn(chatKey, 'assistant', blocked);
+            return true;
+          }
+        }
+
         const assignedStaff = autoAssignOnlineStaff('whatsapp_ai');
         const created = addOrder({
           customer: {
             name: String(d.name).trim(),
             phone: validPhone,
             address: String(d.address).trim(),
+            area: isDhaka ? 'inside' : 'outside',
             note: 'Created via WhatsApp Smart AI',
           },
           items: [
@@ -777,11 +819,14 @@ Return STRICT JSON ONLY:
               name: selectedVariation ? `${matchedProduct.name} (${selectedVariation.name})` : matchedProduct.name,
               price: unitPrice,
               qty,
+              subtotal,
             },
           ],
-          subtotal,
-          deliveryFee,
+          itemsTotal: subtotal,
+          delivery: deliveryFee,
+          discount: 0,
           total,
+          payment: 'cash_on_delivery',
           status: 'pending',
           source: 'whatsapp_ai',
           assignedTo: assignedStaff?.username || '',

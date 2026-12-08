@@ -209,6 +209,10 @@ export function OmnichannelInboxAdmin() {
   const [simBusy, setSimBusy] = useState(false);
 
   const msgEndRef = useRef<HTMLDivElement | null>(null);
+  const threadsRef = useRef<OmniThreadSummary[]>([]);
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
 
   const flash = useCallback((type: 'ok' | 'err', msg: string) => {
     setToast({ type, msg });
@@ -240,7 +244,7 @@ export function OmnichannelInboxAdmin() {
     }
   }, [channelFilter, statusFilter, searchQ]);
 
-  const loadThread = useCallback(async (id: string, remoteJid?: string) => {
+  const loadThread = useCallback(async (id: string, remoteJid?: string, syncFormInputs = false) => {
     if (!id) return;
     try {
       const qs = remoteJid ? `?remoteJid=${encodeURIComponent(remoteJid)}` : '';
@@ -249,10 +253,12 @@ export function OmnichannelInboxAdmin() {
       setMessages(Array.isArray(d.messages) ? d.messages : []);
       setCustOrders(Array.isArray(d.orders) ? d.orders : []);
       setOrderStats({ orderCount: d.orderCount || 0, deliveredCount: d.deliveredCount || 0, cancelCount: d.cancelCount || 0 });
-      setEditPhone(d.thread?.customerPhone || '');
-      setEditNote(d.thread?.staffNote || '');
-      setOrdName(d.thread?.customerName || '');
-      setOrdPhone(d.thread?.customerPhone || '');
+      if (syncFormInputs) {
+        setEditPhone(d.thread?.customerPhone || '');
+        setEditNote(d.thread?.staffNote || '');
+        setOrdName(d.thread?.customerName || '');
+        setOrdPhone(d.thread?.customerPhone || '');
+      }
     } catch (_) {}
   }, []);
 
@@ -283,12 +289,12 @@ export function OmnichannelInboxAdmin() {
     const t = setInterval(() => {
       loadInbox(true);
       if (activeId) {
-        const cur = threads.find((x) => x.id === activeId);
-        loadThread(activeId, cur?.remoteJid);
+        const cur = threadsRef.current.find((x) => x.id === activeId);
+        loadThread(activeId, cur?.remoteJid, false);
       }
     }, 5500);
     return () => clearInterval(t);
-  }, [loadInbox, loadThread, activeId, threads]);
+  }, [loadInbox, loadThread, activeId]);
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -300,7 +306,7 @@ export function OmnichannelInboxAdmin() {
     setActiveId(t.id);
     setOrdItems([]);
     setOrdAddr('');
-    loadThread(t.id, t.remoteJid);
+    loadThread(t.id, t.remoteJid, true);
   };
 
   const handleSend = async (overrideText?: string, productId?: string) => {
@@ -348,9 +354,10 @@ export function OmnichannelInboxAdmin() {
   const toggleAiMode = async (enableAi: boolean) => {
     if (!activeId) return;
     try {
+      const curSummary = threadsRef.current.find((x) => x.id === activeId);
       await omniFetch(`/api/admin/omnichannel/thread/${encodeURIComponent(activeId)}/update`, {
         method: 'POST',
-        body: JSON.stringify({ aiEnabled: enableAi, humanTakeover: !enableAi }),
+        body: JSON.stringify({ aiEnabled: enableAi, humanTakeover: !enableAi, remoteJid: curSummary?.remoteJid || activeThread?.remoteJid || '' }),
       });
       setActiveThread((prev: any) => (prev ? { ...prev, aiEnabled: enableAi, humanTakeover: !enableAi } : prev));
       flash('ok', enableAi ? L('Saika AI Auto-Reply resumed', 'Saika AI Auto-Reply চালু করা হয়েছে') : L('Staff Takeover active — AI paused', 'Staff Takeover চালু — AI পজড'));
@@ -992,10 +999,9 @@ export function OmnichannelInboxAdmin() {
                   </div>
                 </div>
 
-                {/* 1-Click AI Auto-Reply vs Staff Takeover Control */}
+                {/* 1-Click AI Auto-Reply vs Staff Takeover Control (Works on ALL 5 Channels including WhatsApp!) */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                  {activeThread.channel !== 'whatsapp' && (
-                    activeThread.humanTakeover ? (
+                  {activeThread.humanTakeover ? (
                       <button
                         type="button"
                         onClick={() => toggleAiMode(true)}
@@ -1029,8 +1035,7 @@ export function OmnichannelInboxAdmin() {
                       >
                         {L('Staff Takeover (Pause AI)', 'স্টাফ কন্ট্রোল (AI পজ)')}
                       </button>
-                    )
-                  )}
+                    )}
                   {['messenger', 'instagram', 'telegram'].includes(activeThread.channel) && (
                     <button
                       type="button"
@@ -1619,6 +1624,17 @@ export function OmnichannelInboxAdmin() {
                   <input type="checkbox" checked={config.autoPauseAiOnStaffReply !== false} onChange={(e) => setConfig({ ...config, autoPauseAiOnStaffReply: e.target.checked })} />
                   <span>{L('Automatically pause Saika AI in a chat when staff replies (Recommended)', 'স্টাফ নিজে রিপ্লাই দিলেই ওই চ্যাটে Saika AI অটো পজ হয়ে যাবে (Recommended)')}</span>
                 </label>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>{L('Auto-resume Saika AI after staff inactivity (minutes; 0 = manual only)', 'স্টাফ চুপ থাকলে কত মিনিট পর Saika AI অটো চালু হবে (0 = ম্যানুয়াল)')}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1440}
+                    value={config.staffTakeoverResumeMinutes ?? 30}
+                    onChange={(e) => setConfig({ ...config, staffTakeoverResumeMinutes: Math.max(0, Number(e.target.value) || 0) })}
+                    style={{ width: 120, padding: '7px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5 }}
+                  />
+                </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>{L('Extra Saika AI Instructions (All Message Channels)', 'অতিরিক্ত Saika AI নির্দেশনা (সকল মেসেজ চ্যানেলের জন্য)')}</label>
                   <textarea

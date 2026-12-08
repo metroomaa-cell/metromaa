@@ -26,7 +26,7 @@ try { dns.setDefaultResultOrder('ipv4first'); } catch {}
 import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit, getPaymentSmsLogs, addPaymentSmsLog, markPaymentSmsMatched } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
 import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber } from './whatsapp_baileys.js';
-import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq } from './whatsapp_ai_agent.js';
+import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, pauseAiForChat, resumeAiForChat, isAiPausedForChat } from './whatsapp_ai_agent.js';
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js';
 import { registerOmnichannelRoutes } from './omnichannel_engine.js';
@@ -4915,6 +4915,9 @@ registerOmnichannelRoutes(app, {
   buildStorefrontTrainingPromptBlock: () => buildStorefrontTrainingPromptBlock(),
   isFakeBDPhone: (p) => isFakeBDPhone(p),
   evaluateAdvancePolicy: (args) => evaluateAdvancePolicy(args),
+  pauseWaAiForChat: (jid, phone, reason) => pauseAiForChat(jid, phone, reason),
+  resumeWaAiForChat: (jid, phone) => resumeAiForChat(jid, phone),
+  isWaAiPausedForChat: (jid, phone) => isAiPausedForChat(jid, phone),
   resolveStoreBrand,
   cleanBDPhone,
 });
@@ -10709,8 +10712,18 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     session.unreadAdmin = (session.unreadAdmin || 0) + 1;
     session.updatedAt = now;
 
+    // Auto-resume Web Chat AI after staff inactivity (default 30 min; set 0 in Omnichannel settings to keep paused forever)
+    const omniCfgWeb = getIntegrations()?.omnichannel || {};
+    const resumeWebMins = Number.isFinite(Number(omniCfgWeb.staffTakeoverResumeMinutes)) ? Math.max(0, Number(omniCfgWeb.staffTakeoverResumeMinutes)) : 30;
+    if (session.humanTakeover && resumeWebMins > 0) {
+      const lastStaffMs = Number(session.staffRepliedAt || 0) || new Date(session.staffRepliedAt || session.updatedAt || 0).getTime();
+      if (lastStaffMs > 0 && (Date.now() - lastStaffMs) >= resumeWebMins * 60 * 1000) {
+        session.humanTakeover = false;
+      }
+    }
+
     // If a human agent took over this chat OR Web Chat AI Auto-Reply is toggled OFF in Omnichannel settings, let human handle it
-    const webChatAiEnabled = getIntegrations()?.omnichannel?.web_chat?.aiAutoReply !== false;
+    const webChatAiEnabled = omniCfgWeb?.web_chat?.aiAutoReply !== false;
     if (session.humanTakeover || !webChatAiEnabled) {
       saveWebChats(sessions);
       try {
@@ -10916,9 +10929,10 @@ STRICT RULES:
                   if (chosenProd) {
                     const qty = Math.max(1, Math.min(10, parseInt(co.qty, 10) || 1));
                     const unitPrice = Number(chosenProd.salePrice || chosenProd.price || 0);
+                    const addrClean = String(co.address || '');
                     const isDhaka = String(co.area || '').toLowerCase().includes('inside')
-                      || String(co.address || '').toLowerCase().includes('dhaka')
-                      || String(co.address || '').includes('ঢাকা');
+                      || (addrClean.toLowerCase().includes('dhaka') && !/narayanganj|gazipur|savar|tongi|keraniganj|dhamrai/i.test(addrClean))
+                      || (addrClean.includes('ঢাকা') && !/নারায়ণগঞ্জ|গাজীপুর|সাভার|টঙ্গী|কেরানীগঞ্জ|ধামরাই/.test(addrClean));
                     const area = isDhaka ? 'inside' : 'outside';
                     const delivery = isDhaka ? insideDhakaFee : outsideDhakaFee;
                     const itemsTotal = unitPrice * qty;
@@ -11007,6 +11021,9 @@ STRICT RULES:
                       orderCreatedCard = formatTrackableOrderSummary(newOrder);
                       session.visitorPhone = cleanCoPhone;
                       session.visitorName = String(co.name || session.visitorName || 'Customer').trim();
+                      aiReplyText = preferEnglish
+                        ? `✅ Thank you ${session.visitorName}! Your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total} incl. delivery) is confirmed.`
+                        : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${chosenProd.name} ×${qty}, ডেলিভারিসহ মোট ৳${total}) কনফার্ম হয়েছে।`;
                       try {
                         addStaffNotification({
                           type: 'new_order',
@@ -11021,7 +11038,15 @@ STRICT RULES:
                       } catch (_) {}
                     }
                   }
+                } else if (/অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?কনফার্ম\s*(?:হয়েছে|করা\s*হয়েছে)|order\s+(?:is\s+|has\s+been\s+)?confirmed/i.test(aiReplyText)) {
+                  aiReplyText = preferEnglish
+                    ? 'Please share a valid 11-digit mobile number (01...) and your full delivery address so I can confirm your order!'
+                    : 'অর্ডারটি কনফার্ম করার জন্য অনুগ্রহ করে একটি সঠিক ১১ ডিজিটের মোবাইল নম্বর (01...) এবং সম্পূর্ণ ডেলিভারি ঠিকানা দিন!';
                 }
+              } else if (!orderCreatedCard && /অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?কনফার্ম\s*(?:হয়েছে|করা\s*হয়েছে)|order\s+(?:is\s+|has\s+been\s+)?confirmed/i.test(aiReplyText)) {
+                aiReplyText = preferEnglish
+                  ? 'To confirm your order, please share your Name, valid 11-digit Mobile Number (01...), Full Delivery Address, and Product Name.'
+                  : 'অর্ডারটি কনফার্ম করতে আপনার নাম, সঠিক ১১ ডিজিটের মোবাইল নম্বর (01...), সম্পূর্ণ ঠিকানা ও প্রোডাক্টের নাম জানিয়ে দিন!';
               }
             } catch (_) {
               // Safe extractor: NEVER leak raw JSON to customer!

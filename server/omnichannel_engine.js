@@ -34,14 +34,80 @@ export function registerOmnichannelRoutes(app, deps) {
     buildStorefrontTrainingPromptBlock,
     isFakeBDPhone,
     evaluateAdvancePolicy,
+    pauseWaAiForChat,
+    resumeWaAiForChat,
+    isWaAiPausedForChat,
     resolveStoreBrand,
     cleanBDPhone,
   } = deps;
 
   const profileCache = new Map();
   const seenExternalMsgIds = new Map(); // dedupe webhook retries
+  const recentBotSentMetaIds = new Map(); // avoid treating our own bot messages as staff is_echo
   const inFlightOmniThreads = new Set(); // active AI generation per thread
   const pendingOmniThreads = new Map(); // queue follow-up message if customer sends another while AI is busy
+
+  const ORDER_STATUS_BN_MAP = {
+    pending: 'পেন্ডিং (কনফার্মেশনের অপেক্ষায়)',
+    confirmed: 'কনফার্মড',
+    processing: 'প্যাকিং ও প্রসেসিং চলছে',
+    shipped: 'কুরিয়ারে পাঠানো হয়েছে',
+    in_transit: 'ডেলিভারির পথে আছে',
+    delivered: 'ডেলিভারি সম্পন্ন হয়েছে',
+    cancelled: 'বাতিল করা হয়েছে',
+    returned: 'রিটার্ন হয়েছে',
+    awaiting_advance: 'অ্যাডভান্স পেমেন্টের অপেক্ষায়',
+    incomplete: 'অসম্পূর্ণ অর্ডার',
+  };
+
+  function markBotSentMetaMid(mid) {
+    if (!mid) return;
+    const now = Date.now();
+    for (const [k, ts] of recentBotSentMetaIds) {
+      if (now - ts > 15 * 60 * 1000) recentBotSentMetaIds.delete(k);
+    }
+    recentBotSentMetaIds.set(String(mid), now);
+  }
+
+  async function sendMetaTyping(psid, channel, cfg) {
+    try {
+      if (!psid || String(psid).startsWith('sim_')) return;
+      const token = channel === 'instagram'
+        ? (cfg?.instagram?.accessToken || cfg?.messenger?.pageAccessToken)
+        : cfg?.messenger?.pageAccessToken;
+      if (!token) return;
+      const targetNode = channel === 'instagram'
+        ? (cfg.instagram.igAccountId && !cfg.instagram.accessToken ? cfg.instagram.igAccountId : 'me')
+        : (cfg.messenger.pageId || 'me');
+      const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(targetNode)}/messages?access_token=${encodeURIComponent(token)}`;
+      // Fire mark_seen + typing_on without blocking AI generation!
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipient: { id: psid }, sender_action: 'mark_seen' }),
+      }).catch(() => {});
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipient: { id: psid }, sender_action: 'typing_on' }),
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  async function resolveTelegramFileUrl(fileId, botToken) {
+    if (!fileId || !botToken) return '';
+    try {
+      const ctrl = new AbortController();
+      const tmr = setTimeout(() => ctrl.abort(), 4000);
+      const r = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(fileId)}`, { signal: ctrl.signal });
+      clearTimeout(tmr);
+      const j = await r.json().catch(() => ({}));
+      const fp = j?.result?.file_path;
+      return fp ? `https://api.telegram.org/file/bot${botToken}/${fp}` : '';
+    } catch (_) {
+      return '';
+    }
+  }
 
   const BN_DIGIT_MAP = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
   function toAsciiDigits(str) {
@@ -258,6 +324,7 @@ export function registerOmnichannelRoutes(app, deps) {
     return {
       verifyToken,
       autoPauseAiOnStaffReply: raw.autoPauseAiOnStaffReply !== false,
+      staffTakeoverResumeMinutes: Number.isFinite(Number(raw.staffTakeoverResumeMinutes)) ? Math.max(0, Number(raw.staffTakeoverResumeMinutes)) : 30,
       aiSystemPromptExtra: String(raw.aiSystemPromptExtra || ''),
       quickReplies: Array.isArray(raw.quickReplies) && raw.quickReplies.length > 0 ? raw.quickReplies : DEFAULT_QUICK_REPLIES,
       telegram: {
@@ -345,14 +412,31 @@ export function registerOmnichannelRoutes(app, deps) {
     try {
       const fields = channel === 'instagram' ? 'name,username,profile_pic' : 'first_name,last_name,profile_pic';
       const resp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(psid)}?fields=${fields}&access_token=${encodeURIComponent(token)}`);
-      if (!resp.ok) return null;
-      const d = await resp.json();
-      const name = channel === 'instagram'
-        ? (d.name || (d.username ? `@${d.username}` : ''))
-        : [d.first_name, d.last_name].filter(Boolean).join(' ');
-      const data = { name: name || '', handle: d.username ? `@${d.username}` : '', avatarUrl: d.profile_pic || '' };
-      profileCache.set(cacheKey, { at: Date.now(), data });
-      return data;
+      if (resp.ok) {
+        const d = await resp.json();
+        const name = channel === 'instagram'
+          ? (d.name || (d.username ? `@${d.username}` : ''))
+          : [d.first_name, d.last_name].filter(Boolean).join(' ');
+        if (name) {
+          const data = { name, handle: d.username ? `@${d.username}` : '', avatarUrl: d.profile_pic || '' };
+          profileCache.set(cacheKey, { at: Date.now(), data });
+          return data;
+        }
+      }
+      // Fallback for Messenger-only tokens without pages_read_engagement: read real sender name from /me/conversations!
+      const platformParam = channel === 'instagram' ? '&platform=instagram' : '';
+      const convResp = await fetch(`https://graph.facebook.com/v21.0/me/conversations?user_id=${encodeURIComponent(psid)}&fields=senders&limit=1${platformParam}&access_token=${encodeURIComponent(token)}`);
+      if (convResp.ok) {
+        const convJson = await convResp.json().catch(() => ({}));
+        const senders = convJson?.data?.[0]?.senders?.data || [];
+        const matched = senders.find((s) => String(s.id) === String(psid));
+        if (matched?.name) {
+          const data = { name: String(matched.name).trim(), handle: '', avatarUrl: '' };
+          profileCache.set(cacheKey, { at: Date.now(), data });
+          return data;
+        }
+      }
+      return null;
     } catch (_) {
       return null;
     }
@@ -420,20 +504,7 @@ export function registerOmnichannelRoutes(app, deps) {
           : (cfg.messenger.pageId || 'me');
         const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(targetNode)}/messages?access_token=${encodeURIComponent(token)}`;
         let lastMsgId = '';
-        if (cleanImg) {
-          const rImg = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              recipient: { id: externalUserId },
-              messaging_type: 'RESPONSE',
-              message: { attachment: { type: 'image', payload: { url: cleanImg, is_reusable: true } } },
-            }),
-          });
-          const jImg = await rImg.json().catch(() => ({}));
-          if (!rImg.ok) return { ok: false, error: jImg?.error?.message || `Meta HTTP ${rImg.status}` };
-          lastMsgId = jImg.message_id || lastMsgId;
-        }
+        // Send text FIRST for instant perceived delivery (no waiting on Meta remote image fetch!)
         if (cleanText) {
           const rTxt = await fetch(endpoint, {
             method: 'POST',
@@ -447,6 +518,29 @@ export function registerOmnichannelRoutes(app, deps) {
           const jTxt = await rTxt.json().catch(() => ({}));
           if (!rTxt.ok) return { ok: false, error: jTxt?.error?.message || `Meta HTTP ${rTxt.status}` };
           lastMsgId = jTxt.message_id || lastMsgId;
+          markBotSentMetaMid(jTxt.message_id);
+        }
+        if (cleanImg) {
+          try {
+            const rImg = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                recipient: { id: externalUserId },
+                messaging_type: 'RESPONSE',
+                message: { attachment: { type: 'image', payload: { url: cleanImg, is_reusable: false } } },
+              }),
+            });
+            const jImg = await rImg.json().catch(() => ({}));
+            if (rImg.ok && jImg.message_id) {
+              lastMsgId = jImg.message_id;
+              markBotSentMetaMid(jImg.message_id);
+            } else if (!cleanText) {
+              return { ok: false, error: jImg?.error?.message || `Meta HTTP ${rImg.status}` };
+            }
+          } catch (imgErr) {
+            if (!cleanText) return { ok: false, error: imgErr?.message || 'Meta image send error' };
+          }
         }
         return { ok: true, externalMsgId: lastMsgId };
       } catch (e) {
@@ -457,7 +551,7 @@ export function registerOmnichannelRoutes(app, deps) {
     return { ok: false, error: `Unsupported channel: ${channel}` };
   }
 
-  async function generateSaikaOmnichannelReply(thread, userText, cfg, incomingImageUrl = '') {
+  async function generateSaikaOmnichannelReply(thread, userText, cfg, incomingImageUrl = '', incomingAudioUrl = '') {
     const apiKey = resolveOmniGeminiKey();
     const settings = getSettings() || {};
     const brand = resolveStoreBrand();
@@ -467,9 +561,18 @@ export function registerOmnichannelRoutes(app, deps) {
     const preferEnglish = detectCustomerEnglish(userText);
 
     const allActiveProducts = (getCatalog()?.products || []).filter((p) => p && !p.archived && p.status !== 'draft' && !p.soldOut);
-    // Combine latest user text + last 4 chat turns so discussed products stay at the TOP of the compact catalog!
-    const recentContextText = (thread.messages || []).slice(-5).map((m) => m.text || '').join(' ');
-    const rankedProducts = rankActiveProductsForQuery(allActiveProducts, `${userText} ${recentContextText}`);
+    // Keep lastDiscussedProduct at the very top so Saika NEVER forgets which product was discussed!
+    const lastDiscussedProd = thread.lastDiscussedProductId
+      ? allActiveProducts.find((p) => String(p.id) === String(thread.lastDiscussedProductId)) || null
+      : null;
+    const recentContextText = [
+      lastDiscussedProd ? lastDiscussedProd.name : '',
+      ...(thread.messages || []).slice(-8).map((m) => m.text || ''),
+    ].filter(Boolean).join(' ');
+    const rankedRaw = rankActiveProductsForQuery(allActiveProducts, `${userText} ${recentContextText}`);
+    const rankedProducts = lastDiscussedProd
+      ? [lastDiscussedProd, ...rankedRaw.filter((p) => String(p.id) !== String(lastDiscussedProd.id))]
+      : rankedRaw;
     const landings = (getLandings ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 12);
 
     // Check Order Tracking by explicit Order ID or customer phone
@@ -486,15 +589,19 @@ export function registerOmnichannelRoutes(app, deps) {
           .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0] || null;
       }
     }
+    const trackedStatusBn = trackedOrder
+      ? (ORDER_STATUS_BN_MAP[String(trackedOrder.status || '').toLowerCase()] || trackedOrder.status || 'পেন্ডিং')
+      : '';
 
     if (!apiKey) {
       if (trackedOrder) {
         return {
           reply: preferEnglish
-            ? `Your order #${trackedOrder.id} is currently "${trackedOrder.status}". Total payable: ৳${trackedOrder.total}.`
-            : `আপনার অর্ডার #${trackedOrder.id}-এর বর্তমান অবস্থা: ${trackedOrder.status}। মোট বিল: ৳${trackedOrder.total}।`,
+            ? `Your order #${trackedOrder.id} is currently "${trackedOrder.status}". Total payable (incl. delivery): ৳${trackedOrder.total}.`
+            : `আপনার অর্ডার #${trackedOrder.id}-এর বর্তমান অবস্থা: ${trackedStatusBn}। ডেলিভারিসহ মোট বিল: ৳${trackedOrder.total}।`,
           imageUrl: '',
           createdOrder: null,
+          discussedProduct: lastDiscussedProd,
         };
       }
       return {
@@ -503,10 +610,11 @@ export function registerOmnichannelRoutes(app, deps) {
           : `আসসালামু আলাইকুম! ${storeName}-এ মেসেজ করার জন্য ধন্যবাদ। ঢাকার ভেতরে ডেলিভারি চার্জ ৳${delIn} এবং বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)। অর্ডার বা বিস্তারিত জানতে আপনার পছন্দের পণ্যের নাম লিখুন অথবা নাম, মোবাইল নম্বর ও ঠিকানা দিন।`,
         imageUrl: '',
         createdOrder: null,
+        discussedProduct: lastDiscussedProd,
       };
     }
 
-    // Ultra-fast compact pipe catalog (top 36 relevant products = ~1.8KB instead of 12KB -> 5x faster Gemini latency!)
+    // Ultra-fast compact pipe catalog (top 36 relevant products = ~1.8KB -> fast Gemini latency!)
     const asksDeepKb = /কাজ|ব্যবহার|কীভাবে|কিভাবে|উপকারিতা|উপাদান|সাইড\s*ইফেক্ট|পার্শ্বপ্রতিক্রিয়া|ত্বক|স্কিন|how\s*to\s*use|benefit|ingredient|side\s*effect/i.test(userText);
     const catalogLines = rankedProducts.slice(0, 36).map((p, idx) => {
       const price = Number(p.salePrice || p.price || 0);
@@ -534,10 +642,11 @@ export function registerOmnichannelRoutes(app, deps) {
     const sfTrainBlock = typeof buildStorefrontTrainingPromptBlock === 'function' ? String(buildStorefrontTrainingPromptBlock() || '').slice(0, 900) : '';
 
     const systemPrompt = `You are Saika (সাইকা), the fast, warm, high-converting shopping specialist for "${storeName}" in Bangladesh.
-Channel: ${thread.channel.toUpperCase()}
+Channel: ${thread.channel.toUpperCase()} (TEXT CHAT ONLY — there are NO clickable buttons or product cards!)
 Customer: ${thread.customerName || 'Customer'}${thread.customerPhone ? ` | Phone: ${thread.customerPhone}` : ''}
 Delivery: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). 100% Cash on Delivery across Bangladesh.
-${trackedOrder ? `MATCHED ORDER: #${trackedOrder.id}, status="${trackedOrder.status}", total=৳${trackedOrder.total}, items="${(trackedOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", courier="${trackedOrder.courier?.provider || 'Processing'}".` : ''}
+${lastDiscussedProd ? `LAST DISCUSSED PRODUCT IN THIS CHAT: id="${lastDiscussedProd.id}", name="${lastDiscussedProd.name}", price=৳${Number(lastDiscussedProd.salePrice || lastDiscussedProd.price || 0)}. (Use this product automatically if customer gives Name+Phone+Address to order without repeating the product name!)` : ''}
+${trackedOrder ? `MATCHED LIVE ORDER TO REPORT EXACTLY: Order ID=#${trackedOrder.id}, Status="${trackedStatusBn}" (raw: ${trackedOrder.status}), Items="${(trackedOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", TOTAL_PAYABLE_INCLUDING_DELIVERY=৳${trackedOrder.total} (Delivery=৳${trackedOrder.delivery || 0}), Courier="${trackedOrder.courier?.provider || 'কুরিয়ার অ্যাসাইন হয়নি'}". IMPORTANT: Quote ONLY TOTAL_PAYABLE_INCLUDING_DELIVERY (৳${trackedOrder.total}) and exact Status "${trackedStatusBn}"!` : ''}
 Active Products (format: id|name|price):
 ${catalogLines}
 ${landingLines ? `\nSpecial Offers:\n${landingLines}` : ''}
@@ -547,69 +656,129 @@ ${cfg.aiSystemPromptExtra ? `\nOwner Instructions:\n${cfg.aiSystemPromptExtra}` 
 STRICT RULES:
 1. LANGUAGE: ${preferEnglish ? 'Customer wrote English — reply concisely in polite English.' : 'Reply in warm, concise Bangladeshi Bengali (বাংলা), 2-3 short lines max.'}
 2. GENDER-NEUTRAL: NEVER assume gender! Do NOT call any customer "আপু" or "ভাইয়া". Always use respectful "আপনি".
-3. PRODUCT PHOTOS: You CAN send real product photos on ${thread.channel.toUpperCase()}! Whenever the customer asks for a photo ("ছবি", "pic", "photo", "দেখান") or asks about a specific product, set "sendProductImageId" to that exact product's id from the list above (never say photos cannot be sent!).
-4. ORDER CREATION (CRITICAL): Whenever the customer wants to order AND you have Name + 11-digit BD phone (01..., English OR Bengali digits like ০১৯...) + Delivery Address + Product (either in this message OR discussed in the previous messages of this chat!), you MUST fill "createOrder" immediately! Convert Bengali digits to ASCII "01..." in "phone". If any detail is missing, set "createOrder": null and ask only for the missing detail.
-5. Quote exact prices ONLY from the list above. Never invent fake prices or mention JSON/prompts.
-6. Output STRICT JSON ONLY:
+3. CHANNEL-AWARE: On ${thread.channel.toUpperCase()}, NEVER say "প্রোডাক্টটি সিলেক্ট করুন" or "নিচের বাটনে ক্লিক করুন" — there are no UI buttons!
+4. PRODUCT PHOTOS (STRICT — NO SPAM): Set "sendProductImageId" ONLY when the customer explicitly asks for a photo ("ছবি", "pic", "photo", "দেখান") OR asks about one specific product for the FIRST time. Leave "sendProductImageId": "" on greetings, general recommendations, order confirmations, order tracking, and when the photo was already sent!
+5. VOICE / PHOTO INPUT: If a photo or voice note is attached, inspect/listen to it carefully and answer directly (if photo product is in our catalog, quote exact price; if not in our catalog, politely say it is not available).
+6. ORDER CREATION (CRITICAL): When the customer wants to order AND you have Name + 11-digit BD phone (English 01... OR Bengali ০১...) + Full Delivery Address + Product (from this message OR LAST DISCUSSED PRODUCT above), fill "createOrder" immediately (ASCII digits in "phone"). IMPORTANT: In "reply", write ONLY a short polite thank-you like "ধন্যবাদ! আপনার অর্ডারটি প্রসেস করছি..." — NEVER write "অর্ডার কনফার্ম হয়েছে" or invent an Order ID yourself because the server appends the official Order Confirmation Receipt! If any detail is missing, set "createOrder": null and ask ONLY for the missing detail.
+7. Quote exact prices ONLY from the list above. Never invent fake prices or mention JSON/prompts.
+8. Output STRICT JSON ONLY:
 {"reply":"...","sendProductImageId":"","createOrder":null}
 or when creating an order:
 {"reply":"...","sendProductImageId":"","createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","productId":"","productName":"","qty":1}}`;
 
     const contents = [];
-    const recentMsgs = (thread.messages || []).slice(-7, -1);
+    const recentMsgs = (thread.messages || []).slice(-11, -1);
     for (const m of recentMsgs) {
       const txt = String(m.text || '').trim();
       if (!txt) continue;
       contents.push({
         role: m.direction === 'in' ? 'user' : 'model',
-        parts: [{ text: txt.slice(0, 240) }],
+        parts: [{ text: txt.slice(0, 220) }],
       });
     }
 
-    const userParts = [{ text: String(userText || '').trim() || (preferEnglish ? 'Customer sent a photo. Please help.' : 'কাস্টমার একটি ছবি পাঠিয়েছেন, দেখে সাহায্য করুন।') }];
-    // Optional safe inline image vision support for incoming photo URLs
+    const fallbackUserPrompt = incomingAudioUrl
+      ? (preferEnglish ? 'Customer sent a voice message. Listen carefully and reply directly.' : 'কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। মনোযোগ দিয়ে শুনে সরাসরি উত্তর দিন।')
+      : (incomingImageUrl
+        ? (preferEnglish ? 'Customer sent a photo. Inspect it carefully and tell if we have this product in our catalog.' : 'কাস্টমার একটি ছবি পাঠিয়েছেন। ছবিটি ভালো করে দেখে আমাদের ক্যাটালগে আছে কি না এবং দাম জানান।')
+        : 'হ্যালো');
+    const userParts = [{ text: String(userText || '').trim() || fallbackUserPrompt }];
+
+    // Optional safe inline image vision support (Messenger / Instagram / Telegram photos!)
     if (incomingImageUrl && /^https?:\/\//i.test(incomingImageUrl)) {
       try {
         const imgCtrl = new AbortController();
-        const imgTimer = setTimeout(() => imgCtrl.abort(), 3500);
+        const imgTimer = setTimeout(() => imgCtrl.abort(), 4500);
         const imgResp = await fetch(incomingImageUrl, { signal: imgCtrl.signal });
         clearTimeout(imgTimer);
         if (imgResp.ok) {
-          const ct = String(imgResp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
-          if (ct.startsWith('image/')) {
-            const buf = Buffer.from(await imgResp.arrayBuffer());
-            if (buf.length > 0 && buf.length < 3_500_000) {
-              userParts.push({ inlineData: { mimeType: ct === 'image/jpg' ? 'image/jpeg' : ct, data: buf.toString('base64') } });
-            }
+          let ct = String(imgResp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+          if (!ct.startsWith('image/')) {
+            ct = /\.png$/i.test(incomingImageUrl) ? 'image/png' : /\.webp$/i.test(incomingImageUrl) ? 'image/webp' : 'image/jpeg';
+          }
+          const buf = Buffer.from(await imgResp.arrayBuffer());
+          if (buf.length > 0 && buf.length < 4_500_000) {
+            userParts.push({ inlineData: { mimeType: ct === 'image/jpg' ? 'image/jpeg' : ct, data: buf.toString('base64') } });
           }
         }
       } catch (_) {}
     }
+
+    // Optional safe inline voice note audio support (Messenger / Instagram / Telegram voice notes!)
+    if (incomingAudioUrl && /^https?:\/\//i.test(incomingAudioUrl)) {
+      try {
+        const audCtrl = new AbortController();
+        const audTimer = setTimeout(() => audCtrl.abort(), 5000);
+        const audResp = await fetch(incomingAudioUrl, { signal: audCtrl.signal });
+        clearTimeout(audTimer);
+        if (audResp.ok) {
+          let ct = String(audResp.headers.get('content-type') || 'audio/ogg').split(';')[0].trim();
+          if (!ct.startsWith('audio/') && ct !== 'video/mp4') {
+            ct = /\.mp4$|\.m4a$/i.test(incomingAudioUrl) ? 'audio/mp4' : /\.mp3$/i.test(incomingAudioUrl) ? 'audio/mpeg' : 'audio/ogg';
+          }
+          if (ct === 'video/mp4') ct = 'audio/mp4';
+          const buf = Buffer.from(await audResp.arrayBuffer());
+          if (buf.length > 0 && buf.length < 5_000_000) {
+            userParts.push({ inlineData: { mimeType: ct, data: buf.toString('base64') } });
+          }
+        }
+      } catch (_) {}
+    }
+
     contents.push({ role: 'user', parts: userParts });
 
     const aiOut = await callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens: 650, timeoutMs: 10000 });
     let replyText = '';
     let replyImageUrl = '';
+    let replyImageProdId = '';
     let createdOrder = null;
+    let discussedProduct = lastDiscussedProd;
 
     if (aiOut.ok && aiOut.rawText) {
       const parsed = safeParseReplyJson(aiOut.rawText);
       replyText = parsed.reply;
 
-      // Resolve optional product image to send directly on Telegram/Messenger/Instagram!
+      // Detect product mentioned in AI reply or requested image to persist in thread memory!
+      const alreadySentImgs = Array.isArray(thread.sentProductImageIds) ? thread.sentProductImageIds : [];
+      const explicitPhotoAsk = /ছবি|pic|photo|image|পিক|ফটো|দেখি|দেখান/i.test(userText);
+      const isSimpleGreeting = /^(?:আসসালামু\s*আলাইকুম|সালাম|হাই|হ্যালো|হেলো|কেমন\s*আছেন|hi|hello|hey|salam|👍)[!?.।\s]*$/i.test(String(userText || '').trim());
+      const isOrderIntentOnly = /অর্ডার\s*(?:করতে\s*চাই|করতে\s*চাচ্ছি|করবো|করব|দিতে\s*চাই)/i.test(userText) && !explicitPhotoAsk;
+
+      let imgProd = null;
       if (parsed.sendProductImageId) {
-        const imgProd = allActiveProducts.find((p) => String(p.id) === String(parsed.sendProductImageId))
-          || rankedProducts.find((p) => String(p.name || '').toLowerCase().includes(String(parsed.sendProductImageId).toLowerCase()));
-        if (imgProd) {
-          const rawImg = imgProd.image || (Array.isArray(imgProd.images) && imgProd.images[0]) || '';
-          replyImageUrl = resolvePublicImageUrl(rawImg, brand);
-        }
-      } else if (/ছবি|pic|photo|image|পিক|ফটো|দেখান/i.test(userText) && rankedProducts[0]) {
-        const rawImg = rankedProducts[0].image || (Array.isArray(rankedProducts[0].images) && rankedProducts[0].images[0]) || '';
-        replyImageUrl = resolvePublicImageUrl(rawImg, brand);
+        imgProd = allActiveProducts.find((p) => String(p.id) === String(parsed.sendProductImageId))
+          || rankedProducts.find((p) => String(p.name || '').toLowerCase().includes(String(parsed.sendProductImageId).toLowerCase()))
+          || null;
+      } else if (explicitPhotoAsk && rankedProducts[0]) {
+        imgProd = rankedProducts[0];
+      }
+      if (imgProd) discussedProduct = imgProd;
+      else if (replyText) {
+        const mentionedInReply = allActiveProducts.find((p) => {
+          const pn = String(p.name || '').toLowerCase();
+          return pn.length >= 6 && replyText.toLowerCase().includes(pn.slice(0, Math.min(pn.length, 22)));
+        });
+        if (mentionedInReply) discussedProduct = mentionedInReply;
       }
 
-      // Safe Chat-to-Order Creation (with Bengali-digit phone support + Fake Phone + Fraud Detector + Advance Policy!)
+      // Strict anti-spam image guard: NEVER send image on greeting, tracking, order-only ask, or duplicate already-sent product (unless user explicitly asked for photo again!)
+      if (imgProd && !trackedOrder && !isSimpleGreeting && !isOrderIntentOnly && !parsed.createOrder) {
+        const alreadySentThis = alreadySentImgs.includes(String(imgProd.id));
+        if (explicitPhotoAsk || !alreadySentThis) {
+          const rawImg = imgProd.image || (Array.isArray(imgProd.images) && imgProd.images[0]) || '';
+          const resolvedImg = resolvePublicImageUrl(rawImg, brand);
+          if (resolvedImg) {
+            replyImageUrl = resolvedImg;
+            replyImageProdId = String(imgProd.id);
+            if (imgProd.slug && brand.domain && !replyText.includes('/product/')) {
+              replyText = `${replyText}\n🔗 https://${brand.domain}/product/${imgProd.slug}`.trim();
+            }
+          }
+        }
+      }
+
+      // Safe Chat-to-Order Creation (with Bengali-digit phone + Fake Phone + Fraud Detector + Advance Policy + Zero Hallucination!)
+      let orderAttemptBlocked = false;
       if (parsed.createOrder && typeof addOrder === 'function') {
         const co = parsed.createOrder;
         const cleanCoPhone = cleanBDPhone(toAsciiDigits(co.phone || thread.customerPhone || extractPhoneFromText(userText) || ''));
@@ -617,17 +786,31 @@ or when creating an order:
         const cleanName = String(co.name || thread.customerName || 'Customer').trim();
         const fakeCheck = typeof isFakeBDPhone === 'function' ? isFakeBDPhone(cleanCoPhone) : { fake: false };
 
-        if (/^01[3-9]\d{8}$/.test(cleanCoPhone) && !fakeCheck?.fake && cleanAddr.length >= 4) {
+        if (!/^01[3-9]\d{8}$/.test(cleanCoPhone) || fakeCheck?.fake) {
+          orderAttemptBlocked = true;
+          replyImageUrl = '';
+          replyText = preferEnglish
+            ? 'Please share a valid 11-digit Bangladesh mobile number (starting with 01...) so I can confirm your order!'
+            : 'অর্ডারটি কনফার্ম করতে অনুগ্রহ করে একটি সঠিক ১১ ডিজিটের মোবাইল নম্বর (01...) লিখে দিন!';
+        } else if (cleanAddr.length < 4) {
+          orderAttemptBlocked = true;
+          replyImageUrl = '';
+          replyText = preferEnglish
+            ? 'Please share your full delivery address (Area, Thana & District) so I can confirm your order!'
+            : 'অর্ডারটি কনফার্ম করতে অনুগ্রহ করে আপনার সম্পূর্ণ ডেলিভারি ঠিকানা (এলাকা, থানা ও জেলা) লিখে দিন!';
+        } else {
           const coNameLow = String(co.productName || '').trim().toLowerCase();
           const chosenProd = allActiveProducts.find((p) => String(p.id) === String(co.productId))
             || (coNameLow ? allActiveProducts.find((p) => String(p.name || '').toLowerCase().includes(coNameLow) || coNameLow.includes(String(p.name || '').toLowerCase())) : null)
+            || lastDiscussedProd
             || rankedProducts[0];
           if (chosenProd) {
+            discussedProduct = chosenProd;
             const qty = Math.max(1, Math.min(10, parseInt(co.qty, 10) || 1));
             const unitPrice = Number(chosenProd.salePrice || chosenProd.price || 0);
             const isDhaka = String(co.area || '').toLowerCase().includes('inside')
-              || (String(cleanAddr).toLowerCase().includes('dhaka') && !/narayanganj|gazipur|savar|tongi/i.test(cleanAddr))
-              || (cleanAddr.includes('ঢাকা') && !/নারায়ণগঞ্জ|গাজীপুর|সাভার|টঙ্গী/.test(cleanAddr));
+              || (String(cleanAddr).toLowerCase().includes('dhaka') && !/narayanganj|gazipur|savar|tongi|keraniganj|dhamrai/i.test(cleanAddr))
+              || (cleanAddr.includes('ঢাকা') && !/নারায়ণগঞ্জ|গাজীপুর|সাভার|টঙ্গী|কেরানীগঞ্জ|ধামরাই/.test(cleanAddr));
             const area = isDhaka ? 'inside' : 'outside';
             const delivery = isDhaka ? delIn : delOut;
             const itemsTotal = unitPrice * qty;
@@ -658,6 +841,8 @@ or when creating an order:
             }
 
             if (fraudBlockedMsg) {
+              orderAttemptBlocked = true;
+              replyImageUrl = '';
               replyText = fraudBlockedMsg;
             } else {
               let advPolicy = { required: false, advanceAmount: 0 };
@@ -700,12 +885,11 @@ or when creating an order:
               });
               thread.customerPhone = cleanCoPhone;
               if (cleanName && cleanName !== 'Customer') thread.customerName = cleanName;
-              if (!replyText.includes(newOrderId)) {
-                const suffix = preferEnglish
-                  ? `\n✅ Order Confirmed! Order ID: #${newOrderId} | Product: ${chosenProd.name} ×${qty} | Total: ৳${total} (COD).`
-                  : `\n✅ আপনার অর্ডারটি কনফার্ম হয়েছে!\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)।`;
-                replyText = `${replyText}${suffix}`.trim();
-              }
+              replyImageUrl = '';
+              // SINGLE clean official receipt (ZERO duplicate confirmation lines!)
+              replyText = preferEnglish
+                ? `✅ Thank you ${cleanName}! Your order is confirmed.\n🧾 Order ID: #${newOrderId}\n📦 Product: ${chosenProd.name} ×${qty}\n💰 Total Payable: ৳${total} (incl. ৳${delivery} delivery — ${advPolicy?.required ? `Advance ৳${advPolicy.advanceAmount} required` : 'Cash on Delivery'})\n📍 Address: ${cleanAddr}`
+                : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে কনফার্ম হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ — ${advPolicy?.required ? `অ্যাডভান্স ৳${advPolicy.advanceAmount} প্রযোজ্য` : 'ক্যাশ অন ডেলিভারি'})\n📍 ঠিকানা: ${cleanAddr}`;
               try {
                 addStaffNotification({
                   type: 'new_order',
@@ -721,14 +905,19 @@ or when creating an order:
             }
           }
         }
+      } else if (!createdOrder && !orderAttemptBlocked && /অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?কনফার্ম\s*(?:হয়েছে|করা\s*হয়েছে)|order\s+(?:is\s+|has\s+been\s+)?confirmed/i.test(replyText)) {
+        // Anti-hallucination guard: NEVER let AI falsely claim an order is confirmed if no DB order was created!
+        replyText = preferEnglish
+          ? 'To confirm your order, please share your Full Name, valid 11-digit Mobile Number (01...), Full Delivery Address, and Product Name.'
+          : 'অর্ডারটি কনফার্ম করার জন্য অনুগ্রহ করে আপনার পূর্ণ নাম, সঠিক ১১ ডিজিটের মোবাইল নম্বর (01...), সম্পূর্ণ ঠিকানা এবং প্রোডাক্টের নাম জানিয়ে দিন!';
       }
     }
 
     if (!replyText) {
       if (trackedOrder) {
         replyText = preferEnglish
-          ? `Your order #${trackedOrder.id} status is "${trackedOrder.status}". Total: ৳${trackedOrder.total}.`
-          : `আপনার অর্ডার #${trackedOrder.id}-এর বর্তমান অবস্থা: ${trackedOrder.status}। মোট বিল: ৳${trackedOrder.total}।`;
+          ? `Your order #${trackedOrder.id} status is "${trackedOrder.status}". Total payable (incl. delivery): ৳${trackedOrder.total}.`
+          : `আপনার অর্ডার #${trackedOrder.id}-এর বর্তমান অবস্থা: ${trackedStatusBn}। ডেলিভারিসহ মোট বিল: ৳${trackedOrder.total}।`;
       } else if (/ডেলিভারি|delivery|charge|চার্জ/i.test(userText)) {
         replyText = preferEnglish
           ? `Delivery charge is ৳${delIn} inside Dhaka (24–48h) and ৳${delOut} outside Dhaka (2–3 days). 100% Cash on Delivery!`
@@ -742,7 +931,13 @@ or when creating an order:
       }
     }
 
-    return { reply: replyText.slice(0, 1500), imageUrl: replyImageUrl, createdOrder };
+    return {
+      reply: replyText.slice(0, 1500),
+      imageUrl: replyImageUrl,
+      imageProdId: replyImageProdId,
+      createdOrder,
+      discussedProduct,
+    };
   }
 
   async function processIncomingOmnichannelMessage({
@@ -753,6 +948,7 @@ or when creating an order:
     avatarUrl = '',
     text = '',
     imageUrl = '',
+    audioUrl = '',
     externalMsgId = '',
     skipAutoReply = false,
     businessConnectionId = '',
@@ -766,11 +962,17 @@ or when creating an order:
     const nowIso = new Date().toISOString();
     let thread = store.threads.find((t) => t.id === threadId);
 
-    // Fetch Meta profile if missing name
+    // Fetch Meta profile if missing name OR still placeholder ("Messenger User" / "Instagram User")
     let resolvedName = customerName;
     let resolvedHandle = customerHandle;
     let resolvedAvatar = avatarUrl;
-    if ((!resolvedName || !resolvedAvatar) && (channel === 'messenger' || channel === 'instagram')) {
+    const needsMetaProfile = (channel === 'messenger' || channel === 'instagram') && (
+      !resolvedName
+      || !thread
+      || thread.customerName === 'Messenger User'
+      || thread.customerName === 'Instagram User'
+    );
+    if (needsMetaProfile) {
       const prof = await fetchMetaSenderProfile(externalUserId, channel, cfg);
       if (prof) {
         if (!resolvedName && prof.name) resolvedName = prof.name;
@@ -792,6 +994,10 @@ or when creating an order:
         avatarUrl: resolvedAvatar || '',
         aiEnabled: true,
         humanTakeover: false,
+        staffRepliedAt: null,
+        lastDiscussedProductId: '',
+        lastDiscussedProductName: '',
+        sentProductImageIds: [],
         assignedAgent: '',
         staffNote: '',
         tags: [],
@@ -812,6 +1018,15 @@ or when creating an order:
     }
     if (businessConnectionId) thread.businessConnectionId = businessConnectionId;
 
+    // Auto-resume AI after staff inactivity window (default 30 min; set 0 to keep paused forever)
+    const resumeMins = Number(cfg.staffTakeoverResumeMinutes ?? 30);
+    if (thread.humanTakeover && thread.aiEnabled !== false && resumeMins > 0) {
+      const lastStaffMs = new Date(thread.staffRepliedAt || thread.updatedAt || 0).getTime();
+      if (!isNaN(lastStaffMs) && (Date.now() - lastStaffMs) >= resumeMins * 60 * 1000) {
+        thread.humanTakeover = false;
+      }
+    }
+
     const inMsg = {
       id: `omi_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       externalMsgId: externalMsgId || '',
@@ -820,11 +1035,12 @@ or when creating an order:
       senderName: thread.customerName,
       text: String(text || '').trim(),
       imageUrl: String(imageUrl || '').trim(),
+      audioUrl: String(audioUrl || '').trim(),
       at: nowIso,
     };
     thread.messages.push(inMsg);
     thread.unreadCount = (Number(thread.unreadCount) || 0) + 1;
-    thread.lastMessage = inMsg.text || (inMsg.imageUrl ? '📷 Photo' : 'New message');
+    thread.lastMessage = inMsg.text || (inMsg.imageUrl ? '📷 Photo' : (inMsg.audioUrl ? '🎤 Voice message' : 'New message'));
     thread.lastMessageAt = nowIso;
     thread.lastDirection = 'in';
     thread.updatedAt = nowIso;
@@ -843,7 +1059,7 @@ or when creating an order:
         fromName: `${chLabel}: ${thread.customerName}`,
         phone: thread.customerPhone || '',
         customerName: thread.customerName,
-        message: `💬 [${chLabel}] ${thread.customerName}: ${(inMsg.text || 'ছবি পাঠিয়েছেন').slice(0, 90)}`,
+        message: `💬 [${chLabel}] ${thread.customerName}: ${(inMsg.text || (inMsg.audioUrl ? 'ভয়েস মেসেজ পাঠিয়েছেন' : 'ছবি পাঠিয়েছেন')).slice(0, 90)}`,
       });
     } catch (_) {}
 
@@ -855,21 +1071,24 @@ or when creating an order:
     if (canAiReply) {
       if (inFlightOmniThreads.has(threadId)) {
         // Queue this follow-up message to run immediately after the current AI turn finishes!
-        pendingOmniThreads.set(threadId, { text: inMsg.text, imageUrl: inMsg.imageUrl, businessConnectionId: thread.businessConnectionId || businessConnectionId || '' });
+        pendingOmniThreads.set(threadId, { text: inMsg.text, imageUrl: inMsg.imageUrl, audioUrl: inMsg.audioUrl, businessConnectionId: thread.businessConnectionId || businessConnectionId || '' });
         return { threadId, inMsg, aiReply: null, aiTriggered: true, queued: true };
       }
 
-      const runAiTurn = async (turnText, turnImg, turnBizId) => {
+      const runAiTurn = async (turnText, turnImg, turnAudio, turnBizId) => {
         if (channel === 'telegram') {
           sendTelegramTyping(thread.externalUserId, cfg, turnBizId);
+        } else if (channel === 'messenger' || channel === 'instagram') {
+          sendMetaTyping(thread.externalUserId, channel, cfg);
         }
         const curStore = loadOmniStore();
         const curThread = curStore.threads.find((t) => t.id === threadId) || thread;
         const aiResult = await generateSaikaOmnichannelReply(
           curThread,
-          turnText || (turnImg ? 'Customer sent a photo' : ''),
+          turnText || (turnAudio ? '🎤 Voice message' : (turnImg ? 'Customer sent a photo' : '')),
           cfg,
-          turnImg
+          turnImg,
+          turnAudio
         );
         const replyText = typeof aiResult === 'string' ? aiResult : String(aiResult?.reply || '').trim();
         const replyImageUrl = typeof aiResult === 'object' ? String(aiResult?.imageUrl || '').trim() : '';
@@ -900,6 +1119,16 @@ or when creating an order:
           };
           freshThread.messages.push(savedObj);
           if (curThread.customerPhone && !freshThread.customerPhone) freshThread.customerPhone = curThread.customerPhone;
+          if (aiResult?.discussedProduct?.id) {
+            freshThread.lastDiscussedProductId = String(aiResult.discussedProduct.id);
+            freshThread.lastDiscussedProductName = String(aiResult.discussedProduct.name || '');
+          }
+          if (aiResult?.imageProdId) {
+            const prevImgs = Array.isArray(freshThread.sentProductImageIds) ? freshThread.sentProductImageIds : [];
+            if (!prevImgs.includes(aiResult.imageProdId)) {
+              freshThread.sentProductImageIds = [...prevImgs.slice(-19), aiResult.imageProdId];
+            }
+          }
           freshThread.lastMessage = replyText || '📷 Photo';
           freshThread.lastMessageAt = aiAt;
           freshThread.lastDirection = 'out';
@@ -911,7 +1140,7 @@ or when creating an order:
 
       inFlightOmniThreads.add(threadId);
       try {
-        aiReplyObj = await runAiTurn(inMsg.text, inMsg.imageUrl, thread.businessConnectionId || businessConnectionId || '');
+        aiReplyObj = await runAiTurn(inMsg.text, inMsg.imageUrl, inMsg.audioUrl, thread.businessConnectionId || businessConnectionId || '');
         // Drain any follow-up message that arrived while we were generating the first reply
         while (pendingOmniThreads.has(threadId)) {
           const nextItem = pendingOmniThreads.get(threadId);
@@ -919,7 +1148,7 @@ or when creating an order:
           const checkStore = loadOmniStore();
           const checkThread = checkStore.threads.find((t) => t.id === threadId);
           if (!checkThread || checkThread.humanTakeover || checkThread.aiEnabled === false) break;
-          aiReplyObj = await runAiTurn(nextItem.text, nextItem.imageUrl, nextItem.businessConnectionId);
+          aiReplyObj = await runAiTurn(nextItem.text, nextItem.imageUrl, nextItem.audioUrl, nextItem.businessConnectionId);
         }
       } finally {
         inFlightOmniThreads.delete(threadId);
@@ -1019,22 +1248,62 @@ or when creating an order:
           }
 
           const msg = ev?.message;
-          if (!msg || msg.is_echo) continue;
+          if (!msg) continue;
+
+          // Sync human staff replies sent directly from Facebook Page App / Meta Business Suite (is_echo) + auto-pause AI!
+          if (msg.is_echo) {
+            const recipientId = String(ev?.recipient?.id || '').trim();
+            if (!recipientId || recipientId === cfg.messenger.pageId || recipientId === cfg.instagram.igAccountId) continue;
+            if (msg.mid && recentBotSentMetaIds.has(String(msg.mid))) continue;
+            const echoText = String(msg.text || '').trim();
+            if (!echoText) continue;
+            const store = loadOmniStore();
+            const echoThreadId = `${channel}:${recipientId}`;
+            const th = store.threads.find((t) => t.id === echoThreadId);
+            if (th) {
+              const nowIso = new Date().toISOString();
+              th.messages.push({
+                id: `ome_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                externalMsgId: msg.mid || '',
+                direction: 'out',
+                senderType: 'staff',
+                senderName: 'Page Inbox Staff',
+                text: echoText,
+                delivered: true,
+                at: nowIso,
+              });
+              th.lastMessage = echoText;
+              th.lastMessageAt = nowIso;
+              th.lastDirection = 'out';
+              th.updatedAt = nowIso;
+              th.staffRepliedAt = nowIso;
+              if (cfg.autoPauseAiOnStaffReply) th.humanTakeover = true;
+              saveOmniStore(store);
+            }
+            continue;
+          }
 
           let text = String(msg.text || '').trim();
           const atts = Array.isArray(msg.attachments) ? msg.attachments : [];
-          const imgAtt = atts.find((a) => a.type === 'image' && a.payload?.url);
-          if (!text && !imgAtt && atts.length > 0) {
+          const isSticker = Boolean(msg.sticker_id || atts.some((a) => a.payload?.sticker_id));
+          const imgAtt = !isSticker ? atts.find((a) => a.type === 'image' && a.payload?.url) : null;
+          const audioAtt = atts.find((a) => a.type === 'audio' && a.payload?.url);
+          if (!text && isSticker) {
+            text = '👍';
+          } else if (!text && !imgAtt && audioAtt) {
+            text = '🎤 Voice message';
+          } else if (!text && !imgAtt && atts.length > 0) {
             const firstType = String(atts[0]?.type || 'media');
-            text = firstType === 'audio' ? '🎤 Voice message' : firstType === 'video' ? '🎥 Video attachment' : `📎 ${firstType} attachment`;
+            text = firstType === 'video' ? '🎥 Video attachment' : `📎 ${firstType} attachment`;
           }
-          if (!text && !imgAtt) continue;
+          if (!text && !imgAtt && !audioAtt) continue;
 
           const out = await processIncomingOmnichannelMessage({
             channel,
             externalUserId: senderId,
             text,
             imageUrl: imgAtt?.payload?.url || '',
+            audioUrl: audioAtt?.payload?.url || '',
             externalMsgId: msg.mid || '',
           });
           if (out) processed.push(out);
@@ -1107,19 +1376,33 @@ or when creating an order:
     if (msg.contact?.phone_number) {
       text = `${text} ${msg.contact.phone_number}`.trim();
     }
-    if (!text) text = '📷 Media message';
+    const photoArr = Array.isArray(msg.photo) ? msg.photo : [];
+    const bestPhotoFileId = photoArr.length > 0 ? photoArr[photoArr.length - 1]?.file_id : '';
+    const voiceFileId = msg.voice?.file_id || msg.audio?.file_id || '';
+    const isTgSticker = Boolean(msg.sticker);
+    if (!text) {
+      text = isTgSticker ? '👍' : voiceFileId ? '🎤 Voice message' : bestPhotoFileId ? '📷 ছবি পাঠানো হয়েছে' : '📷 Media message';
+    }
 
-    console.log(`[Telegram Webhook] Incoming from ${customerName} (${chatId}): "${text.slice(0, 80)}"`);
+    console.log(`[Telegram Webhook] Incoming from ${customerName} (${chatId}): "${text.slice(0, 80)}"${bestPhotoFileId ? ' [PHOTO]' : ''}${voiceFileId ? ' [VOICE]' : ''}`);
 
-    const run = () => processIncomingOmnichannelMessage({
-      channel: 'telegram',
-      externalUserId: chatId,
-      customerName,
-      customerHandle,
-      text,
-      externalMsgId: String(update.update_id || msg.message_id || ''),
-      businessConnectionId,
-    });
+    const run = async () => {
+      const [tgImageUrl, tgAudioUrl] = await Promise.all([
+        bestPhotoFileId ? resolveTelegramFileUrl(bestPhotoFileId, cfg.telegram.botToken) : Promise.resolve(''),
+        voiceFileId ? resolveTelegramFileUrl(voiceFileId, cfg.telegram.botToken) : Promise.resolve(''),
+      ]);
+      return processIncomingOmnichannelMessage({
+        channel: 'telegram',
+        externalUserId: chatId,
+        customerName,
+        customerHandle,
+        text,
+        imageUrl: tgImageUrl,
+        audioUrl: tgAudioUrl,
+        externalMsgId: String(update.update_id || msg.message_id || ''),
+        businessConnectionId,
+      });
+    };
 
     if (!isLocalTest && !req.headers['x-sync-webhook'] && !chatId.startsWith('sim_')) {
       res.status(200).json({ ok: true });
@@ -1270,7 +1553,19 @@ or when creating an order:
             const inferredPageId = (linkMatch && linkMatch[1]) || cfg.messenger.pageId || '';
             const brand = resolveStoreBrand();
             const inferredName = cfg.messenger.pageName || `${brand.name} Page`;
-            report.messenger = { ok: true, pageId: inferredPageId, pageName: inferredName, messagingVerified: true };
+            // Auto-subscribe Page webhooks (messages + messaging_postbacks) cleanly!
+            let subscribedOk = false;
+            if (inferredPageId) {
+              try {
+                const subR = await fetch(
+                  `https://graph.facebook.com/v21.0/${encodeURIComponent(inferredPageId)}/subscribed_apps?subscribed_fields=messages,messaging_postbacks&access_token=${encodeURIComponent(pageToken)}`,
+                  { method: 'POST' }
+                );
+                const subD = await subR.json().catch(() => ({}));
+                subscribedOk = Boolean(subR.ok && subD.success);
+              } catch (_) {}
+            }
+            report.messenger = { ok: true, pageId: inferredPageId, pageName: inferredName, messagingVerified: true, subscribedOk };
             patch.messenger = {
               enabled: true,
               pageId: inferredPageId,
@@ -1382,7 +1677,7 @@ or when creating an order:
             customerPhone: phone,
             avatarUrl: '',
             aiEnabled: cfg.whatsapp.aiAutoReply !== false,
-            humanTakeover: Boolean(wt.humanTakeover),
+            humanTakeover: Boolean(wt.humanTakeover || (typeof isWaAiPausedForChat === 'function' && isWaAiPausedForChat(wt.remoteJid || '', phone))),
             assignedAgent: '',
             staffNote: '',
             unreadCount: Number(wt.unreadCount || wt.unread || 0),
@@ -1471,7 +1766,8 @@ or when creating an order:
       const extId = threadId.slice(sepIdx + 1);
 
       if (channel === 'whatsapp') {
-        const rawMsgs = getWaMessages ? getWaMessages(extId, String(req.query.remoteJid || '')) : [];
+        const waJid = String(req.query.remoteJid || '');
+        const rawMsgs = getWaMessages ? getWaMessages(extId, waJid) : [];
         const messages = rawMsgs.map((m, idx) => ({
           id: m.id || `wa_${idx}`,
           direction: m.fromMe || m.direction === 'out' || m.type === 'outbound' ? 'out' : 'in',
@@ -1481,16 +1777,18 @@ or when creating an order:
           imageUrl: m.mediaUrl || m.imageUrl || '',
           at: m.at || m.timestamp || m.createdAt || new Date().toISOString(),
         }));
+        const waPaused = Boolean(typeof isWaAiPausedForChat === 'function' && isWaAiPausedForChat(waJid, extId));
         const ordInfo = enrichCustomerOrders(extId);
         return res.json({
           thread: {
             id: threadId,
             channel: 'whatsapp',
             externalUserId: extId,
+            remoteJid: waJid,
             customerName: extId,
             customerPhone: extId,
-            aiEnabled: getOmniConfig().whatsapp.aiAutoReply !== false,
-            humanTakeover: false,
+            aiEnabled: getOmniConfig().whatsapp.aiAutoReply !== false && !waPaused,
+            humanTakeover: waPaused,
             staffNote: '',
           },
           messages,
@@ -1593,8 +1891,12 @@ or when creating an order:
         if (!result?.sent && !result?.ok) {
           return res.status(400).json({ error: result?.error || 'WhatsApp মেসেজ পাঠানো যায়নি (WhatsApp কানেক্টেড আছে কি না দেখুন)' });
         }
+        if (cfg.autoPauseAiOnStaffReply && typeof pauseWaAiForChat === 'function') {
+          try { pauseWaAiForChat(remoteJid || '', extId, 'omnichannel_staff_reply'); } catch (_) {}
+        }
         return res.json({
           ok: true,
+          humanTakeover: Boolean(cfg.autoPauseAiOnStaffReply),
           message: { id: `wa_out_${Date.now()}`, direction: 'out', senderType: 'staff', senderName: staffName, text, imageUrl, at: nowIso, delivered: true },
         });
       }
@@ -1616,7 +1918,10 @@ or when creating an order:
         };
         ws.messages = ws.messages || [];
         ws.messages.push(msgObj);
-        if (cfg.autoPauseAiOnStaffReply) ws.humanTakeover = true;
+        if (cfg.autoPauseAiOnStaffReply) {
+          ws.humanTakeover = true;
+          ws.staffRepliedAt = nowMs;
+        }
         ws.assignedAgent = staffName;
         ws.unreadAdmin = 0;
         ws.updatedAt = nowMs;
@@ -1652,7 +1957,10 @@ or when creating an order:
       thread.lastDirection = 'out';
       thread.unreadCount = 0;
       thread.assignedAgent = staffName;
-      if (cfg.autoPauseAiOnStaffReply) thread.humanTakeover = true;
+      if (cfg.autoPauseAiOnStaffReply) {
+        thread.humanTakeover = true;
+        thread.staffRepliedAt = nowIso;
+      }
       thread.updatedAt = nowIso;
       saveOmniStore(store);
 
@@ -1692,16 +2000,29 @@ or when creating an order:
       }
 
       if (channel === 'whatsapp') {
-        return res.json({ ok: true, note: 'WhatsApp AI toggle is controlled in Channel Settings' });
+        const waJid = String(b.remoteJid || '').trim();
+        const shouldPause = typeof b.humanTakeover === 'boolean' ? b.humanTakeover : (typeof b.aiEnabled === 'boolean' ? !b.aiEnabled : null);
+        if (shouldPause === true && typeof pauseWaAiForChat === 'function') {
+          pauseWaAiForChat(waJid, extId, 'omnichannel_manual_pause');
+        } else if (shouldPause === false && typeof resumeWaAiForChat === 'function') {
+          resumeWaAiForChat(waJid, extId);
+        }
+        return res.json({ ok: true, humanTakeover: Boolean(shouldPause), aiEnabled: !shouldPause });
       }
 
       const store = loadOmniStore();
       const thread = store.threads.find((t) => t.id === threadId);
       if (!thread) return res.status(404).json({ error: 'Thread not found' });
-      if (typeof b.humanTakeover === 'boolean') thread.humanTakeover = b.humanTakeover;
+      if (typeof b.humanTakeover === 'boolean') {
+        thread.humanTakeover = b.humanTakeover;
+        if (b.humanTakeover) thread.staffRepliedAt = new Date().toISOString();
+      }
       if (typeof b.aiEnabled === 'boolean') {
         thread.aiEnabled = b.aiEnabled;
-        if (b.aiEnabled) thread.humanTakeover = false;
+        if (b.aiEnabled) {
+          thread.humanTakeover = false;
+          thread.staffRepliedAt = null;
+        }
       }
       if (typeof b.customerPhone === 'string') thread.customerPhone = cleanBDPhone(b.customerPhone) || b.customerPhone.trim();
       if (typeof b.customerName === 'string' && b.customerName.trim()) thread.customerName = b.customerName.trim();
