@@ -427,6 +427,22 @@ export function AdminTopNavbar({
                   type="button"
                   onClick={() => {
                     setMessageOpen(false);
+                    onSendMessageClick?.('omnichannel_inbox' as any);
+                  }}
+                  style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '8px 12px', background: 'rgba(232,197,104,0.08)', border: '1px solid rgba(232,197,104,0.22)', color: '#f6dc93', fontSize: 12.5, borderRadius: 6, cursor: 'pointer', textAlign: 'left', marginBottom: 4 }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(232,197,104,0.16)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(232,197,104,0.08)'; }}
+                >
+                  <span style={{ fontSize: 15 }}>🌐</span>
+                  <div>
+                    <div style={{ color: '#f6dc93', fontWeight: 700 }}>Total Message Dashboard</div>
+                    <div style={{ fontSize: 10.5, color: '#cbd5e1' }}>FB, IG, Telegram, WA & Web</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMessageOpen(false);
                     onSendMessageClick?.('whatsapp');
                   }}
                   style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '8px 12px', background: 'transparent', border: 'none', color: '#cbd5e1', fontSize: 12.5, borderRadius: 6, cursor: 'pointer', textAlign: 'left' }}

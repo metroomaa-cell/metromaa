@@ -29,6 +29,7 @@ import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBai
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq } from './whatsapp_ai_agent.js';
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js';
+import { registerOmnichannelRoutes } from './omnichannel_engine.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 initStorageProtection();
@@ -4883,6 +4884,28 @@ registerMailRoutes(app, {
   getCustomers,
   getOrders,
   uploadsDir: UPLOADS,
+});
+
+// Register Unified Omnichannel Message Dashboard (Messenger, Instagram, Telegram, WhatsApp, Web Chat)
+registerOmnichannelRoutes(app, {
+  adminAuth,
+  getPersistentDataDirectory,
+  getIntegrations,
+  saveIntegrations,
+  getSettings,
+  getCatalog,
+  getLandings,
+  getOrders,
+  getWaInboxThreads,
+  getWaMessages,
+  sendBaileysMessage,
+  getWhatsAppLiveStatus,
+  loadWebChats: () => loadWebChats(),
+  saveWebChats: (s) => saveWebChats(s),
+  addStaffNotification,
+  getCallCenterGeminiApiKey: () => getCallCenterGeminiApiKey(),
+  resolveStoreBrand,
+  cleanBDPhone,
 });
 
 async function sendSMS(phone, message) {

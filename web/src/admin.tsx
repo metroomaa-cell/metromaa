@@ -17,6 +17,7 @@ import { AdminSecuritySessionsPanel } from './AdminSecuritySessionsPanel';
 import { SaikaAiAdmin, type SaikaSection } from './SaikaAiAdmin';
 import { EcomDriveDashboard } from './EcomDriveDashboard';
 import { SmartAdvanceGuardAdmin } from './SmartAdvanceGuardAdmin';
+import { OmnichannelInboxAdmin } from './OmnichannelInboxAdmin';
 import { BD_GEO } from './bd-geo';
 
 const KEY = 'dot_admin';
@@ -2565,10 +2566,10 @@ export function Admin() {
   const perms = me?.permissions || {};
   const canUseSaika = role === 'owner' || !!me?.canAccessSaika || !!perms.canAccessSaika;
   const allowed = role === 'owner'
-    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings']
+    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'omnichannel_inbox', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings']
     : role === 'manager'
       ? [
-          'dashboard', 'orders', 'scanner', 'web_chat', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings',
+          'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'web_chat', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings',
           ...(canUseSaika ? ['saika'] : []),
           ...(perms.canViewCampaigns !== false ? ['campaigns'] : []),
           ...(perms.canViewWhatsApp !== false ? ['whatsapp'] : []),
@@ -2576,7 +2577,7 @@ export function Admin() {
           ...(perms.canViewFinance !== false ? ['finance', 'reports'] : []),
         ]
       : [
-          'dashboard', 'orders', 'scanner', 'web_chat', 'customers', 'courier_intelligence', 'calls', 'emails',
+          'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'web_chat', 'customers', 'courier_intelligence', 'calls', 'emails',
           ...(canUseSaika ? ['saika'] : []),
           ...(perms.canViewCampaigns ? ['campaigns'] : []),
           ...(perms.canViewWhatsApp ? ['whatsapp'] : []),
@@ -3381,6 +3382,7 @@ export function Admin() {
               <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
             </svg>,
             [
+              { id: 'omnichannel_inbox', label: 'Total Message Dashboard' },
               { id: 'web_chat', label: 'Website Live Chat', badge: unreadWebChats },
               { id: 'whatsapp', label: 'WhatsApp Automation' },
               { id: 'message_marketing', label: 'Message Marketing' },
@@ -3544,9 +3546,12 @@ export function Admin() {
             setOpenGroups((prev) => ({ ...prev, approved_orders: true }));
             navigateOrders('Order List', 'all', '', false, 'all', '');
           }}
-          onSendMessageClick={(channel = 'whatsapp') => {
+          onSendMessageClick={(channel = 'omnichannel_inbox') => {
             setOpenGroups((prev) => ({ ...prev, messages: true }));
-            if (channel === 'message_marketing') {
+            if (channel === 'omnichannel_inbox') {
+              setActiveSubItem('Total Message Dashboard');
+              setNav('omnichannel_inbox');
+            } else if (channel === 'message_marketing') {
               setActiveSubItem('Message Marketing');
               setNav('message_marketing');
             } else if (channel === 'emails') {
@@ -3632,6 +3637,7 @@ export function Admin() {
         {cur === 'finance' && <FinanceAdmin selectedTab={financeSection} onTabChange={(tab) => { setFinanceSection(tab); const item = ({ dashboard: 'Finance Dashboard', accounts: 'Accounts & Bank', income: 'Income & Expense', courier: 'Courier Settlement', cashflow: 'Cash Flow', assets: 'Asset Management' } as Record<string, string>)[tab]; if (item) setActiveSubItem(item); }} />}
         {cur === 'reports' && <ReportsAdmin reportType={reportSection} />}
         {cur === 'payment_gateways' && <PaymentGatewaysAdmin />}
+        {cur === 'omnichannel_inbox' && <OmnichannelInboxAdmin />}
         {cur === 'web_chat' && <WebChatInboxAdmin onUnreadChange={setUnreadWebChats} />}
         {cur === 'whatsapp' && <WhatsAppAdmin />}
         {cur === 'message_marketing' && <MessageMarketingAdmin />}
