@@ -10851,19 +10851,22 @@ STRICT RULES:
       }
       contents.push({ role: 'user', parts: userParts });
 
-      // Benchmark-verified fastest active models: gemini-3.5-flash-lite (~0.9s with minimal thinking) first!
-      const models = [
-        'gemini-3.5-flash-lite',
-        'gemini-3.5-flash',
-        'gemini-3.6-flash',
-        'gemini-3.8-flash'
+      // Benchmark-verified fastest active model: gemini-3.5-flash-lite (~1.0-1.4s with minimal thinking).
+      // Retry flash-lite once on transient hiccup before falling back to slower models with tighter 5.5s timeout!
+      const modelAttempts = [
+        { name: 'gemini-3.5-flash-lite', timeoutMs: 7000, delayMs: 0 },
+        { name: 'gemini-3.5-flash-lite', timeoutMs: 7000, delayMs: 500 },
+        { name: 'gemini-3.5-flash', timeoutMs: 5500, delayMs: 0 },
+        { name: 'gemini-3.8-flash', timeoutMs: 5500, delayMs: 0 }
       ];
 
-      for (const modelName of models) {
+      for (const attempt of modelAttempts) {
+        const modelName = attempt.name;
+        if (attempt.delayMs > 0) await new Promise((r) => setTimeout(r, attempt.delayMs));
         for (const useMinimalThinking of [true, false]) {
           try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 8500);
+            const timer = setTimeout(() => controller.abort(), attempt.timeoutMs);
             const genConfig = {
               temperature: 0.4,
               maxOutputTokens: 1024,
@@ -11045,21 +11048,29 @@ STRICT RULES:
       }
     }
 
-    // Graceful smart fallback if Gemini key isn't set or timed out
+    // Graceful smart fallback if Gemini key isn't set or timed out (respects English vs Bengali!)
     if (!aiReplyText) {
       const qLower = userText.toLowerCase();
       if (trackedOrderCard) {
-        aiReplyText = `আপনার অর্ডার #${trackedOrderCard.id}-এর বর্তমান অবস্থা: ${trackedOrderCard.statusLabelBn}। মোট বিল: ৳${trackedOrderCard.total}।`;
+        aiReplyText = preferEnglish
+          ? `Your order #${trackedOrderCard.id} is currently "${trackedOrderCard.statusLabelBn}". Total payable: ৳${trackedOrderCard.total}.`
+          : `আপনার অর্ডার #${trackedOrderCard.id}-এর বর্তমান অবস্থা: ${trackedOrderCard.statusLabelBn}। মোট বিল: ৳${trackedOrderCard.total}।`;
       } else if (/দাম|price|product|প্রোডাক্ট|অফার|offer|কিনতে|অর্ডার/i.test(qLower)) {
         const matched = allProducts.filter((p) => qLower.split(/\s+/).some((w) => w.length > 2 && String(p.name || '').toLowerCase().includes(w))).slice(0, 3);
         const picks = matched.length ? matched : (activeProduct ? [activeProduct] : allProducts.slice(0, 3));
         suggestedProductIds = picks.map((p) => String(p.id));
-        aiReplyText = `আসসালামু আলাইকুম! আমাদের জনপ্রিয় কালেকশনগুলো নিচে দেখুন। যেকোনো প্রোডাক্টে ক্লিক করে অর্ডার করতে পারেন, অথবা আপনার নাম, ফোন নম্বর ও ঠিকানা লিখে দিন — আমি এখনই অর্ডার করে দিচ্ছি!`;
+        aiReplyText = preferEnglish
+          ? `Hello! Please check our popular products below. Click any item to order, or share your Name, 11-digit Phone, and Full Address and I will place the order for you right away!`
+          : `আসসালামু আলাইকুম! আমাদের জনপ্রিয় কালেকশনগুলো নিচে দেখুন। যেকোনো প্রোডাক্টে ক্লিক করে অর্ডার করতে পারেন, অথবা আপনার নাম, ফোন নম্বর ও ঠিকানা লিখে দিন — আমি এখনই অর্ডার করে দিচ্ছি!`;
       } else if (/ডেলিভারি|delivery|charge|চার্জ/i.test(qLower)) {
-        aiReplyText = `ঢাকার ভেতরে ডেলিভারি চার্জ ৳${insideDhakaFee} (২৪–৪৮ ঘণ্টা) এবং ঢাকার বাইরে ৳${outsideDhakaFee} (২–৩ দিন)। সম্পূর্ণ ক্যাশ অন ডেলিভারি (COD) সুবিধা রয়েছে!`;
+        aiReplyText = preferEnglish
+          ? `Our delivery charge is ৳${insideDhakaFee} inside Dhaka (24–48h) and ৳${outsideDhakaFee} outside Dhaka (2–3 days). We offer 100% Cash on Delivery across Bangladesh!`
+          : `ঢাকার ভেতরে ডেলিভারি চার্জ ৳${insideDhakaFee} (২৪–৪৮ ঘণ্টা) এবং ঢাকার বাইরে ৳${outsideDhakaFee} (২–৩ দিন)। সম্পূর্ণ ক্যাশ অন ডেলিভারি (COD) সুবিধা রয়েছে!`;
       } else {
         if (activeProduct) suggestedProductIds = [String(activeProduct.id)];
-        aiReplyText = `আসসালামু আলাইকুম! আমি সাইকা, ${storeName}-এর পার্সোনাল কনসিয়ার্জ। প্রোডাক্টের দাম, অর্ডার করা বা ডেলিভারি স্ট্যাটাস — যেকোনো বিষয়ে আমাকে লিখতে পারেন অথবা উপরে "ফ্রি কল" ট্যাবে সরাসরি কথা বলতে পারেন।`;
+        aiReplyText = preferEnglish
+          ? `Hello! I'm Saika, your personal concierge at ${storeName}. Feel free to ask about product prices, ordering, or delivery status — or switch to the "Free Call" tab above to talk with me live!`
+          : `আসসালামু আলাইকুম! আমি সাইকা, ${storeName}-এর পার্সোনাল কনসিয়ার্জ। প্রোডাক্টের দাম, অর্ডার করা বা ডেলিভারি স্ট্যাটাস — যেকোনো বিষয়ে আমাকে লিখতে পারেন অথবা উপরে "ফ্রি কল" ট্যাবে সরাসরি কথা বলতে পারেন।`;
       }
     }
 

@@ -97,12 +97,19 @@ export function registerOmnichannelRoutes(app, deps) {
     return /^[A-Za-z0-9\s.,?!'"@#$%&*()_+\-:/\\]+$/.test(t) && t.split(/\s+/).filter(Boolean).length >= 3;
   }
 
-  async function callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens = 700, timeoutMs = 9000 }) {
-    const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'];
-    for (const model of models) {
+  async function callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens = 700, timeoutMs = 7000 }) {
+    const attempts = [
+      { model: 'gemini-3.5-flash-lite', tMs: timeoutMs, delayMs: 0 },
+      { model: 'gemini-3.5-flash-lite', tMs: timeoutMs, delayMs: 500 },
+      { model: 'gemini-3.5-flash', tMs: 5500, delayMs: 0 },
+      { model: 'gemini-3.8-flash', tMs: 5500, delayMs: 0 },
+    ];
+    for (const att of attempts) {
+      const model = att.model;
+      if (att.delayMs > 0) await new Promise((r) => setTimeout(r, att.delayMs));
       for (const useMinimalThinking of [true, false]) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        const timer = setTimeout(() => controller.abort(), att.tMs);
         try {
           const genCfg = {
             temperature: 0.4,
