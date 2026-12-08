@@ -4233,12 +4233,19 @@ export function Checkout() {
               <b><AnimTk v={grand} /></b>
             </div>
 
-            <div className="summ-cod">
-              💵 {storeCc.paymentTitle || 'Cash on Delivery'} · {storeCc.paymentDescription || 'Inspect Parcel Before Paying'}
-            </div>
-            {storeCc.showPrivacyNotice !== false && (
+            {(() => {
+              const pTitle = storeCc.paymentTitle !== undefined ? storeCc.paymentTitle : 'Cash on Delivery';
+              const pDesc = storeCc.paymentDescription !== undefined ? storeCc.paymentDescription : 'Inspect Parcel Before Paying';
+              if (!pTitle && !pDesc) return null;
+              return (
+                <div className="summ-cod">
+                  💵 {[pTitle, pDesc].filter(Boolean).join(' · ')}
+                </div>
+              );
+            })()}
+            {storeCc.showPrivacyNotice !== false && (storeCc.privacyDisclaimer === undefined || storeCc.privacyDisclaimer !== '') && (
               <div style={{ fontSize: 11.5, color: '#64748b', textAlign: 'center', margin: '8px 0 12px', lineHeight: 1.4 }}>
-                {storeCc.privacyDisclaimer || '🔒 আপনার ব্যক্তিগত তথ্যের সর্বোচ্চ গোপনীয়তা রক্ষা করা হবে।'}
+                {storeCc.privacyDisclaimer !== undefined ? storeCc.privacyDisclaimer : '🔒 আপনার ব্যক্তিগত তথ্যের সর্বোচ্চ গোপনীয়তা রক্ষা করা হবে।'}
               </div>
             )}
 
@@ -4277,10 +4284,10 @@ export function Checkout() {
             {storeCc.showTrustBadges !== false && (
               <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: '#6b645c', textAlign: 'center' }}>
                 {[
-                  storeCc.trustBadge1 || '🔒 Secure Checkout · No Advance Payment Required',
-                  storeCc.trustBadge2 || '🚚 Fast Doorstep Delivery Across Bangladesh',
-                  storeCc.trustBadge3 || tr('Courier inspection policy applies', language),
-                  storeCc.trustBadge4 || '',
+                  storeCc.trustBadge1 !== undefined ? storeCc.trustBadge1 : '🔒 Secure Checkout · No Advance Payment Required',
+                  storeCc.trustBadge2 !== undefined ? storeCc.trustBadge2 : '🚚 Fast Doorstep Delivery Across Bangladesh',
+                  storeCc.trustBadge3 !== undefined ? storeCc.trustBadge3 : tr('Courier inspection policy applies', language),
+                  storeCc.trustBadge4 !== undefined ? storeCc.trustBadge4 : '',
                 ].filter(Boolean).map((badge, i) => (
                   <div key={i}>{badge}</div>
                 ))}

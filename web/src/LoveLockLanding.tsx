@@ -1763,18 +1763,27 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
             )}
 
             {/* Payment Method (Synced with Checkout Studio) */}
-              <div className="ll-payment-method">
-                <div className="ll-payment-title">
-                  <input type="radio" checked readOnly id="pay-cod" />
-                  <label htmlFor="pay-cod">{landingCc.paymentTitle || 'ক্যাশ অন ডেলিভারি (Cash on Delivery)'}</label>
-                </div>
-                <div className="ll-payment-desc">{landingCc.paymentDescription || 'পন্য হাতে পেয়ে মূল্য পরিশোধ করুন।'}</div>
-              </div>
+              {(() => {
+                const pTitle = landingCc.paymentTitle !== undefined ? landingCc.paymentTitle : 'ক্যাশ অন ডেলিভারি (Cash on Delivery)';
+                const pDesc = landingCc.paymentDescription !== undefined ? landingCc.paymentDescription : 'পন্য হাতে পেয়ে মূল্য পরিশোধ করুন।';
+                if (!pTitle && !pDesc) return null;
+                return (
+                  <div className="ll-payment-method">
+                    {pTitle && (
+                      <div className="ll-payment-title">
+                        <input type="radio" checked readOnly id="pay-cod" />
+                        <label htmlFor="pay-cod">{pTitle}</label>
+                      </div>
+                    )}
+                    {pDesc && <div className="ll-payment-desc">{pDesc}</div>}
+                  </div>
+                );
+              })()}
 
               {/* Privacy disclaimer (Synced with Checkout Studio) */}
-              {landingCc.showPrivacyNotice !== false && (
+              {landingCc.showPrivacyNotice !== false && (landingCc.privacyDisclaimer === undefined || landingCc.privacyDisclaimer !== '') && (
                 <p className="ll-privacy-notice">
-                  {landingCc.privacyDisclaimer || '🔒 আপনার ব্যক্তিগত তথ্যের সর্বোচ্চ গোপনীয়তা রক্ষা করা হয়।'}
+                  {landingCc.privacyDisclaimer !== undefined ? landingCc.privacyDisclaimer : '🔒 আপনার ব্যক্তিগত তথ্যের সর্বোচ্চ গোপনীয়তা রক্ষা করা হয়।'}
                 </p>
               )}
 
@@ -1810,10 +1819,10 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
               {landingCc.showTrustBadges !== false && (
                 <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: '#4b5563', textAlign: 'center' }}>
                   {[
-                    landingCc.trustBadge1 || '🔒 ১০০% নিরাপদ ক্যাশ অন ডেলিভারি (কোনো অগ্রিম টাকা ছাড়াই)',
-                    landingCc.trustBadge2 || '🚚 সারা দেশে ২-৩ দিনে দ্রুত ও নিশ্চিত হোম ডেলিভারি',
-                    landingCc.trustBadge3 || '📦 পার্সেল রিসিভ করার সময় চেক করে নেওয়ার সুযোগ',
-                    landingCc.trustBadge4 || '',
+                    landingCc.trustBadge1 !== undefined ? landingCc.trustBadge1 : '🔒 ১০০% নিরাপদ ক্যাশ অন ডেলিভারি (কোনো অগ্রিম টাকা ছাড়াই)',
+                    landingCc.trustBadge2 !== undefined ? landingCc.trustBadge2 : '🚚 সারা দেশে ২-৩ দিনে দ্রুত ও নিশ্চিত হোম ডেলিভারি',
+                    landingCc.trustBadge3 !== undefined ? landingCc.trustBadge3 : '📦 পার্সেল রিসিভ করার সময় চেক করে নেওয়ার সুযোগ',
+                    landingCc.trustBadge4 !== undefined ? landingCc.trustBadge4 : '',
                   ].filter(Boolean).map((badge, i) => (
                     <div key={i}>{badge}</div>
                   ))}

@@ -15510,8 +15510,11 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
   const currentConfig = cc[scope] || {};
 
   const getVal = (key: string, defVal: any) => {
-    if (currentConfig[key] !== undefined && currentConfig[key] !== '') {
-      return isEn ? adminTranslate(currentConfig[key]) : currentConfig[key];
+    if (currentConfig[key] !== undefined && currentConfig[key] !== null) {
+      if (typeof currentConfig[key] === 'string') {
+        return currentConfig[key] === '' ? '' : (isEn ? adminTranslate(currentConfig[key]) : currentConfig[key]);
+      }
+      return currentConfig[key];
     }
     if (scope === 'store') {
       const defaults: Record<string, any> = isEn ? {
@@ -16671,12 +16674,23 @@ function CheckoutCustomizerAdmin({ f, setF, onSwitchTab }: { f: any; setF: (upda
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, color: '#94a3b8', marginBottom: 4 }}>{adminTranslate("Button Subtitle / Hint")}:</label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <label style={{ fontSize: 12, color: '#94a3b8' }}>{adminTranslate("Button Subtitle / Hint (না চাইলে সম্পূর্ণ ফাঁকা রাখুন)")}:</label>
+                  {btnSub && (
+                    <button
+                      type="button"
+                      onClick={() => updateVal('buttonSubtitle', '')}
+                      style={{ fontSize: 11, color: '#fca5a5', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 5, padding: '2px 8px', cursor: 'pointer', fontWeight: 600 }}
+                    >
+                      ✕ {adminTranslate("Clear")}
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={btnSub}
                   onChange={(e) => updateVal('buttonSubtitle', e.target.value)}
-                  placeholder="e.g. ক্যাশ অন ডেলিভারি · পণ্য হাতে পেয়ে টাকা দিন"
+                  placeholder={adminTranslate("ঐচ্ছিক — না চাইলে ফাঁকা রাখুন")}
                   style={{ width: '100%', height: 38, padding: '0 12px', background: '#0f0c1b', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 8, color: '#fff', fontSize: 13 }}
                 />
               </div>
