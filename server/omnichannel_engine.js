@@ -593,6 +593,25 @@ export function registerOmnichannelRoutes(app, deps) {
       ? (ORDER_STATUS_BN_MAP[String(trackedOrder.status || '').toLowerCase()] || trackedOrder.status || 'পেন্ডিং')
       : '';
 
+    // Deterministic 100% accurate Order Tracking response when customer sends an explicit Order ID (DOT-XXXX) or asks for tracking!
+    // Zero LLM hallucination, zero wrong total bill, zero truncation, instant 0ms!
+    if (trackedOrder && (orderIdMatch || /স্ট্যাটাস|অবস্থা|কোথায়|কবে\s*পাব|ট্র্যাক|বিল\s*কত|status|track|where\s*is\s*my\s*order/i.test(userText))) {
+      const itemsStr = (trackedOrder.items || []).map((i) => `${i.name} ×${i.qty || 1}`).join(', ') || 'Store Item';
+      const courierName = trackedOrder.courier?.provider || '';
+      const trackingCode = trackedOrder.courier?.consignmentCode || trackedOrder.courier?.trackingCode || '';
+      const trackingUrl = trackedOrder.courier?.trackingUrl || '';
+      const replyTrack = preferEnglish
+        ? `📦 Order Tracking #${trackedOrder.id}\n• Status: ${trackedOrder.status}\n• Product: ${itemsStr}\n• Total Payable (incl. delivery): ৳${trackedOrder.total}${courierName ? `\n• Courier: ${courierName}${trackingCode ? ` (Code: ${trackingCode})` : ''}` : ''}${trackingUrl ? `\n🔗 Track: ${trackingUrl}` : ''}`
+        : `📦 আপনার অর্ডার #${trackedOrder.id}-এর লাইভ আপডেট:\n• স্ট্যাটাস: ${trackedStatusBn}\n• পণ্য: ${itemsStr}\n• ডেলিভারিসহ মোট বিল: ৳${trackedOrder.total}${courierName ? `\n• কুরিয়ার: ${courierName}${trackingCode ? ` (কোড: ${trackingCode})` : ''}` : ''}${trackingUrl ? `\n🔗 ট্র্যাকিং লিংক: ${trackingUrl}` : ''}`;
+      return {
+        reply: replyTrack,
+        imageUrl: '',
+        imageProdId: '',
+        createdOrder: null,
+        discussedProduct: lastDiscussedProd,
+      };
+    }
+
     if (!apiKey) {
       if (trackedOrder) {
         return {
@@ -655,7 +674,7 @@ ${cfg.aiSystemPromptExtra ? `\nOwner Instructions:\n${cfg.aiSystemPromptExtra}` 
 
 STRICT RULES:
 1. LANGUAGE: ${preferEnglish ? 'Customer wrote English — reply concisely in polite English.' : 'Reply in warm, concise Bangladeshi Bengali (বাংলা), 2-3 short lines max.'}
-2. GENDER-NEUTRAL: NEVER assume gender! Do NOT call any customer "আপু" or "ভাইয়া". Always use respectful "আপনি".
+2. GENDER-NEUTRAL: NEVER assume gender! Do NOT call any customer "আপু", "ভাই", or "ভাইয়া". Always use respectful "আপনি" (or their name + "জি" / just "আপনি").
 3. CHANNEL-AWARE: On ${thread.channel.toUpperCase()}, NEVER say "প্রোডাক্টটি সিলেক্ট করুন" or "নিচের বাটনে ক্লিক করুন" — there are no UI buttons!
 4. PRODUCT PHOTOS (STRICT — NO SPAM): Set "sendProductImageId" ONLY when the customer explicitly asks for a photo ("ছবি", "pic", "photo", "দেখান") OR asks about one specific product for the FIRST time. Leave "sendProductImageId": "" on greetings, general recommendations, order confirmations, order tracking, and when the photo was already sent!
 5. VOICE / PHOTO INPUT: If a photo or voice note is attached, inspect/listen to it carefully and answer directly (if photo product is in our catalog, quote exact price; if not in our catalog, politely say it is not available).
