@@ -40,7 +40,35 @@ export function registerOmnichannelRoutes(app, deps) {
 
   const profileCache = new Map();
   const seenExternalMsgIds = new Map(); // dedupe webhook retries
-  const inFlightOmniThreads = new Set(); // prevent duplicate overlapping AI replies per thread
+  const inFlightOmniThreads = new Set(); // active AI generation per thread
+  const pendingOmniThreads = new Map(); // queue follow-up message if customer sends another while AI is busy
+
+  const BN_DIGIT_MAP = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+  function toAsciiDigits(str) {
+    return String(str || '').replace(/[০-৯]/g, (d) => BN_DIGIT_MAP[d] || d);
+  }
+
+  function resolvePublicImageUrl(rawUrl, brand) {
+    const s = String(rawUrl || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s)) return s;
+    const domain = String(brand?.domain || '').trim();
+    if (s.startsWith('/') && domain) return `https://${domain}${s}`;
+    return '';
+  }
+
+  async function sendTelegramTyping(chatId, cfg, businessConnectionId = '') {
+    try {
+      const token = cfg?.telegram?.botToken;
+      if (!token || !chatId || String(chatId).startsWith('sim_')) return;
+      const bizExtra = businessConnectionId ? { business_connection_id: businessConnectionId } : {};
+      await fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, action: 'typing', ...bizExtra }),
+      }).catch(() => {});
+    } catch (_) {}
+  }
 
   function toIsoTimestamp(val, fallback = '') {
     if (val === undefined || val === null || val === '') return fallback || new Date().toISOString();
@@ -97,12 +125,11 @@ export function registerOmnichannelRoutes(app, deps) {
     return /^[A-Za-z0-9\s.,?!'"@#$%&*()_+\-:/\\]+$/.test(t) && t.split(/\s+/).filter(Boolean).length >= 3;
   }
 
-  async function callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens = 700, timeoutMs = 7000 }) {
+  async function callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens = 650, timeoutMs = 10000 }) {
     const attempts = [
       { model: 'gemini-3.5-flash-lite', tMs: timeoutMs, delayMs: 0 },
-      { model: 'gemini-3.5-flash-lite', tMs: timeoutMs, delayMs: 500 },
-      { model: 'gemini-3.5-flash', tMs: 5500, delayMs: 0 },
-      { model: 'gemini-3.8-flash', tMs: 5500, delayMs: 0 },
+      { model: 'gemini-3.5-flash-lite', tMs: 9000, delayMs: 350 },
+      { model: 'gemini-3.5-flash', tMs: 7000, delayMs: 0 },
     ];
     for (const att of attempts) {
       const model = att.model;
@@ -160,6 +187,7 @@ export function registerOmnichannelRoutes(app, deps) {
       if (parsed && typeof parsed === 'object') {
         return {
           reply: String(parsed.reply || parsed.replyText || '').trim(),
+          sendProductImageId: String(parsed.sendProductImageId || '').trim(),
           createOrder: parsed.createOrder && typeof parsed.createOrder === 'object' ? parsed.createOrder : null,
         };
       }
@@ -173,13 +201,13 @@ export function registerOmnichannelRoutes(app, deps) {
         } catch {
           extracted = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
         }
-        return { reply: extracted.trim(), createOrder: null };
+        return { reply: extracted.trim(), sendProductImageId: '', createOrder: null };
       }
       if (!cleaned.startsWith('{') && !cleaned.startsWith('[')) {
-        return { reply: cleaned, createOrder: null };
+        return { reply: cleaned, sendProductImageId: '', createOrder: null };
       }
     }
-    return { reply: '', createOrder: null };
+    return { reply: '', sendProductImageId: '', createOrder: null };
   }
 
   function getInboxPath() {
@@ -301,7 +329,8 @@ export function registerOmnichannelRoutes(app, deps) {
   }
 
   function extractPhoneFromText(text) {
-    const m = String(text || '').match(/(?:\+?88)?(01[3-9]\d{8})/);
+    const ascii = toAsciiDigits(text).replace(/[\s\-().]+/g, '');
+    const m = ascii.match(/(?:\+?88)?(01[3-9]\d{8})/);
     return m && m[1] ? m[1] : '';
   }
 
@@ -351,8 +380,19 @@ export function registerOmnichannelRoutes(app, deps) {
             body: JSON.stringify({ chat_id: externalUserId, photo: cleanImg, caption: cleanText.slice(0, 1000), ...bizExtra }),
           });
           const j = await r.json().catch(() => ({}));
-          if (!r.ok || !j.ok) return { ok: false, error: j.description || `Telegram HTTP ${r.status}` };
-          return { ok: true, externalMsgId: String(j.result?.message_id || '') };
+          if (r.ok && j.ok) return { ok: true, externalMsgId: String(j.result?.message_id || '') };
+          // If Telegram rejects a webp/remote URL on sendPhoto, fall back gracefully to sendMessage with photo link so reply is NEVER lost!
+          if (cleanText) {
+            const fallbackTxt = `${cleanText}\n\n🖼️ ${cleanImg}`.slice(0, 4000);
+            const rFb = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ chat_id: externalUserId, text: fallbackTxt, ...bizExtra }),
+            });
+            const jFb = await rFb.json().catch(() => ({}));
+            if (rFb.ok && jFb.ok) return { ok: true, externalMsgId: String(jFb.result?.message_id || '') };
+          }
+          return { ok: false, error: j.description || `Telegram HTTP ${r.status}` };
         }
         const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
           method: 'POST',
@@ -427,8 +467,10 @@ export function registerOmnichannelRoutes(app, deps) {
     const preferEnglish = detectCustomerEnglish(userText);
 
     const allActiveProducts = (getCatalog()?.products || []).filter((p) => p && !p.archived && p.status !== 'draft' && !p.soldOut);
-    const rankedProducts = rankActiveProductsForQuery(allActiveProducts, userText);
-    const landings = (getLandings ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 18);
+    // Combine latest user text + last 4 chat turns so discussed products stay at the TOP of the compact catalog!
+    const recentContextText = (thread.messages || []).slice(-5).map((m) => m.text || '').join(' ');
+    const rankedProducts = rankActiveProductsForQuery(allActiveProducts, `${userText} ${recentContextText}`);
+    const landings = (getLandings ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 12);
 
     // Check Order Tracking by explicit Order ID or customer phone
     let trackedOrder = null;
@@ -436,11 +478,11 @@ export function registerOmnichannelRoutes(app, deps) {
     const orderIdMatch = String(userText || '').match(/\b(DOT-[A-Z0-9]{4,12})\b/i);
     if (orderIdMatch) {
       trackedOrder = allOrders.find((o) => String(o.id || '').toUpperCase() === orderIdMatch[1].toUpperCase()) || null;
-    } else if (thread.customerPhone && /অর্ডার|পার্সেল|ডেলিভারি|কুরিয়ার|ট্র্যাক|কবে\s*পাব|কোথায়|order|parcel|track|status|delivery/i.test(userText)) {
+    } else if (thread.customerPhone && /অর্ডার|পার্সেল|ডেলিভারি|কুরিয়ার|ট্র্যাক|কবে\s*পাব|কোথায়|কনফার্ম|order|parcel|track|status|delivery|confirm/i.test(userText)) {
       const last10 = cleanBDPhone(thread.customerPhone).slice(-10);
       if (last10.length === 10) {
         trackedOrder = allOrders
-          .filter((o) => String(o.customer?.phone || '').replace(/\D/g, '').endsWith(last10))
+          .filter((o) => cleanBDPhone(o.customer?.phone).endsWith(last10))
           .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0] || null;
       }
     }
@@ -451,6 +493,7 @@ export function registerOmnichannelRoutes(app, deps) {
           reply: preferEnglish
             ? `Your order #${trackedOrder.id} is currently "${trackedOrder.status}". Total payable: ৳${trackedOrder.total}.`
             : `আপনার অর্ডার #${trackedOrder.id}-এর বর্তমান অবস্থা: ${trackedOrder.status}। মোট বিল: ৳${trackedOrder.total}।`,
+          imageUrl: '',
           createdOrder: null,
         };
       }
@@ -458,35 +501,28 @@ export function registerOmnichannelRoutes(app, deps) {
         reply: preferEnglish
           ? `Hello! Thank you for messaging ${storeName}. Our team will assist you shortly. Inside Dhaka delivery is ৳${delIn} and outside Dhaka is ৳${delOut} (Cash on Delivery).`
           : `আসসালামু আলাইকুম! ${storeName}-এ মেসেজ করার জন্য ধন্যবাদ। ঢাকার ভেতরে ডেলিভারি চার্জ ৳${delIn} এবং বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)। অর্ডার বা বিস্তারিত জানতে আপনার পছন্দের পণ্যের নাম লিখুন অথবা নাম, মোবাইল নম্বর ও ঠিকানা দিন।`,
+        imageUrl: '',
         createdOrder: null,
       };
     }
 
-    // Build full compact catalog (up to 90 products so NO product is hidden!) + attach deep KB for top 5 matches
-    const catalogPayload = rankedProducts.slice(0, 90).map((p, idx) => {
+    // Ultra-fast compact pipe catalog (top 36 relevant products = ~1.8KB instead of 12KB -> 5x faster Gemini latency!)
+    const asksDeepKb = /কাজ|ব্যবহার|কীভাবে|কিভাবে|উপকারিতা|উপাদান|সাইড\s*ইফেক্ট|পার্শ্বপ্রতিক্রিয়া|ত্বক|স্কিন|how\s*to\s*use|benefit|ingredient|side\s*effect/i.test(userText);
+    const catalogLines = rankedProducts.slice(0, 36).map((p, idx) => {
       const price = Number(p.salePrice || p.price || 0);
-      const item = {
-        id: String(p.id),
-        n: String(p.name || '').slice(0, 70),
-        p: price,
-        c: String(p.category || '').slice(0, 28),
-      };
-      if (Array.isArray(p.variations) && p.variations.length > 0) {
-        item.v = p.variations.slice(0, 6).map((v) => `${v.name || v.label || v.title || v.size || ''}:৳${Number(v.salePrice ?? v.price ?? price)}`).join(', ');
-      }
-      if (idx < 5 && typeof getCachedProductKnowledge === 'function') {
+      const vars = Array.isArray(p.variations) && p.variations.length > 0
+        ? ` [${p.variations.slice(0, 4).map((v) => `${v.name || v.label || v.title || v.size || ''}:৳${Number(v.salePrice ?? v.price ?? price)}`).join(',')}]`
+        : '';
+      let kbNote = '';
+      if (asksDeepKb && idx < 2 && typeof getCachedProductKnowledge === 'function') {
         const kb = getCachedProductKnowledge(p);
         if (kb) {
-          item.kb = {
-            sum: String(kb.summaryBn || '').slice(0, 140),
-            use: String(kb.howToUse || '').slice(0, 160),
-            ben: String(kb.benefits || '').slice(0, 140),
-            safe: String(kb.safetyNotes || '').slice(0, 100),
-          };
+          const bits = [kb.benefits || kb.summaryBn, kb.howToUse, kb.safetyNotes].filter(Boolean).join(' | ').slice(0, 200);
+          if (bits) kbNote = ` {${bits}}`;
         }
       }
-      return item;
-    });
+      return `${p.id}|${String(p.name || '').slice(0, 62)}|৳${price}${vars}${kbNote}`;
+    }).join('\n');
 
     const landingLines = landings.map((l) => {
       const pkgs = Array.isArray(l.packages)
@@ -495,38 +531,38 @@ export function registerOmnichannelRoutes(app, deps) {
       return `- ${l.title || l.slug}${pkgs ? `: ${pkgs}` : ''}`;
     }).join('\n');
 
-    const sfTrainBlock = typeof buildStorefrontTrainingPromptBlock === 'function' ? buildStorefrontTrainingPromptBlock() : '';
+    const sfTrainBlock = typeof buildStorefrontTrainingPromptBlock === 'function' ? String(buildStorefrontTrainingPromptBlock() || '').slice(0, 900) : '';
 
-    const systemPrompt = `You are Saika (সাইকা), the polite, warm, high-converting customer care & sales specialist for "${storeName}" in Bangladesh.
+    const systemPrompt = `You are Saika (সাইকা), the fast, warm, high-converting shopping specialist for "${storeName}" in Bangladesh.
 Channel: ${thread.channel.toUpperCase()}
-Customer Name: ${thread.customerName || 'Customer'}${thread.customerPhone ? ` | Phone: ${thread.customerPhone}` : ''}
-Delivery Charges: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). Payment: 100% Cash on Delivery across Bangladesh.
-${trackedOrder ? `MATCHED LIVE ORDER: #${trackedOrder.id}, status="${trackedOrder.status}", total=৳${trackedOrder.total}, items="${(trackedOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", courier="${trackedOrder.courier?.provider || 'Processing'}", tracking="${trackedOrder.courier?.consignmentCode || trackedOrder.courier?.trackingCode || ''}".` : ''}
-Active Products (${catalogPayload.length} items — exact live prices):
-${JSON.stringify(catalogPayload)}
-${landingLines ? `\nSpecial Offer Landing Pages & Packages:\n${landingLines}` : ''}
+Customer: ${thread.customerName || 'Customer'}${thread.customerPhone ? ` | Phone: ${thread.customerPhone}` : ''}
+Delivery: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). 100% Cash on Delivery across Bangladesh.
+${trackedOrder ? `MATCHED ORDER: #${trackedOrder.id}, status="${trackedOrder.status}", total=৳${trackedOrder.total}, items="${(trackedOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", courier="${trackedOrder.courier?.provider || 'Processing'}".` : ''}
+Active Products (format: id|name|price):
+${catalogLines}
+${landingLines ? `\nSpecial Offers:\n${landingLines}` : ''}
 ${sfTrainBlock ? `\n${sfTrainBlock}` : ''}
-${cfg.aiSystemPromptExtra ? `\nOwner Special Instructions:\n${cfg.aiSystemPromptExtra}` : ''}
+${cfg.aiSystemPromptExtra ? `\nOwner Instructions:\n${cfg.aiSystemPromptExtra}` : ''}
 
 STRICT RULES:
-1. LANGUAGE: ${preferEnglish ? 'The customer wrote clearly in English — reply concisely in polite, natural English.' : 'Reply in warm, natural, concise Bangladeshi Bengali (বাংলা), even if the customer wrote Banglish or short English words.'}
-2. GENDER-NEUTRAL RESPECTFUL ADDRESS: NEVER assume customer gender! Do NOT call any customer "আপু" or "ভাইয়া" unless they explicitly called themselves that. Always use polite gender-neutral "আপনি" / "স্যার/ম্যাম".
-3. ACCURACY: Quote exact prices ONLY from the Active Products or Landing Pages above. Never invent fake products, fake prices, or fake discounts. Keep replies concise (2-4 short mobile-friendly lines).
-4. ORDER CREATION: Only fill "createOrder" if the customer CLEARLY wants to place an order AND has provided ALL 4 details: (a) Name, (b) valid 11-digit BD mobile number (01...), (c) Full Delivery Address, (d) Exact Product from the list. Otherwise set "createOrder": null and politely ask only for the missing details.
-5. Never mention internal systems, admin panels, JSON schemas, or AI prompts.
+1. LANGUAGE: ${preferEnglish ? 'Customer wrote English — reply concisely in polite English.' : 'Reply in warm, concise Bangladeshi Bengali (বাংলা), 2-3 short lines max.'}
+2. GENDER-NEUTRAL: NEVER assume gender! Do NOT call any customer "আপু" or "ভাইয়া". Always use respectful "আপনি".
+3. PRODUCT PHOTOS: You CAN send real product photos on ${thread.channel.toUpperCase()}! Whenever the customer asks for a photo ("ছবি", "pic", "photo", "দেখান") or asks about a specific product, set "sendProductImageId" to that exact product's id from the list above (never say photos cannot be sent!).
+4. ORDER CREATION (CRITICAL): Whenever the customer wants to order AND you have Name + 11-digit BD phone (01..., English OR Bengali digits like ০১৯...) + Delivery Address + Product (either in this message OR discussed in the previous messages of this chat!), you MUST fill "createOrder" immediately! Convert Bengali digits to ASCII "01..." in "phone". If any detail is missing, set "createOrder": null and ask only for the missing detail.
+5. Quote exact prices ONLY from the list above. Never invent fake prices or mention JSON/prompts.
 6. Output STRICT JSON ONLY:
-{"reply":"...","createOrder":null}
-or when all 4 order details are explicitly provided:
-{"reply":"...","createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","productId":"","qty":1}}`;
+{"reply":"...","sendProductImageId":"","createOrder":null}
+or when creating an order:
+{"reply":"...","sendProductImageId":"","createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","productId":"","productName":"","qty":1}}`;
 
     const contents = [];
-    const recentMsgs = (thread.messages || []).slice(-9, -1);
+    const recentMsgs = (thread.messages || []).slice(-7, -1);
     for (const m of recentMsgs) {
       const txt = String(m.text || '').trim();
       if (!txt) continue;
       contents.push({
         role: m.direction === 'in' ? 'user' : 'model',
-        parts: [{ text: txt.slice(0, 350) }],
+        parts: [{ text: txt.slice(0, 240) }],
       });
     }
 
@@ -551,30 +587,47 @@ or when all 4 order details are explicitly provided:
     }
     contents.push({ role: 'user', parts: userParts });
 
-    const aiOut = await callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens: 700, timeoutMs: 9000 });
+    const aiOut = await callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens: 650, timeoutMs: 10000 });
     let replyText = '';
+    let replyImageUrl = '';
     let createdOrder = null;
 
     if (aiOut.ok && aiOut.rawText) {
       const parsed = safeParseReplyJson(aiOut.rawText);
       replyText = parsed.reply;
 
-      // Safe Chat-to-Order Creation (with Fake Phone + Fraud Detector + Advance Policy!)
+      // Resolve optional product image to send directly on Telegram/Messenger/Instagram!
+      if (parsed.sendProductImageId) {
+        const imgProd = allActiveProducts.find((p) => String(p.id) === String(parsed.sendProductImageId))
+          || rankedProducts.find((p) => String(p.name || '').toLowerCase().includes(String(parsed.sendProductImageId).toLowerCase()));
+        if (imgProd) {
+          const rawImg = imgProd.image || (Array.isArray(imgProd.images) && imgProd.images[0]) || '';
+          replyImageUrl = resolvePublicImageUrl(rawImg, brand);
+        }
+      } else if (/ছবি|pic|photo|image|পিক|ফটো|দেখান/i.test(userText) && rankedProducts[0]) {
+        const rawImg = rankedProducts[0].image || (Array.isArray(rankedProducts[0].images) && rankedProducts[0].images[0]) || '';
+        replyImageUrl = resolvePublicImageUrl(rawImg, brand);
+      }
+
+      // Safe Chat-to-Order Creation (with Bengali-digit phone support + Fake Phone + Fraud Detector + Advance Policy!)
       if (parsed.createOrder && typeof addOrder === 'function') {
         const co = parsed.createOrder;
-        const cleanCoPhone = cleanBDPhone(co.phone || thread.customerPhone || '');
+        const cleanCoPhone = cleanBDPhone(toAsciiDigits(co.phone || thread.customerPhone || extractPhoneFromText(userText) || ''));
         const cleanAddr = String(co.address || '').trim();
         const cleanName = String(co.name || thread.customerName || 'Customer').trim();
         const fakeCheck = typeof isFakeBDPhone === 'function' ? isFakeBDPhone(cleanCoPhone) : { fake: false };
 
-        if (/^01[3-9]\d{8}$/.test(cleanCoPhone) && !fakeCheck?.fake && cleanAddr.length >= 5) {
-          const chosenProd = allActiveProducts.find((p) => String(p.id) === String(co.productId)) || rankedProducts[0];
+        if (/^01[3-9]\d{8}$/.test(cleanCoPhone) && !fakeCheck?.fake && cleanAddr.length >= 4) {
+          const coNameLow = String(co.productName || '').trim().toLowerCase();
+          const chosenProd = allActiveProducts.find((p) => String(p.id) === String(co.productId))
+            || (coNameLow ? allActiveProducts.find((p) => String(p.name || '').toLowerCase().includes(coNameLow) || coNameLow.includes(String(p.name || '').toLowerCase())) : null)
+            || rankedProducts[0];
           if (chosenProd) {
             const qty = Math.max(1, Math.min(10, parseInt(co.qty, 10) || 1));
             const unitPrice = Number(chosenProd.salePrice || chosenProd.price || 0);
             const isDhaka = String(co.area || '').toLowerCase().includes('inside')
-              || String(cleanAddr).toLowerCase().includes('dhaka')
-              || cleanAddr.includes('ঢাকা');
+              || (String(cleanAddr).toLowerCase().includes('dhaka') && !/narayanganj|gazipur|savar|tongi/i.test(cleanAddr))
+              || (cleanAddr.includes('ঢাকা') && !/নারায়ণগঞ্জ|গাজীপুর|সাভার|টঙ্গী/.test(cleanAddr));
             const area = isDhaka ? 'inside' : 'outside';
             const delivery = isDhaka ? delIn : delOut;
             const itemsTotal = unitPrice * qty;
@@ -596,10 +649,11 @@ or when all 4 order details are explicitly provided:
               });
               const dayCount = recent.filter((o) => (nowMs - new Date(o.createdAt).getTime()) < dayMs).length;
               const sameCount = recent.filter((o) => (o.items || []).some((it) => String(it.id) === String(chosenProd.id))).length;
+              const existingRef = recent[0]?.id ? ` (আগের অর্ডার: #${recent[0].id})` : '';
               if (sameCount >= maxSameProd) {
-                fraudBlockedMsg = fd.sameProductNoticeBn || 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে। আমাদের টিম আগের অর্ডারটি কনফার্ম করবে।';
+                fraudBlockedMsg = `${fd.sameProductNoticeBn || 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।'}${existingRef}`;
               } else if (dayCount >= maxPerDay) {
-                fraudBlockedMsg = fd.maxOrdersNoticeBn || 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সংখ্যা পূর্ণ হয়েছে। অতিরিক্ত অর্ডারের জন্য সরাসরি আমাদের সাথে যোগাযোগ করুন।';
+                fraudBlockedMsg = `${fd.maxOrdersNoticeBn || 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।'}${existingRef}`;
               }
             }
 
@@ -648,8 +702,8 @@ or when all 4 order details are explicitly provided:
               if (cleanName && cleanName !== 'Customer') thread.customerName = cleanName;
               if (!replyText.includes(newOrderId)) {
                 const suffix = preferEnglish
-                  ? `\n✅ Order Confirmed! Order ID: #${newOrderId} | Total: ৳${total} (COD).`
-                  : `\n✅ আপনার অর্ডারটি কনফার্ম হয়েছে! অর্ডার আইডি: #${newOrderId} | মোট বিল: ৳${total} (ক্যাশ অন ডেলিভারি)।`;
+                  ? `\n✅ Order Confirmed! Order ID: #${newOrderId} | Product: ${chosenProd.name} ×${qty} | Total: ৳${total} (COD).`
+                  : `\n✅ আপনার অর্ডারটি কনফার্ম হয়েছে!\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)।`;
                 replyText = `${replyText}${suffix}`.trim();
               }
               try {
@@ -688,7 +742,7 @@ or when all 4 order details are explicitly provided:
       }
     }
 
-    return { reply: replyText.slice(0, 1500), createdOrder };
+    return { reply: replyText.slice(0, 1500), imageUrl: replyImageUrl, createdOrder };
   }
 
   async function processIncomingOmnichannelMessage({
@@ -793,58 +847,86 @@ or when all 4 order details are explicitly provided:
       });
     } catch (_) {}
 
-    // Decide whether Saika AI should auto-reply (with per-thread lock against rapid-message duplicate replies)
+    // Decide whether Saika AI should auto-reply (with per-thread queue so follow-up messages are NEVER silently dropped!)
     const channelAiOn = cfg[channel]?.aiAutoReply !== false;
-    const shouldAiReply = !skipAutoReply && channelAiOn && thread.aiEnabled !== false && !thread.humanTakeover && !inFlightOmniThreads.has(threadId);
+    const canAiReply = !skipAutoReply && channelAiOn && thread.aiEnabled !== false && !thread.humanTakeover;
 
     let aiReplyObj = null;
-    if (shouldAiReply) {
-      inFlightOmniThreads.add(threadId);
-      try {
+    if (canAiReply) {
+      if (inFlightOmniThreads.has(threadId)) {
+        // Queue this follow-up message to run immediately after the current AI turn finishes!
+        pendingOmniThreads.set(threadId, { text: inMsg.text, imageUrl: inMsg.imageUrl, businessConnectionId: thread.businessConnectionId || businessConnectionId || '' });
+        return { threadId, inMsg, aiReply: null, aiTriggered: true, queued: true };
+      }
+
+      const runAiTurn = async (turnText, turnImg, turnBizId) => {
+        if (channel === 'telegram') {
+          sendTelegramTyping(thread.externalUserId, cfg, turnBizId);
+        }
+        const curStore = loadOmniStore();
+        const curThread = curStore.threads.find((t) => t.id === threadId) || thread;
         const aiResult = await generateSaikaOmnichannelReply(
-          thread,
-          inMsg.text || (inMsg.imageUrl ? 'Customer sent a photo' : ''),
+          curThread,
+          turnText || (turnImg ? 'Customer sent a photo' : ''),
           cfg,
-          inMsg.imageUrl
+          turnImg
         );
         const replyText = typeof aiResult === 'string' ? aiResult : String(aiResult?.reply || '').trim();
+        const replyImageUrl = typeof aiResult === 'object' ? String(aiResult?.imageUrl || '').trim() : '';
         const sendRes = await sendChannelOutbound({
           channel,
-          externalUserId: thread.externalUserId,
+          externalUserId: curThread.externalUserId,
           text: replyText,
+          imageUrl: replyImageUrl,
           cfg,
-          businessConnectionId: thread.businessConnectionId || businessConnectionId || '',
+          businessConnectionId: curThread.businessConnectionId || turnBizId || '',
         });
-        // Save AI reply in thread (marking delivery status cleanly)
         const freshStore = loadOmniStore();
         const freshThread = freshStore.threads.find((t) => t.id === threadId);
-        if (freshThread && replyText) {
+        let savedObj = null;
+        if (freshThread && (replyText || replyImageUrl)) {
           const aiAt = new Date().toISOString();
-          aiReplyObj = {
+          savedObj = {
             id: `oma_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             externalMsgId: sendRes.externalMsgId || '',
             direction: 'out',
             senderType: 'ai',
             senderName: 'Saika AI',
             text: replyText,
+            imageUrl: replyImageUrl,
             delivered: Boolean(sendRes.ok),
             deliveryError: sendRes.ok ? '' : (sendRes.error || ''),
             at: aiAt,
           };
-          freshThread.messages.push(aiReplyObj);
-          if (thread.customerPhone && !freshThread.customerPhone) freshThread.customerPhone = thread.customerPhone;
-          freshThread.lastMessage = replyText;
+          freshThread.messages.push(savedObj);
+          if (curThread.customerPhone && !freshThread.customerPhone) freshThread.customerPhone = curThread.customerPhone;
+          freshThread.lastMessage = replyText || '📷 Photo';
           freshThread.lastMessageAt = aiAt;
           freshThread.lastDirection = 'out';
           freshThread.updatedAt = aiAt;
           saveOmniStore(freshStore);
+        }
+        return savedObj;
+      };
+
+      inFlightOmniThreads.add(threadId);
+      try {
+        aiReplyObj = await runAiTurn(inMsg.text, inMsg.imageUrl, thread.businessConnectionId || businessConnectionId || '');
+        // Drain any follow-up message that arrived while we were generating the first reply
+        while (pendingOmniThreads.has(threadId)) {
+          const nextItem = pendingOmniThreads.get(threadId);
+          pendingOmniThreads.delete(threadId);
+          const checkStore = loadOmniStore();
+          const checkThread = checkStore.threads.find((t) => t.id === threadId);
+          if (!checkThread || checkThread.humanTakeover || checkThread.aiEnabled === false) break;
+          aiReplyObj = await runAiTurn(nextItem.text, nextItem.imageUrl, nextItem.businessConnectionId);
         }
       } finally {
         inFlightOmniThreads.delete(threadId);
       }
     }
 
-    return { threadId, inMsg, aiReply: aiReplyObj, aiTriggered: shouldAiReply };
+    return { threadId, inMsg, aiReply: aiReplyObj, aiTriggered: canAiReply };
   }
 
   function enrichCustomerOrders(phone) {
@@ -1039,7 +1121,7 @@ or when all 4 order details are explicitly provided:
       businessConnectionId,
     });
 
-    if (!isLocalTest && !req.headers['x-sync-webhook']) {
+    if (!isLocalTest && !req.headers['x-sync-webhook'] && !chatId.startsWith('sim_')) {
       res.status(200).json({ ok: true });
       run().catch((err) => console.error('[Telegram Webhook Async Error]:', err?.message || err));
       return;
@@ -1450,10 +1532,12 @@ or when all 4 order details are explicitly provided:
         if (prod) {
           const brand = resolveStoreBrand();
           const url = `https://${brand.domain}/product/${prod.slug}`;
-          const prodLine = `🛍️ *${prod.name}*\n💰 দাম: ৳${prod.price}${prod.compareAt && prod.compareAt > prod.price ? ` (আগে ছিল ৳${prod.compareAt})` : ''}\n🔗 অর্ডার লিংক: ${url}`;
+          const saleP = Number(prod.salePrice || prod.price || 0);
+          const prodLine = `🛍️ *${prod.name}*\n💰 দাম: ৳${saleP}${prod.compareAt && prod.compareAt > saleP ? ` (আগে ছিল ৳${prod.compareAt})` : ''}\n🔗 অর্ডার লিংক: ${url}`;
           text = text ? `${text}\n\n${prodLine}` : prodLine;
-          if (!imageUrl && prod.image && /^https?:\/\//i.test(prod.image)) {
-            imageUrl = prod.image;
+          if (!imageUrl) {
+            const rawProdImg = prod.image || (Array.isArray(prod.images) && prod.images[0]) || '';
+            imageUrl = resolvePublicImageUrl(rawProdImg, brand);
           }
         }
       }

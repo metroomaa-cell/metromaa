@@ -10689,8 +10689,10 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       session.updatedAt = now;
     }
 
-    // Extract BD phone automatically if typed in chat
-    const phoneInMsg = userText.match(/(?:\+?88)?(01[3-9]\d{8})/);
+    // Extract BD phone automatically if typed in chat (supports both English 01... and Bengali ০১... digits!)
+    const bnDigitsMap = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+    const asciiUserText = userText.replace(/[০-৯]/g, (d) => bnDigitsMap[d] || d).replace(/[\s\-().]+/g, '');
+    const phoneInMsg = asciiUserText.match(/(?:\+?88)?(01[3-9]\d{8})/);
     if (phoneInMsg && phoneInMsg[1]) {
       session.visitorPhone = phoneInMsg[1];
     }
