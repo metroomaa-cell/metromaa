@@ -435,8 +435,8 @@ export function AdminTopNavbar({
                 >
                   <span style={{ fontSize: 15 }}>🌐</span>
                   <div>
-                    <div style={{ color: '#f6dc93', fontWeight: 700 }}>Total Message Dashboard</div>
-                    <div style={{ fontSize: 10.5, color: '#cbd5e1' }}>FB, IG, Telegram, WA & Web</div>
+                    <div style={{ color: '#f6dc93', fontWeight: 700 }}>{t("Total Message Dashboard", "টোটাল মেসেজ ড্যাশবোর্ড")}</div>
+                    <div style={{ fontSize: 10.5, color: '#cbd5e1' }}>WhatsApp · Messenger · Instagram · Telegram</div>
                   </div>
                 </button>
                 <button

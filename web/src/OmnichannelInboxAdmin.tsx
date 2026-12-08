@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { WhatsAppIcon } from './icons';
+import { useStoreLanguage } from './language';
 
 type OmniChannel = 'whatsapp' | 'messenger' | 'instagram' | 'telegram' | 'web_chat';
 
@@ -55,56 +56,107 @@ async function omniFetch(path: string, opts: RequestInit = {}) {
   return data;
 }
 
-const CHANNEL_META: Record<OmniChannel, { label: string; short: string; color: string; bg: string; border: string }> = {
-  whatsapp: { label: 'WhatsApp', short: 'WA', color: '#34d399', bg: 'rgba(16,185,129,0.14)', border: 'rgba(52,211,153,0.34)' },
-  messenger: { label: 'Facebook', short: 'FB', color: '#60a5fa', bg: 'rgba(59,130,246,0.15)', border: 'rgba(96,165,250,0.36)' },
-  instagram: { label: 'Instagram', short: 'IG', color: '#f472b6', bg: 'rgba(236,72,153,0.15)', border: 'rgba(244,114,182,0.36)' },
-  telegram: { label: 'Telegram', short: 'TG', color: '#38bdf8', bg: 'rgba(14,165,233,0.15)', border: 'rgba(56,189,248,0.36)' },
-  web_chat: { label: 'Web Chat', short: 'Web', color: '#f6dc93', bg: 'rgba(212,175,55,0.14)', border: 'rgba(232,197,104,0.36)' },
+const CHANNEL_META: Record<OmniChannel, { label: string; color: string; bg: string; border: string }> = {
+  whatsapp: { label: 'WhatsApp', color: '#25D366', bg: 'rgba(37, 211, 102, 0.14)', border: 'rgba(37, 211, 102, 0.36)' },
+  messenger: { label: 'Messenger', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.15)', border: 'rgba(96, 165, 250, 0.38)' },
+  instagram: { label: 'Instagram', color: '#f472b6', bg: 'rgba(236, 72, 153, 0.15)', border: 'rgba(244, 114, 182, 0.38)' },
+  telegram: { label: 'Telegram', color: '#29A8EB', bg: 'rgba(41, 168, 235, 0.15)', border: 'rgba(56, 189, 248, 0.38)' },
+  web_chat: { label: 'Web Chat', color: '#f6dc93', bg: 'rgba(212, 175, 55, 0.14)', border: 'rgba(232, 197, 104, 0.38)' },
 };
 
-function ChannelIcon({ channel, size = 14 }: { channel: OmniChannel; size?: number }) {
-  if (channel === 'whatsapp') return <WhatsAppIcon size={size} variant="official" />;
+/** Official Full-Color Brand Logos for Every Channel */
+function ChannelLogo({ channel, size = 16 }: { channel: OmniChannel; size?: number }) {
+  if (channel === 'whatsapp') {
+    return <WhatsAppIcon size={size} variant="official" />;
+  }
   if (channel === 'messenger') {
+    const gid = `fbMsgGrad_${size}`;
     return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="#3b82f6">
-        <path d="M12 2C6.48 2 2 6.14 2 11.25c0 2.91 1.45 5.5 3.72 7.2V22l3.4-1.87c.91.25 1.88.39 2.88.39 5.52 0 10-4.14 10-9.27S17.52 2 12 2zm1.07 12.47l-2.55-2.72-4.97 2.72 5.47-5.8 2.61 2.72 4.91-2.72-5.47 5.8z" />
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>
+        <defs>
+          <linearGradient id={gid} x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#0084FF" />
+            <stop offset="55%" stopColor="#A033FF" />
+            <stop offset="100%" stopColor="#FF5280" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M12 2C6.36 2 2 6.13 2 11.7c0 2.91 1.19 5.44 3.14 7.17.16.14.26.35.27.57l.05 1.78c.02.57.61.94 1.13.71l1.98-.87c.17-.08.36-.1.55-.06.91.25 1.87.38 2.88.38 5.64 0 10-4.13 10-9.7C22 6.13 17.64 2 12 2z"
+          fill={`url(#${gid})`}
+        />
+        <path
+          d="M6.08 14.56l2.94-4.66c.47-.74 1.47-.92 2.17-.4l2.33 1.75c.21.16.51.16.72 0l3.15-2.39c.42-.32.97.18.69.63l-2.94 4.66c-.47.74-1.47.92-2.17.4l-2.33-1.75a.6.6 0 0 0-.72 0l-3.15 2.39c-.42.32-.97-.18-.69-.63z"
+          fill="#ffffff"
+        />
       </svg>
     );
   }
   if (channel === 'instagram') {
+    const gid = `igBrandGrad_${size}`;
     return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#f472b6" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="2" y="2" width="20" height="20" rx="5" />
-        <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-        <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>
+        <defs>
+          <radialGradient id={gid} cx="30%" cy="107%" r="150%">
+            <stop offset="0%" stopColor="#fdf497" />
+            <stop offset="5%" stopColor="#fdf497" />
+            <stop offset="45%" stopColor="#fd5949" />
+            <stop offset="60%" stopColor="#d6249f" />
+            <stop offset="90%" stopColor="#285AEB" />
+          </radialGradient>
+        </defs>
+        <rect x="2" y="2" width="20" height="20" rx="6" fill={`url(#${gid})`} />
+        <rect x="5.6" y="5.6" width="12.8" height="12.8" rx="3.8" stroke="#ffffff" strokeWidth="1.65" />
+        <circle cx="12" cy="12" r="3.1" stroke="#ffffff" strokeWidth="1.65" />
+        <circle cx="16.1" cy="7.9" r="0.95" fill="#ffffff" />
       </svg>
     );
   }
   if (channel === 'telegram') {
+    const gid = `tgBrandGrad_${size}`;
     return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="#38bdf8">
-        <path d="M21.9 4.6c.3-1.2-.5-1.7-1.6-1.3L2.8 10.1c-1.2.5-1.2 1.2-.2 1.5l4.5 1.4 10.4-6.6c.5-.3.9-.1.6.2l-8.4 7.6-.3 4.6c.5 0 .7-.2 1-.5l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l2.8-14.2z" />
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>
+        <defs>
+          <linearGradient id={gid} x1="50%" y1="0%" x2="50%" y2="100%">
+            <stop offset="0%" stopColor="#37AEE2" />
+            <stop offset="100%" stopColor="#1E96C8" />
+          </linearGradient>
+        </defs>
+        <circle cx="12" cy="12" r="10.5" fill={`url(#${gid})`} />
+        <path
+          d="M17.3 7.65l-1.92 9.05c-.14.64-.52.8-1.06.5l-2.93-2.16-1.41 1.36c-.16.16-.29.29-.6.29l.21-2.98 5.42-4.9c.24-.21-.05-.33-.37-.12l-6.7 4.22-2.89-.9c-.63-.2-.64-.63.13-.93l11.29-4.35c.52-.19.98.13.83.92z"
+          fill="#ffffff"
+        />
       </svg>
     );
   }
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#f6dc93" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>
+      <defs>
+        <linearGradient id={`webChatGold_${size}`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#f8e3a3" />
+          <stop offset="100%" stopColor="#c99b2e" />
+        </linearGradient>
+      </defs>
+      <circle cx="12" cy="12" r="10.2" fill={`url(#webChatGold_${size})`} />
+      <path d="M12 6.4c-3.15 0-5.7 2.24-5.7 5 0 1.46.72 2.77 1.86 3.68l-.52 2.15 2.26-.96c.66.2 1.37.31 2.1.31 3.15 0 5.7-2.24 5.7-5s-2.55-5.18-5.7-5.18z" fill="#0b0d16" />
     </svg>
   );
 }
 
-function fmtRelTime(iso: string) {
+function fmtRelTime(iso: string, isEn: boolean) {
   if (!iso) return '';
   const diff = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-  if (diff < 60) return 'এখনই';
-  if (diff < 3600) return `${Math.floor(diff / 60)}মি`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}ঘ`;
-  return new Date(iso).toLocaleDateString('bn-BD', { day: 'numeric', month: 'short' });
+  if (diff < 60) return isEn ? 'Just now' : 'এখনই';
+  if (diff < 3600) return isEn ? `${Math.floor(diff / 60)}m` : `${Math.floor(diff / 60)}মি`;
+  if (diff < 86400) return isEn ? `${Math.floor(diff / 3600)}h` : `${Math.floor(diff / 3600)}ঘ`;
+  return new Date(iso).toLocaleDateString(isEn ? 'en-US' : 'bn-BD', { day: 'numeric', month: 'short' });
 }
 
 export function OmnichannelInboxAdmin() {
+  const lang = useStoreLanguage();
+  const isEn = lang === 'en';
+  const L = useCallback((en: string, bn: string) => (isEn ? en : bn), [isEn]);
+
   const [threads, setThreads] = useState<OmniThreadSummary[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({ all: 0, whatsapp: 0, messenger: 0, instagram: 0, telegram: 0, web_chat: 0, unread: 0 });
   const [channelFilter, setChannelFilter] = useState<'all' | OmniChannel>('all');
@@ -151,8 +203,8 @@ export function OmnichannelInboxAdmin() {
   const [setupMsg, setSetupMsg] = useState('');
   const [showSimModal, setShowSimModal] = useState(false);
   const [simChannel, setSimChannel] = useState<'messenger' | 'instagram' | 'telegram'>('messenger');
-  const [simName, setSimName] = useState('রাকিব হাসান (Test)');
-  const [simText, setSimText] = useState('আসসালামু আলাইকুম, আপনাদের প্রোডাক্টের দাম ও ডেলিভারি চার্জ কত?');
+  const [simName, setSimName] = useState('');
+  const [simText, setSimText] = useState('');
   const [simBusy, setSimBusy] = useState(false);
 
   const msgEndRef = useRef<HTMLDivElement | null>(null);
@@ -269,13 +321,13 @@ export function OmnichannelInboxAdmin() {
         setActiveThread((prev: any) => (prev ? { ...prev, humanTakeover: true } : prev));
       }
       if (res.deliveryError) {
-        flash('err', `সেভ হয়েছে কিন্তু চ্যানেলে যায়নি: ${res.deliveryError}`);
+        flash('err', L(`Saved locally, channel delivery failed: ${res.deliveryError}`, `সেভ হয়েছে কিন্তু চ্যানেলে যায়নি: ${res.deliveryError}`));
       } else {
-        flash('ok', productId ? 'প্রোডাক্ট কার্ড পাঠানো হয়েছে' : 'মেসেজ পাঠানো হয়েছে');
+        flash('ok', productId ? L('Product card sent', 'প্রোডাক্ট কার্ড পাঠানো হয়েছে') : L('Message sent', 'মেসেজ পাঠানো হয়েছে'));
       }
       loadInbox(true);
     } catch (e: any) {
-      flash('err', e.message || 'মেসেজ পাঠানো যায়নি');
+      flash('err', e.message || L('Failed to send message', 'মেসেজ পাঠানো যায়নি'));
     } finally {
       setSending(false);
     }
@@ -289,10 +341,10 @@ export function OmnichannelInboxAdmin() {
         body: JSON.stringify({ aiEnabled: enableAi, humanTakeover: !enableAi }),
       });
       setActiveThread((prev: any) => (prev ? { ...prev, aiEnabled: enableAi, humanTakeover: !enableAi } : prev));
-      flash('ok', enableAi ? '🤖 Saika AI Auto-Reply চালু করা হয়েছে' : '👤 Staff Takeover চালু — AI পজড');
+      flash('ok', enableAi ? L('Saika AI Auto-Reply resumed', 'Saika AI Auto-Reply চালু করা হয়েছে') : L('Staff Takeover active — AI paused', 'Staff Takeover চালু — AI পজড'));
       loadInbox(true);
     } catch (e: any) {
-      flash('err', e.message || 'আপডেট করা যায়নি');
+      flash('err', e.message || L('Update failed', 'আপডেট করা যায়নি'));
     }
   };
 
@@ -303,31 +355,31 @@ export function OmnichannelInboxAdmin() {
         method: 'POST',
         body: JSON.stringify({ customerPhone: editPhone.trim(), staffNote: editNote.trim() }),
       });
-      flash('ok', 'কাস্টমার তথ্য ও নোট সংরক্ষিত হয়েছে');
+      flash('ok', L('Customer details & note saved', 'কাস্টমার তথ্য ও নোট সংরক্ষিত হয়েছে'));
       loadThread(activeId);
       loadInbox(true);
     } catch (e: any) {
-      flash('err', e.message || 'সেভ করা যায়নি');
+      flash('err', e.message || L('Save failed', 'সেভ করা যায়নি'));
     }
   };
 
   const handleDeleteThread = async () => {
-    if (!activeId || !confirm('এই চ্যাট থ্রেডটি মুছে ফেলবেন?')) return;
+    if (!activeId || !confirm(L('Delete this conversation thread?', 'এই চ্যাট থ্রেডটি মুছে ফেলবেন?'))) return;
     try {
       await omniFetch(`/api/admin/omnichannel/thread/${encodeURIComponent(activeId)}`, { method: 'DELETE' });
       setActiveId('');
       setActiveThread(null);
       setMessages([]);
-      flash('ok', 'থ্রেড মুছে ফেলা হয়েছে');
+      flash('ok', L('Thread deleted', 'থ্রেড মুছে ফেলা হয়েছে'));
       loadInbox(true);
     } catch (e: any) {
-      flash('err', e.message || 'মুছা যায়নি');
+      flash('err', e.message || L('Delete failed', 'মুছা যায়নি'));
     }
   };
 
   const handleQuickOrder = async () => {
     if (!ordName.trim() || !/^01[3-9]\d{8}$/.test(ordPhone.replace(/\D/g, '').slice(-11)) || !ordAddr.trim() || ordItems.length === 0) {
-      flash('err', 'নাম, ১১ ডিজিটের মোবাইল নম্বর, ঠিকানা এবং কমপক্ষে ১টি প্রোডাক্ট দিন');
+      flash('err', L('Please enter name, valid 11-digit phone, address, and at least 1 product', 'নাম, ১১ ডিজিটের মোবাইল নম্বর, ঠিকানা এবং কমপক্ষে ১টি প্রোডাক্ট দিন'));
       return;
     }
     setOrdBusy(true);
@@ -353,15 +405,17 @@ export function OmnichannelInboxAdmin() {
       });
       const orderId = res?.order?.id || res?.id || '';
       const totalAmt = res?.order?.total || (ordItems.reduce((s, x) => s + x.price * x.qty, 0) + delFee);
-      flash('ok', `অর্ডার কনফার্ম হয়েছে (#${orderId})`);
+      flash('ok', L(`Order confirmed (#${orderId})`, `অর্ডার কনফার্ম হয়েছে (#${orderId})`));
       if (ordSendReceipt && activeId) {
-        const receipt = `✅ ধন্যবাদ ${ordName.trim()}! আপনার অর্ডারটি কনফার্ম হয়েছে।\n🧾 অর্ডার আইডি: #${orderId}\n📦 পণ্য: ${ordItems.map((x) => `${x.name} ×${x.qty}`).join(', ')}\n💰 মোট বিল: ৳${totalAmt} (ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${ordAddr.trim()}`;
+        const receipt = isEn
+          ? `Order Confirmed! Thank you ${ordName.trim()}.\nOrder ID: #${orderId}\nItems: ${ordItems.map((x) => `${x.name} ×${x.qty}`).join(', ')}\nTotal Payable: ৳${totalAmt} (Cash on Delivery)\nAddress: ${ordAddr.trim()}`
+          : `✅ ধন্যবাদ ${ordName.trim()}! আপনার অর্ডারটি কনফার্ম হয়েছে।\n🧾 অর্ডার আইডি: #${orderId}\n📦 পণ্য: ${ordItems.map((x) => `${x.name} ×${x.qty}`).join(', ')}\n💰 মোট বিল: ৳${totalAmt} (ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${ordAddr.trim()}`;
         await handleSend(receipt);
       }
       setOrdItems([]);
       loadThread(activeId);
     } catch (e: any) {
-      flash('err', e.message || 'অর্ডার তৈরি করা যায়নি');
+      flash('err', e.message || L('Could not create order', 'অর্ডার তৈরি করা যায়নি'));
     } finally {
       setOrdBusy(false);
     }
@@ -369,7 +423,7 @@ export function OmnichannelInboxAdmin() {
 
   const handleTelegramConnect = async () => {
     if (!config?.telegram?.botToken) {
-      setSetupMsg('অনুগ্রহ করে আগে @BotFather থেকে পাওয়া Bot Token দিন');
+      setSetupMsg(L('Please enter the Bot Token from @BotFather first', 'অনুগ্রহ করে আগে @BotFather থেকে পাওয়া Bot Token দিন'));
       return;
     }
     setSetupBusy(true);
@@ -380,10 +434,10 @@ export function OmnichannelInboxAdmin() {
         body: JSON.stringify({ botToken: config.telegram.botToken }),
       });
       setConfig(d.config);
-      setSetupMsg(`✅ কানেক্ট হয়েছে! Bot: @${d.botUsername} · Webhook অটো সেট সম্পন্ন।`);
+      setSetupMsg(L(`Connected! Bot: @${d.botUsername} · Webhook configured automatically.`, `কানেক্ট হয়েছে! Bot: @${d.botUsername} · Webhook অটো সেট সম্পন্ন।`));
       loadConfig();
     } catch (e: any) {
-      setSetupMsg(`❌ ${e.message}`);
+      setSetupMsg(`Error: ${e.message}`);
     } finally {
       setSetupBusy(false);
     }
@@ -393,7 +447,6 @@ export function OmnichannelInboxAdmin() {
     setSetupBusy(true);
     setSetupMsg('');
     try {
-      // Save current fields first
       await omniFetch('/api/admin/omnichannel/config', {
         method: 'PUT',
         body: JSON.stringify({ messenger: config.messenger, instagram: config.instagram }),
@@ -407,14 +460,14 @@ export function OmnichannelInboxAdmin() {
       });
       setConfig(d.config);
       const parts: string[] = [];
-      if (d.report?.messenger?.ok) parts.push(`FB Page: ${d.report.messenger.pageName} ✓`);
-      else if (d.report?.messenger?.error) parts.push(`FB Error: ${d.report.messenger.error}`);
-      if (d.report?.instagram?.ok) parts.push(`IG: @${d.report.instagram.igUsername || d.report.instagram.igAccountId} ✓`);
-      else if (d.report?.instagram?.error) parts.push(`IG Error: ${d.report.instagram.error}`);
-      setSetupMsg(parts.join(' | ') || '✅ Meta Token ভেরিফাই সম্পন্ন!');
+      if (d.report?.messenger?.ok) parts.push(`Facebook Page: ${d.report.messenger.pageName} ✓`);
+      else if (d.report?.messenger?.error) parts.push(`Facebook Error: ${d.report.messenger.error}`);
+      if (d.report?.instagram?.ok) parts.push(`Instagram: @${d.report.instagram.igUsername || d.report.instagram.igAccountId} ✓`);
+      else if (d.report?.instagram?.error) parts.push(`Instagram Error: ${d.report.instagram.error}`);
+      setSetupMsg(parts.join(' | ') || L('Meta Token verified successfully!', 'Meta Token ভেরিফাই সম্পন্ন!'));
       loadConfig();
     } catch (e: any) {
-      setSetupMsg(`❌ ${e.message}`);
+      setSetupMsg(`Error: ${e.message}`);
     } finally {
       setSetupBusy(false);
     }
@@ -430,13 +483,19 @@ export function OmnichannelInboxAdmin() {
         body: JSON.stringify(config),
       });
       setConfig(d.config);
-      setSetupMsg('✅ সব সেটিংস সফলভাবে সেভ হয়েছে!');
+      setSetupMsg(L('All settings saved successfully!', 'সব সেটিংস সফলভাবে সেভ হয়েছে!'));
       loadConfig();
     } catch (e: any) {
-      setSetupMsg(`❌ ${e.message}`);
+      setSetupMsg(`Error: ${e.message}`);
     } finally {
       setSetupBusy(false);
     }
+  };
+
+  const openSimulator = () => {
+    setSimName(isEn ? 'Rakib Hasan (Test)' : 'রাকিব হাসান (Test)');
+    setSimText(isEn ? 'Hello, what is the price and delivery charge?' : 'আসসালামু আলাইকুম, আপনাদের প্রোডাক্টের দাম ও ডেলিভারি চার্জ কত?');
+    setShowSimModal(true);
   };
 
   const handleRunSimulation = async () => {
@@ -446,8 +505,8 @@ export function OmnichannelInboxAdmin() {
         method: 'POST',
         body: JSON.stringify({
           channel: simChannel,
-          customerName: simName,
-          text: simText,
+          customerName: simName || (isEn ? 'Test Customer' : 'টেস্ট কাস্টমার'),
+          text: simText || (isEn ? 'Hi, tell me the price please' : 'দাম কত?'),
         }),
       });
       setShowSimModal(false);
@@ -456,9 +515,9 @@ export function OmnichannelInboxAdmin() {
         setActiveId(d.threadId);
         await loadThread(d.threadId);
       }
-      flash('ok', d.aiTriggered ? '✅ টেস্ট মেসেজ + Saika AI Auto-Reply সফল!' : '✅ টেস্ট মেসেজ ইনবক্সে এসেছে!');
+      flash('ok', d.aiTriggered ? L('Test message + Saika AI Auto-Reply succeeded!', 'টেস্ট মেসেজ + Saika AI Auto-Reply সফল!') : L('Test message delivered to inbox!', 'টেস্ট মেসেজ ইনবক্সে এসেছে!'));
     } catch (e: any) {
-      flash('err', e.message || 'সিমুলেশন ব্যর্থ');
+      flash('err', e.message || L('Simulation failed', 'সিমুলেশন ব্যর্থ'));
     } finally {
       setSimBusy(false);
     }
@@ -471,20 +530,31 @@ export function OmnichannelInboxAdmin() {
       .slice(0, 20);
   }, [catalogProducts, prodSearch]);
 
-  const quickReplies = config?.quickReplies || [];
+  const quickReplies = useMemo(() => {
+    const raw = config?.quickReplies || [];
+    if (!isEn) return raw;
+    const enLabelMap: Record<string, string> = {
+      qr_price: 'Price & Offer',
+      qr_delivery: 'Delivery Fee',
+      qr_cod: 'Cash on Delivery',
+      qr_order: 'Ask Order Info',
+      qr_confirm: 'Order Confirmed',
+    };
+    return raw.map((q: any) => ({ ...q, label: enLabelMap[q.id] || q.label }));
+  }, [config, isEn]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, color: '#f8fafc' }}>
       <style>{`
         .omni-grid {
           display: grid;
-          grid-template-columns: 310px minmax(0, 1fr) 300px;
+          grid-template-columns: 316px minmax(0, 1fr) 304px;
           gap: 14px;
           height: calc(100vh - 205px);
           min-height: 580px;
         }
         @media (max-width: 1240px) {
-          .omni-grid { grid-template-columns: 270px minmax(0, 1fr) 265px; }
+          .omni-grid { grid-template-columns: 278px minmax(0, 1fr) 268px; }
         }
         @media (max-width: 980px) {
           .omni-grid { grid-template-columns: 1fr; height: auto; }
@@ -550,20 +620,37 @@ export function OmnichannelInboxAdmin() {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#fff', letterSpacing: '0.01em' }}>
-                Total Message Dashboard
+                {L('Total Message Dashboard', 'টোটাল মেসেজ ড্যাশবোর্ড')}
               </h2>
               <span style={{ fontSize: 10, fontWeight: 800, padding: '2px 8px', borderRadius: 999, background: 'rgba(232,197,104,0.15)', color: '#f6dc93', border: '1px solid rgba(232,197,104,0.36)' }}>
                 OMNICHANNEL + SAIKA AI
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+            {/* Official Brand Logo Health Strip */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 6, flexWrap: 'wrap' }}>
               {(['whatsapp', 'messenger', 'instagram', 'telegram', 'web_chat'] as OmniChannel[]).map((ch) => {
                 const h = channelHealth[ch];
                 const ok = Boolean(h?.connected);
                 return (
-                  <span key={ch} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: ok ? '#cbd5e1' : '#64748b', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', padding: '2px 8px', borderRadius: 999 }}>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: ok ? '#34d399' : '#475569', boxShadow: ok ? '0 0 6px #34d399' : 'none' }} />
+                  <span
+                    key={ch}
+                    title={`${CHANNEL_META[ch].label}: ${ok ? L('Connected', 'কানেক্টেড') : L('Not Connected', 'কানেক্ট করা নেই')}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: ok ? '#e2e8f0' : '#64748b',
+                      background: 'rgba(255,255,255,0.035)',
+                      border: ok ? `1px solid ${CHANNEL_META[ch].border}` : '1px solid rgba(255,255,255,0.07)',
+                      padding: '3px 9px 3px 6px',
+                      borderRadius: 999,
+                    }}
+                  >
+                    <ChannelLogo channel={ch} size={14} />
                     <span>{CHANNEL_META[ch].label}</span>
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: ok ? '#34d399' : '#475569', boxShadow: ok ? '0 0 6px #34d399' : 'none' }} />
                   </span>
                 );
               })}
@@ -574,7 +661,7 @@ export function OmnichannelInboxAdmin() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
-            onClick={() => setShowSimModal(true)}
+            onClick={openSimulator}
             style={{
               padding: '8px 13px',
               borderRadius: 10,
@@ -586,7 +673,7 @@ export function OmnichannelInboxAdmin() {
               cursor: 'pointer',
             }}
           >
-            🧪 লাইভ টেস্ট করুন
+            {L('Live Test Simulator', 'লাইভ টেস্ট করুন')}
           </button>
           <button
             type="button"
@@ -602,7 +689,7 @@ export function OmnichannelInboxAdmin() {
               cursor: 'pointer',
             }}
           >
-            ⚙️ চ্যানেল কানেক্ট ও AI সেটিংস
+            {L('Channel Setup & AI Settings', 'চ্যানেল কানেক্ট ও AI সেটিংস')}
           </button>
         </div>
       </div>
@@ -623,7 +710,7 @@ export function OmnichannelInboxAdmin() {
               type="text"
               value={searchQ}
               onChange={(e) => setSearchQ(e.target.value)}
-              placeholder="নাম, মোবাইল বা মেসেজ খুঁজুন…"
+              placeholder={L('Search name, phone, or message…', 'নাম, মোবাইল বা মেসেজ খুঁজুন…')}
               style={{
                 width: '100%',
                 boxSizing: 'border-box',
@@ -637,34 +724,53 @@ export function OmnichannelInboxAdmin() {
               }}
             />
 
-            {/* Channel Filter Pills */}
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-              {[
-                { id: 'all' as const, label: `সব (${counts.all || 0})` },
-                { id: 'whatsapp' as const, label: `WA (${counts.whatsapp || 0})` },
-                { id: 'messenger' as const, label: `FB (${counts.messenger || 0})` },
-                { id: 'instagram' as const, label: `IG (${counts.instagram || 0})` },
-                { id: 'telegram' as const, label: `TG (${counts.telegram || 0})` },
-                { id: 'web_chat' as const, label: `Web (${counts.web_chat || 0})` },
-              ].map((pill) => {
-                const active = channelFilter === pill.id;
+            {/* Official Logo Channel Filter Bar (No Short Names!) */}
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setChannelFilter('all')}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: channelFilter === 'all' ? '1px solid rgba(232,197,104,0.55)' : '1px solid rgba(255,255,255,0.09)',
+                  background: channelFilter === 'all' ? 'rgba(232,197,104,0.18)' : 'rgba(255,255,255,0.03)',
+                  color: channelFilter === 'all' ? '#f6dc93' : '#94a3b8',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                <span>{L('All', 'সব')}</span>
+                <span style={{ fontSize: 10, opacity: 0.85 }}>{counts.all || 0}</span>
+              </button>
+              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'web_chat'] as OmniChannel[]).map((ch) => {
+                const active = channelFilter === ch;
+                const meta = CHANNEL_META[ch];
                 return (
                   <button
-                    key={pill.id}
+                    key={ch}
                     type="button"
-                    onClick={() => setChannelFilter(pill.id)}
+                    title={meta.label}
+                    onClick={() => setChannelFilter(ch)}
                     style={{
-                      padding: '4px 8px',
+                      padding: '4.5px 8px',
                       borderRadius: 999,
-                      fontSize: 10.5,
+                      fontSize: 11,
                       fontWeight: 700,
                       cursor: 'pointer',
-                      border: active ? '1px solid rgba(232,197,104,0.5)' : '1px solid rgba(255,255,255,0.08)',
-                      background: active ? 'rgba(232,197,104,0.18)' : 'rgba(255,255,255,0.03)',
-                      color: active ? '#f6dc93' : '#94a3b8',
+                      border: active ? `1px solid ${meta.border}` : '1px solid rgba(255,255,255,0.08)',
+                      background: active ? meta.bg : 'rgba(255,255,255,0.03)',
+                      color: active ? '#fff' : '#94a3b8',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
                     }}
                   >
-                    {pill.label}
+                    <ChannelLogo channel={ch} size={15} />
+                    <span>{counts[ch] || 0}</span>
                   </button>
                 );
               })}
@@ -673,17 +779,17 @@ export function OmnichannelInboxAdmin() {
             {/* Status Filter Strip */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
               {[
-                { id: 'all' as const, label: 'সব' },
-                { id: 'unread' as const, label: `নতুন${counts.unread ? ` (${counts.unread})` : ''}` },
-                { id: 'ai' as const, label: '🤖 AI' },
-                { id: 'staff' as const, label: '👤 Staff' },
+                { id: 'all' as const, label: L('All', 'সব') },
+                { id: 'unread' as const, label: `${L('Unread', 'নতুন')}${counts.unread ? ` (${counts.unread})` : ''}` },
+                { id: 'ai' as const, label: L('AI', 'AI') },
+                { id: 'staff' as const, label: L('Staff', 'স্টাফ') },
               ].map((st) => (
                 <button
                   key={st.id}
                   type="button"
                   onClick={() => setStatusFilter(st.id)}
                   style={{
-                    padding: '4px 3px',
+                    padding: '4.5px 3px',
                     borderRadius: 7,
                     fontSize: 10.5,
                     fontWeight: 600,
@@ -702,16 +808,16 @@ export function OmnichannelInboxAdmin() {
           {/* Scrollable Thread List */}
           <div style={{ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
             {loadingInbox && threads.length === 0 ? (
-              <div style={{ padding: 28, textAlign: 'center', fontSize: 12, color: '#64748b' }}>ইনবক্স লোড হচ্ছে…</div>
+              <div style={{ padding: 28, textAlign: 'center', fontSize: 12, color: '#64748b' }}>{L('Loading inbox…', 'ইনবক্স লোড হচ্ছে…')}</div>
             ) : threads.length === 0 ? (
               <div style={{ padding: '28px 14px', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-                <div style={{ fontSize: 12.5, color: '#94a3b8' }}>এই ফিল্টারে কোনো মেসেজ নেই</div>
+                <div style={{ fontSize: 12.5, color: '#94a3b8' }}>{L('No messages in this filter', 'এই ফিল্টারে কোনো মেসেজ নেই')}</div>
                 <button
                   type="button"
-                  onClick={() => setShowSimModal(true)}
+                  onClick={openSimulator}
                   style={{ padding: '7px 12px', borderRadius: 9, border: '1px solid rgba(56,189,248,0.35)', background: 'rgba(14,165,233,0.12)', color: '#7dd3fc', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
                 >
-                  🧪 একটা টেস্ট মেসেজ পাঠিয়ে দেখুন
+                  {L('Send a live test message', 'একটা টেস্ট মেসেজ পাঠিয়ে দেখুন')}
                 </button>
               </div>
             ) : (
@@ -738,8 +844,8 @@ export function OmnichannelInboxAdmin() {
                     }}
                   >
                     <div style={{
-                      width: 36,
-                      height: 36,
+                      width: 38,
+                      height: 38,
                       borderRadius: '50%',
                       background: meta.bg,
                       border: `1px solid ${meta.border}`,
@@ -747,37 +853,47 @@ export function OmnichannelInboxAdmin() {
                       alignItems: 'center',
                       justifyContent: 'center',
                       flexShrink: 0,
-                      position: 'relative',
                     }}>
-                      <ChannelIcon channel={t.channel} size={16} />
+                      <ChannelLogo channel={t.channel} size={20} />
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                         <span style={{ fontSize: 12.5, fontWeight: 700, color: '#f8fafc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {t.customerName}
                         </span>
-                        <span style={{ fontSize: 10, color: '#64748b', flexShrink: 0 }}>{fmtRelTime(t.lastMessageAt)}</span>
+                        <span style={{ fontSize: 10, color: '#64748b', flexShrink: 0 }}>{fmtRelTime(t.lastMessageAt, isEn)}</span>
                       </div>
                       <div style={{ fontSize: 11.5, color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
-                        {t.lastDirection === 'out' ? '↩ ' : ''}{t.lastMessage || 'নতুন চ্যাট'}
+                        {t.lastDirection === 'out' ? '↩ ' : ''}{t.lastMessage || L('New conversation', 'নতুন চ্যাট')}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 5, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: meta.bg, color: meta.color }}>
-                          {meta.short}
+                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          fontSize: 9.5,
+                          fontWeight: 700,
+                          padding: '1.5px 6px',
+                          borderRadius: 999,
+                          background: meta.bg,
+                          color: meta.color,
+                        }}>
+                          <ChannelLogo channel={t.channel} size={11} />
+                          <span>{meta.label}</span>
                         </span>
                         <span style={{
                           fontSize: 9.5,
                           fontWeight: 700,
-                          padding: '1px 6px',
+                          padding: '1.5px 6px',
                           borderRadius: 999,
                           background: t.humanTakeover ? 'rgba(232,197,104,0.14)' : 'rgba(16,185,129,0.14)',
                           color: t.humanTakeover ? '#f6dc93' : '#6ee7b7',
                         }}>
-                          {t.humanTakeover ? '👤 Staff' : '🤖 AI'}
+                          {t.humanTakeover ? L('Staff', 'স্টাফ') : L('Saika AI', 'সাইকা AI')}
                         </span>
                         {(t.orderCount || 0) > 0 && (
-                          <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: 'rgba(139,92,246,0.16)', color: '#c4b5fd' }}>
-                            অর্ডার {t.orderCount}
+                          <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1.5px 6px', borderRadius: 999, background: 'rgba(139,92,246,0.16)', color: '#c4b5fd' }}>
+                            {L(`Orders ${t.orderCount}`, `অর্ডার ${t.orderCount}`)}
                           </span>
                         )}
                         {t.unreadCount > 0 && (
@@ -804,13 +920,22 @@ export function OmnichannelInboxAdmin() {
           overflow: 'hidden',
         }}>
           {!activeThread ? (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 30, textAlign: 'center' }}>
-              <div style={{ width: 58, height: 58, borderRadius: 18, background: 'rgba(232,197,104,0.1)', border: '1px solid rgba(232,197,104,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26 }}>
-                💬
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, padding: 30, textAlign: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                {(['whatsapp', 'messenger', 'instagram', 'telegram', 'web_chat'] as OmniChannel[]).map((ch) => (
+                  <div key={ch} style={{ width: 42, height: 42, borderRadius: 12, background: CHANNEL_META[ch].bg, border: `1px solid ${CHANNEL_META[ch].border}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <ChannelLogo channel={ch} size={22} />
+                  </div>
+                ))}
               </div>
-              <div style={{ fontSize: 16, fontWeight: 800, color: '#fff' }}>সব চ্যানেলের মেসেজ এক ড্যাশবোর্ডে</div>
-              <div style={{ fontSize: 12.5, color: '#94a3b8', maxWidth: 360, lineHeight: 1.6 }}>
-                বামপাশ থেকে যেকোনো Facebook, Instagram, Telegram, WhatsApp বা Web Chat সিলেক্ট করুন — অথবা উপরের <strong>🧪 লাইভ টেস্ট</strong> বাটনে ক্লিক করে Saika AI ও Staff Reply পরীক্ষা করুন।
+              <div style={{ fontSize: 16, fontWeight: 800, color: '#fff' }}>
+                {L('All Customer Messages in One Unified Dashboard', 'সব চ্যানেলের মেসেজ এক ড্যাশবোর্ডে')}
+              </div>
+              <div style={{ fontSize: 12.5, color: '#94a3b8', maxWidth: 380, lineHeight: 1.6 }}>
+                {L(
+                  'Select any WhatsApp, Messenger, Instagram, Telegram, or Web Chat conversation on the left — or click Live Test Simulator above to test Saika AI Auto-Reply & Staff Takeover right now.',
+                  'বামপাশ থেকে যেকোনো WhatsApp, Messenger, Instagram, Telegram বা Web Chat সিলেক্ট করুন — অথবা উপরের লাইভ টেস্ট বাটনে ক্লিক করে Saika AI ও স্টাফ রিপ্লাই পরীক্ষা করুন।'
+                )}
               </div>
             </div>
           ) : (
@@ -828,8 +953,8 @@ export function OmnichannelInboxAdmin() {
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                   <div style={{
-                    width: 38,
-                    height: 38,
+                    width: 40,
+                    height: 40,
                     borderRadius: '50%',
                     background: CHANNEL_META[activeThread.channel as OmniChannel]?.bg || 'rgba(255,255,255,0.08)',
                     border: `1px solid ${CHANNEL_META[activeThread.channel as OmniChannel]?.border || 'rgba(255,255,255,0.15)'}`,
@@ -838,18 +963,19 @@ export function OmnichannelInboxAdmin() {
                     justifyContent: 'center',
                     flexShrink: 0,
                   }}>
-                    <ChannelIcon channel={activeThread.channel} size={18} />
+                    <ChannelLogo channel={activeThread.channel} size={22} />
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 14, fontWeight: 800, color: '#fff', display: 'flex', alignItems: 'center', gap: 7 }}>
                       <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{activeThread.customerName}</span>
-                      <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: CHANNEL_META[activeThread.channel as OmniChannel]?.bg, color: CHANNEL_META[activeThread.channel as OmniChannel]?.color }}>
-                        {CHANNEL_META[activeThread.channel as OmniChannel]?.label}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: CHANNEL_META[activeThread.channel as OmniChannel]?.bg, color: CHANNEL_META[activeThread.channel as OmniChannel]?.color }}>
+                        <ChannelLogo channel={activeThread.channel} size={12} />
+                        <span>{CHANNEL_META[activeThread.channel as OmniChannel]?.label}</span>
                       </span>
                     </div>
                     <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 1 }}>
                       {activeThread.customerPhone || activeThread.customerHandle || activeThread.externalUserId}
-                      {activeThread.assignedAgent ? ` · Assigned: ${activeThread.assignedAgent}` : ''}
+                      {activeThread.assignedAgent ? ` · ${L('Assigned', 'দায়িত্বে')}: ${activeThread.assignedAgent}` : ''}
                     </div>
                   </div>
                 </div>
@@ -862,7 +988,7 @@ export function OmnichannelInboxAdmin() {
                         type="button"
                         onClick={() => toggleAiMode(true)}
                         style={{
-                          padding: '6px 11px',
+                          padding: '6px 12px',
                           borderRadius: 999,
                           border: '1px solid rgba(52,211,153,0.45)',
                           background: 'rgba(16,185,129,0.15)',
@@ -872,14 +998,14 @@ export function OmnichannelInboxAdmin() {
                           cursor: 'pointer',
                         }}
                       >
-                        🤖 Saika AI চালু করুন
+                        {L('Resume Saika AI', 'Saika AI চালু করুন')}
                       </button>
                     ) : (
                       <button
                         type="button"
                         onClick={() => toggleAiMode(false)}
                         style={{
-                          padding: '6px 11px',
+                          padding: '6px 12px',
                           borderRadius: 999,
                           border: '1px solid rgba(232,197,104,0.45)',
                           background: 'rgba(232,197,104,0.14)',
@@ -889,7 +1015,7 @@ export function OmnichannelInboxAdmin() {
                           cursor: 'pointer',
                         }}
                       >
-                        👤 Staff Takeover (AI পজ)
+                        {L('Staff Takeover (Pause AI)', 'স্টাফ কন্ট্রোল (AI পজ)')}
                       </button>
                     )
                   )}
@@ -897,10 +1023,10 @@ export function OmnichannelInboxAdmin() {
                     <button
                       type="button"
                       onClick={handleDeleteThread}
-                      title="Delete Thread"
-                      style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.1)', color: '#fca5a5', fontSize: 11, cursor: 'pointer' }}
+                      title={L('Delete Thread', 'থ্রেড মুছুন')}
+                      style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.1)', color: '#fca5a5', fontSize: 11, cursor: 'pointer', fontWeight: 700 }}
                     >
-                      🗑️
+                      {L('Delete', 'মুছুন')}
                     </button>
                   )}
                 </div>
@@ -909,7 +1035,7 @@ export function OmnichannelInboxAdmin() {
               {/* Messages Feed */}
               <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {messages.length === 0 ? (
-                  <div style={{ textAlign: 'center', color: '#64748b', fontSize: 12, padding: 24 }}>এখনো কোনো মেসেজ নেই</div>
+                  <div style={{ textAlign: 'center', color: '#64748b', fontSize: 12, padding: 24 }}>{L('No messages yet', 'এখনো কোনো মেসেজ নেই')}</div>
                 ) : (
                   messages.map((m) => {
                     const isOut = m.direction === 'out';
@@ -917,7 +1043,7 @@ export function OmnichannelInboxAdmin() {
                     return (
                       <div key={m.id} style={{ alignSelf: isOut ? 'flex-end' : 'flex-start', maxWidth: '80%' }}>
                         <div style={{ fontSize: 10, color: '#94a3b8', marginBottom: 3, textAlign: isOut ? 'right' : 'left', padding: '0 4px' }}>
-                          {isOut ? (isAi ? '🤖 Saika AI (Auto)' : `👤 ${m.senderName || 'Staff'}`) : (m.senderName || activeThread.customerName)} · {new Date(m.at).toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })}
+                          {isOut ? (isAi ? L('Saika AI (Auto)', 'সাইকা AI (অটো)') : (m.senderName || L('Staff', 'স্টাফ'))) : (m.senderName || activeThread.customerName)} · {new Date(m.at).toLocaleTimeString(isEn ? 'en-US' : 'bn-BD', { hour: '2-digit', minute: '2-digit' })}
                         </div>
                         <div style={{
                           padding: '10px 13px',
@@ -944,7 +1070,7 @@ export function OmnichannelInboxAdmin() {
                           {m.text}
                           {m.deliveryError && (
                             <div style={{ marginTop: 6, fontSize: 10.5, color: '#fca5a5', borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 4 }}>
-                              ⚠️ {m.deliveryError}
+                              {m.deliveryError}
                             </div>
                           )}
                         </div>
@@ -976,7 +1102,7 @@ export function OmnichannelInboxAdmin() {
                         flexShrink: 0,
                       }}
                     >
-                      ⚡ {qr.label}
+                      {qr.label}
                     </button>
                   ))}
                 </div>
@@ -989,7 +1115,7 @@ export function OmnichannelInboxAdmin() {
                     type="url"
                     value={draftImage}
                     onChange={(e) => setDraftImage(e.target.value)}
-                    placeholder="ছবির URL দিন (https://...)"
+                    placeholder={L('Paste image URL (https://...)', 'ছবির URL দিন (https://...)')}
                     style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12, outline: 'none' }}
                   />
                 )}
@@ -997,10 +1123,14 @@ export function OmnichannelInboxAdmin() {
                   <button
                     type="button"
                     onClick={() => setShowImgInput((v) => !v)}
-                    title="Attach Image URL"
-                    style={{ width: 38, height: 38, borderRadius: 10, border: '1px solid rgba(255,255,255,0.12)', background: showImgInput ? 'rgba(232,197,104,0.18)' : 'rgba(255,255,255,0.05)', color: '#cbd5e1', cursor: 'pointer', flexShrink: 0 }}
+                    title={L('Attach Image URL', 'ছবি যুক্ত করুন')}
+                    style={{ width: 38, height: 38, borderRadius: 10, border: '1px solid rgba(255,255,255,0.12)', background: showImgInput ? 'rgba(232,197,104,0.18)' : 'rgba(255,255,255,0.05)', color: '#cbd5e1', cursor: 'pointer', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   >
-                    🖼️
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="3" width="18" height="18" rx="2" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <polyline points="21 15 16 10 5 21" />
+                    </svg>
                   </button>
                   <textarea
                     rows={2}
@@ -1012,7 +1142,7 @@ export function OmnichannelInboxAdmin() {
                         handleSend();
                       }
                     }}
-                    placeholder="স্টাফ হিসেবে মেসেজ লিখুন… (Enter = পাঠান · রিপ্লাই দিলেই এই চ্যাটে AI অটো পজ হবে)"
+                    placeholder={L('Reply as staff… (Enter to send · auto-pauses AI for this chat)', 'স্টাফ হিসেবে মেসেজ লিখুন… (Enter = পাঠান · রিপ্লাই দিলেই এই চ্যাটে AI অটো পজ হবে)')}
                     style={{
                       flex: 1,
                       padding: '8px 11px',
@@ -1044,7 +1174,7 @@ export function OmnichannelInboxAdmin() {
                       opacity: sending ? 0.6 : 1,
                     }}
                   >
-                    {sending ? '…' : 'পাঠান'}
+                    {sending ? '…' : L('Send', 'পাঠান')}
                   </button>
                 </div>
               </div>
@@ -1064,9 +1194,9 @@ export function OmnichannelInboxAdmin() {
           {/* Right Sidebar Tabs */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4, padding: 8, borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
             {[
-              { id: 'intel' as const, label: '👤 কাস্টমার' },
-              { id: 'products' as const, label: '🛍️ পণ্য' },
-              { id: 'order' as const, label: '⚡ অর্ডার' },
+              { id: 'intel' as const, label: L('Customer', 'কাস্টমার') },
+              { id: 'products' as const, label: L('Products', 'পণ্য') },
+              { id: 'order' as const, label: L('Order', 'অর্ডার') },
             ].map((tb) => (
               <button
                 key={tb.id}
@@ -1091,27 +1221,27 @@ export function OmnichannelInboxAdmin() {
           <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
             {!activeThread ? (
               <div style={{ textAlign: 'center', color: '#64748b', fontSize: 12, paddingTop: 28 }}>
-                কাস্টমার সিলেক্ট করলে তার অর্ডার, প্রোডাক্ট পুশ ও ১-ক্লিক অর্ডার এখানে আসবে
+                {L('Select a customer to view order history, push products, or create a 1-click order.', 'কাস্টমার সিলেক্ট করলে তার অর্ডার, প্রোডাক্ট পুশ ও ১-ক্লিক অর্ডার এখানে আসবে')}
               </div>
             ) : rightTab === 'intel' ? (
               <>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                   <div style={{ padding: 9, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', textAlign: 'center' }}>
                     <div style={{ fontSize: 16, fontWeight: 800, color: '#fff' }}>{orderStats.orderCount}</div>
-                    <div style={{ fontSize: 10, color: '#94a3b8' }}>মোট অর্ডার</div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>{L('Total', 'মোট অর্ডার')}</div>
                   </div>
                   <div style={{ padding: 9, borderRadius: 10, background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(52,211,153,0.22)', textAlign: 'center' }}>
                     <div style={{ fontSize: 16, fontWeight: 800, color: '#6ee7b7' }}>{orderStats.deliveredCount}</div>
-                    <div style={{ fontSize: 10, color: '#94a3b8' }}>ডেলিভারড</div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>{L('Delivered', 'ডেলিভারড')}</div>
                   </div>
                   <div style={{ padding: 9, borderRadius: 10, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(248,113,113,0.22)', textAlign: 'center' }}>
                     <div style={{ fontSize: 16, fontWeight: 800, color: '#fca5a5' }}>{orderStats.cancelCount}</div>
-                    <div style={{ fontSize: 10, color: '#94a3b8' }}>ক্যানসেল</div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>{L('Cancelled', 'ক্যানসেল')}</div>
                   </div>
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>মোবাইল নম্বর (অর্ডার হিস্ট্রি লিংক করতে)</label>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>{L('Mobile Number (Links Order History)', 'মোবাইল নম্বর (অর্ডার হিস্ট্রি লিংক করতে)')}</label>
                   <input
                     type="tel"
                     value={editPhone}
@@ -1122,12 +1252,12 @@ export function OmnichannelInboxAdmin() {
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>স্টাফ ইন্টারনাল নোট</label>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>{L('Internal Staff Note', 'স্টাফ ইন্টারনাল নোট')}</label>
                   <textarea
                     rows={3}
                     value={editNote}
                     onChange={(e) => setEditNote(e.target.value)}
-                    placeholder="কাস্টমারের পছন্দ বা ফলো-আপ নোট…"
+                    placeholder={L('Customer preferences or follow-up note…', 'কাস্টমারের পছন্দ বা ফলো-আপ নোট…')}
                     style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12, resize: 'none' }}
                   />
                 </div>
@@ -1137,13 +1267,13 @@ export function OmnichannelInboxAdmin() {
                   onClick={saveCustomerMeta}
                   style={{ padding: '8px 12px', borderRadius: 9, border: '1px solid rgba(232,197,104,0.4)', background: 'rgba(232,197,104,0.14)', color: '#f6dc93', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
                 >
-                  💾 তথ্য সেভ করুন
+                  {L('Save Details', 'তথ্য সেভ করুন')}
                 </button>
 
                 <div>
-                  <div style={{ fontSize: 11.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 6 }}>আগের অর্ডারসমূহ</div>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 6 }}>{L('Previous Orders', 'আগের অর্ডারসমূহ')}</div>
                   {custOrders.length === 0 ? (
-                    <div style={{ fontSize: 11.5, color: '#64748b' }}>এই নম্বরে আগের কোনো অর্ডার পাওয়া যায়নি</div>
+                    <div style={{ fontSize: 11.5, color: '#64748b' }}>{L('No previous orders found for this number', 'এই নম্বরে আগের কোনো অর্ডার পাওয়া যায়নি')}</div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {custOrders.map((o) => (
@@ -1153,7 +1283,7 @@ export function OmnichannelInboxAdmin() {
                             <span style={{ color: '#6ee7b7' }}>৳{o.total}</span>
                           </div>
                           <div style={{ color: '#cbd5e1', marginTop: 2 }}>{o.items}</div>
-                          <div style={{ color: '#94a3b8', fontSize: 10, marginTop: 2 }}>{o.status} · {fmtRelTime(o.createdAt)}</div>
+                          <div style={{ color: '#94a3b8', fontSize: 10, marginTop: 2 }}>{o.status} · {fmtRelTime(o.createdAt, isEn)}</div>
                         </div>
                       ))}
                     </div>
@@ -1166,7 +1296,7 @@ export function OmnichannelInboxAdmin() {
                   type="text"
                   value={prodSearch}
                   onChange={(e) => setProdSearch(e.target.value)}
-                  placeholder="প্রোডাক্ট খুঁজুন…"
+                  placeholder={L('Search products…', 'প্রোডাক্ট খুঁজুন…')}
                   style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12 }}
                 />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
@@ -1182,7 +1312,7 @@ export function OmnichannelInboxAdmin() {
                         onClick={() => handleSend('', p.id)}
                         style={{ padding: '5px 9px', borderRadius: 7, border: 'none', background: '#d4af37', color: '#090b12', fontSize: 10.5, fontWeight: 800, cursor: 'pointer', flexShrink: 0 }}
                       >
-                        পাঠান
+                        {L('Send', 'পাঠান')}
                       </button>
                     </div>
                   ))}
@@ -1191,20 +1321,20 @@ export function OmnichannelInboxAdmin() {
             ) : (
               /* 1-CLICK ORDER CREATOR */
               <>
-                <input type="text" value={ordName} onChange={(e) => setOrdName(e.target.value)} placeholder="কাস্টমারের নাম" style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12 }} />
-                <input type="tel" value={ordPhone} onChange={(e) => setOrdPhone(e.target.value)} placeholder="মোবাইল নম্বর (01XXXXXXXXX)" style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12 }} />
-                <textarea rows={2} value={ordAddr} onChange={(e) => setOrdAddr(e.target.value)} placeholder="সম্পূর্ণ ঠিকানা (থানা, জেলাসহ)" style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12, resize: 'none' }} />
+                <input type="text" value={ordName} onChange={(e) => setOrdName(e.target.value)} placeholder={L('Customer Name', 'কাস্টমারের নাম')} style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12 }} />
+                <input type="tel" value={ordPhone} onChange={(e) => setOrdPhone(e.target.value)} placeholder={L('Mobile Number (01XXXXXXXXX)', 'মোবাইল নম্বর (01XXXXXXXXX)')} style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12 }} />
+                <textarea rows={2} value={ordAddr} onChange={(e) => setOrdAddr(e.target.value)} placeholder={L('Full Delivery Address (Thana, District)', 'সম্পূর্ণ ঠিকানা (থানা, জেলাসহ)')} style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 12, resize: 'none' }} />
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                   <button type="button" onClick={() => setOrdArea('inside')} style={{ padding: '7px 6px', borderRadius: 8, border: ordArea === 'inside' ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.1)', background: ordArea === 'inside' ? 'rgba(16,185,129,0.18)' : 'transparent', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
-                    ঢাকার ভেতরে (৳৮০)
+                    {L('Inside Dhaka (৳80)', 'ঢাকার ভেতরে (৳৮০)')}
                   </button>
                   <button type="button" onClick={() => setOrdArea('outside')} style={{ padding: '7px 6px', borderRadius: 8, border: ordArea === 'outside' ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.1)', background: ordArea === 'outside' ? 'rgba(16,185,129,0.18)' : 'transparent', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
-                    ঢাকার বাইরে (৳১৩০)
+                    {L('Outside Dhaka (৳130)', 'ঢাকার বাইরে (৳১৩০)')}
                   </button>
                 </div>
 
-                <input type="text" value={prodSearch} onChange={(e) => setProdSearch(e.target.value)} placeholder="+ প্রোডাক্ট সার্চ করে যোগ করুন…" style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 11.5 }} />
+                <input type="text" value={prodSearch} onChange={(e) => setProdSearch(e.target.value)} placeholder={L('+ Search & add product…', '+ প্রোডাক্ট সার্চ করে যোগ করুন…')} style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: 11.5 }} />
                 {prodSearch.trim() && (
                   <div style={{ maxHeight: 130, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {filteredProducts.slice(0, 6).map((p) => (
@@ -1238,7 +1368,7 @@ export function OmnichannelInboxAdmin() {
                       </div>
                     ))}
                     <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 5, display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 800, color: '#6ee7b7' }}>
-                      <span>মোট (ডেলিভারিসহ)</span>
+                      <span>{L('Total (incl. delivery)', 'মোট (ডেলিভারিসহ)')}</span>
                       <span>৳{ordItems.reduce((s, x) => s + x.price * x.qty, 0) + (ordArea === 'inside' ? 80 : 130)}</span>
                     </div>
                   </div>
@@ -1246,7 +1376,7 @@ export function OmnichannelInboxAdmin() {
 
                 <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11, color: '#cbd5e1', cursor: 'pointer' }}>
                   <input type="checkbox" checked={ordSendReceipt} onChange={(e) => setOrdSendReceipt(e.target.checked)} />
-                  <span>অর্ডার কনফার্মেশন মেসেজ চ্যাটে পাঠান</span>
+                  <span>{L('Send order confirmation in chat', 'অর্ডার কনফার্মেশন মেসেজ চ্যাটে পাঠান')}</span>
                 </label>
 
                 <button
@@ -1255,7 +1385,7 @@ export function OmnichannelInboxAdmin() {
                   onClick={handleQuickOrder}
                   style={{ width: '100%', padding: '10px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff', fontWeight: 800, fontSize: 12.5, cursor: 'pointer' }}
                 >
-                  {ordBusy ? 'অর্ডার তৈরি হচ্ছে…' : '⚡ ১-ক্লিকে অর্ডার কনফার্ম করুন'}
+                  {ordBusy ? L('Creating Order…', 'অর্ডার তৈরি হচ্ছে…') : L('Confirm 1-Click Order', '১-ক্লিকে অর্ডার কনফার্ম করুন')}
                 </button>
               </>
             )}
@@ -1275,42 +1405,81 @@ export function OmnichannelInboxAdmin() {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 800, color: '#fff' }}>⚙️ Omnichannel কানেকশন ও Saika AI সেটিংস</h3>
-                <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>অফিশিয়াল Webhook API — একবার কানেক্ট করলে কখনোই অটো ডিসকানেক্ট হবে না</div>
+                <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 800, color: '#fff' }}>{L('Omnichannel Connection & Saika AI Settings', 'Omnichannel কানেকশন ও Saika AI সেটিংস')}</h3>
+                <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>{L('Official Webhook APIs — permanent connection with zero auto-disconnects', 'অফিশিয়াল Webhook API — একবার কানেক্ট করলে কখনোই অটো ডিসকানেক্ট হবে না')}</div>
               </div>
               <button type="button" onClick={() => setShowSetupModal(false)} style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff', width: 32, height: 32, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginBottom: 16 }}>
-              {[
-                { id: 'telegram' as const, label: '✈️ Telegram (২ মিনিট)' },
-                { id: 'meta' as const, label: '📘 Facebook & IG' },
-                { id: 'ai' as const, label: '🤖 Saika AI ও স্টাফ' },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => { setSetupTab(t.id); setSetupMsg(''); }}
-                  style={{
-                    padding: '9px 8px',
-                    borderRadius: 10,
-                    border: setupTab === t.id ? '1px solid rgba(232,197,104,0.5)' : '1px solid rgba(255,255,255,0.08)',
-                    background: setupTab === t.id ? 'rgba(232,197,104,0.16)' : 'rgba(255,255,255,0.03)',
-                    color: setupTab === t.id ? '#f6dc93' : '#94a3b8',
-                    fontSize: 12,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {t.label}
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => { setSetupTab('telegram'); setSetupMsg(''); }}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: 10,
+                  border: setupTab === 'telegram' ? '1px solid rgba(41,168,235,0.55)' : '1px solid rgba(255,255,255,0.08)',
+                  background: setupTab === 'telegram' ? 'rgba(41,168,235,0.16)' : 'rgba(255,255,255,0.03)',
+                  color: setupTab === 'telegram' ? '#7dd3fc' : '#94a3b8',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <ChannelLogo channel="telegram" size={16} />
+                <span>Telegram</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSetupTab('meta'); setSetupMsg(''); }}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: 10,
+                  border: setupTab === 'meta' ? '1px solid rgba(96,165,250,0.55)' : '1px solid rgba(255,255,255,0.08)',
+                  background: setupTab === 'meta' ? 'rgba(59,130,246,0.16)' : 'rgba(255,255,255,0.03)',
+                  color: setupTab === 'meta' ? '#93c5fd' : '#94a3b8',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <ChannelLogo channel="messenger" size={15} />
+                <ChannelLogo channel="instagram" size={15} />
+                <span>Meta</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSetupTab('ai'); setSetupMsg(''); }}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: 10,
+                  border: setupTab === 'ai' ? '1px solid rgba(232,197,104,0.5)' : '1px solid rgba(255,255,255,0.08)',
+                  background: setupTab === 'ai' ? 'rgba(232,197,104,0.16)' : 'rgba(255,255,255,0.03)',
+                  color: setupTab === 'ai' ? '#f6dc93' : '#94a3b8',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {L('Saika AI & Staff', 'Saika AI ও স্টাফ')}
+              </button>
             </div>
 
             {setupTab === 'telegram' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ padding: 12, borderRadius: 10, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.25)', fontSize: 12, color: '#bae6fd', lineHeight: 1.5 }}>
-                  Telegram-এ <strong>@BotFather</strong>-এ গিয়ে <code>/newbot</code> দিয়ে পাওয়া <strong>Bot Token</strong> নিচে বসিয়ে ক্লিক করলেই অটো Webhook কানেক্ট হয়ে যাবে।
+                  {L(
+                    'Open @BotFather in Telegram, run /newbot to get your Bot Token, paste it below, and click Connect — the webhook registers automatically.',
+                    'Telegram-এ @BotFather-এ গিয়ে /newbot দিয়ে পাওয়া Bot Token নিচে বসিয়ে ক্লিক করলেই অটো Webhook কানেক্ট হয়ে যাবে।'
+                  )}
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>Telegram Bot Token</label>
@@ -1324,10 +1493,10 @@ export function OmnichannelInboxAdmin() {
                 </div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#e2e8f0', cursor: 'pointer' }}>
                   <input type="checkbox" checked={config.telegram.aiAutoReply !== false} onChange={(e) => setConfig({ ...config, telegram: { ...config.telegram, aiAutoReply: e.target.checked } })} />
-                  <span>Telegram-এ Saika AI Auto-Reply চালু রাখুন</span>
+                  <span>{L('Enable Saika AI Auto-Reply on Telegram', 'Telegram-এ Saika AI Auto-Reply চালু রাখুন')}</span>
                 </label>
                 <button type="button" disabled={setupBusy} onClick={handleTelegramConnect} style={{ padding: '10px 14px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #0ea5e9, #0284c7)', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>
-                  {setupBusy ? 'কানেক্ট হচ্ছে…' : '✈️ Connect & Auto-Set Telegram Webhook'}
+                  {setupBusy ? L('Connecting…', 'কানেক্ট হচ্ছে…') : L('Connect & Auto-Set Telegram Webhook', 'Telegram কানেক্ট ও অটো Webhook সেট করুন')}
                 </button>
               </div>
             )}
@@ -1337,7 +1506,7 @@ export function OmnichannelInboxAdmin() {
                 {webhooks && (
                   <div style={{ padding: 12, borderRadius: 11, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.09)', display: 'flex', flexDirection: 'column', gap: 7, fontSize: 11.5 }}>
                     <div>
-                      <span style={{ color: '#94a3b8' }}>Meta Callback URL (Webhook): </span>
+                      <span style={{ color: '#94a3b8' }}>{L('Meta Callback URL (Webhook): ', 'Meta Callback URL (Webhook): ')}</span>
                       <code style={{ color: '#6ee7b7' }}>{webhooks.metaUrl}</code>
                     </div>
                     <div>
@@ -1347,7 +1516,7 @@ export function OmnichannelInboxAdmin() {
                   </div>
                 )}
                 <div>
-                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>Facebook Page Permanent Access Token (System User)</label>
+                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>{L('Facebook Page Permanent Access Token (System User)', 'Facebook Page Permanent Access Token (System User)')}</label>
                   <input
                     type="password"
                     value={config.messenger.pageAccessToken || ''}
@@ -1358,7 +1527,7 @@ export function OmnichannelInboxAdmin() {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>Meta App Secret (Optional HMAC)</label>
+                    <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>{L('Meta App Secret (Optional HMAC)', 'Meta App Secret (ঐচ্ছিক HMAC)')}</label>
                     <input
                       type="password"
                       value={config.messenger.appSecret || ''}
@@ -1368,12 +1537,12 @@ export function OmnichannelInboxAdmin() {
                     />
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>Instagram Token (আলাদা হলে দিন)</label>
+                    <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>{L('Instagram Token (if separate)', 'Instagram Token (আলাদা হলে দিন)')}</label>
                     <input
                       type="password"
                       value={config.instagram.accessToken || ''}
                       onChange={(e) => setConfig({ ...config, instagram: { ...config.instagram, accessToken: e.target.value } })}
-                      placeholder="ফাঁকা রাখলে FB Page Token ব্যবহার হবে"
+                      placeholder={L('Leave blank to reuse Page Token', 'ফাঁকা রাখলে FB Page Token ব্যবহার হবে')}
                       style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12 }}
                     />
                   </div>
@@ -1381,19 +1550,19 @@ export function OmnichannelInboxAdmin() {
                 <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
                     <input type="checkbox" checked={config.messenger.aiAutoReply !== false} onChange={(e) => setConfig({ ...config, messenger: { ...config.messenger, aiAutoReply: e.target.checked } })} />
-                    <span>FB Messenger AI Auto-Reply</span>
+                    <span>{L('Messenger AI Auto-Reply', 'Messenger AI Auto-Reply')}</span>
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
                     <input type="checkbox" checked={config.instagram.aiAutoReply !== false} onChange={(e) => setConfig({ ...config, instagram: { ...config.instagram, aiAutoReply: e.target.checked } })} />
-                    <span>Instagram DM AI Auto-Reply</span>
+                    <span>{L('Instagram DM AI Auto-Reply', 'Instagram DM AI Auto-Reply')}</span>
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
                     <input type="checkbox" checked={Boolean(config.messenger.commentAutoDm)} onChange={(e) => setConfig({ ...config, messenger: { ...config.messenger, commentAutoDm: e.target.checked } })} />
-                    <span>FB Comment Auto-Reply</span>
+                    <span>{L('Facebook Comment Auto-Reply', 'Facebook কমেন্ট অটো-রিপ্লাই')}</span>
                   </label>
                 </div>
                 <button type="button" disabled={setupBusy} onClick={handleMetaTest} style={{ padding: '10px 14px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #3b82f6, #2563eb)', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>
-                  {setupBusy ? 'চেক হচ্ছে…' : '📘 সেভ ও Meta Token Health Check করুন'}
+                  {setupBusy ? L('Checking…', 'চেক হচ্ছে…') : L('Save & Verify Meta Token Health', 'সেভ ও Meta Token Health Check করুন')}
                 </button>
               </div>
             )}
@@ -1402,20 +1571,20 @@ export function OmnichannelInboxAdmin() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#e2e8f0', cursor: 'pointer' }}>
                   <input type="checkbox" checked={config.autoPauseAiOnStaffReply !== false} onChange={(e) => setConfig({ ...config, autoPauseAiOnStaffReply: e.target.checked })} />
-                  <span>স্টাফ নিজে রিপ্লাই দিলেই ওই চ্যাটে Saika AI অটো পজ হয়ে যাবে (Recommended)</span>
+                  <span>{L('Automatically pause Saika AI in a chat when staff replies (Recommended)', 'স্টাফ নিজে রিপ্লাই দিলেই ওই চ্যাটে Saika AI অটো পজ হয়ে যাবে (Recommended)')}</span>
                 </label>
                 <div>
-                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>অতিরিক্ত Saika AI নির্দেশনা (সকল মেসেজ চ্যানেলের জন্য)</label>
+                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>{L('Extra Saika AI Instructions (All Message Channels)', 'অতিরিক্ত Saika AI নির্দেশনা (সকল মেসেজ চ্যানেলের জন্য)')}</label>
                   <textarea
                     rows={4}
                     value={config.aiSystemPromptExtra || ''}
                     onChange={(e) => setConfig({ ...config, aiSystemPromptExtra: e.target.value })}
-                    placeholder="যেমন: কোনো কাস্টমার ডিসকাউন্ট চাইলে WELCOME5 কুপন কোড শেয়ার করবে…"
+                    placeholder={L('e.g. Share promo code WELCOME5 if a customer asks for a discount…', 'যেমন: কোনো কাস্টমার ডিসকাউন্ট চাইলে WELCOME5 কুপন কোড শেয়ার করবে…')}
                     style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12 }}
                   />
                 </div>
                 <button type="button" disabled={setupBusy} onClick={handleSaveConfig} style={{ padding: '10px 14px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #f6dc93, #d4af37)', color: '#090b12', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>
-                  {setupBusy ? 'সেভ হচ্ছে…' : '💾 AI ও স্টাফ সেটিংস সেভ করুন'}
+                  {setupBusy ? L('Saving…', 'সেভ হচ্ছে…') : L('Save AI & Staff Settings', 'AI ও স্টাফ সেটিংস সেভ করুন')}
                 </button>
               </div>
             )}
@@ -1436,8 +1605,8 @@ export function OmnichannelInboxAdmin() {
           style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(6px)', zIndex: 99990, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
         >
           <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 460, borderRadius: 18, background: '#10121d', border: '1px solid rgba(56,189,248,0.35)', padding: 20 }}>
-            <h3 style={{ margin: '0 0 6px', fontSize: 15.5, fontWeight: 800, color: '#fff' }}>🧪 লাইভ চ্যানেল সিমুলেটর (FB / IG / Telegram)</h3>
-            <p style={{ margin: '0 0 14px', fontSize: 12, color: '#94a3b8' }}>কোনো Token ছাড়াই এখনই ইনকামিং মেসেজ, Saika AI Auto-Reply এবং Staff Takeover টেস্ট করে দেখুন!</p>
+            <h3 style={{ margin: '0 0 6px', fontSize: 15.5, fontWeight: 800, color: '#fff' }}>{L('Live Channel Test Simulator', 'লাইভ চ্যানেল টেস্ট সিমুলেটর')}</h3>
+            <p style={{ margin: '0 0 14px', fontSize: 12, color: '#94a3b8' }}>{L('Test incoming Messenger, Instagram, or Telegram messages, Saika AI Auto-Reply, and Staff Takeover without needing any token first.', 'কোনো Token ছাড়াই এখনই Messenger, Instagram বা Telegram-এর ইনকামিং মেসেজ, Saika AI Auto-Reply এবং Staff Takeover টেস্ট করে দেখুন!')}</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                 {(['messenger', 'instagram', 'telegram'] as const).map((ch) => (
@@ -1448,24 +1617,29 @@ export function OmnichannelInboxAdmin() {
                     style={{
                       padding: '8px 6px',
                       borderRadius: 9,
-                      border: simChannel === ch ? `1px solid ${CHANNEL_META[ch].color}` : '1px solid rgba(255,255,255,0.1)',
+                      border: simChannel === ch ? `1px solid ${CHANNEL_META[ch].border}` : '1px solid rgba(255,255,255,0.1)',
                       background: simChannel === ch ? CHANNEL_META[ch].bg : 'rgba(255,255,255,0.03)',
-                      color: simChannel === ch ? CHANNEL_META[ch].color : '#94a3b8',
+                      color: simChannel === ch ? '#fff' : '#94a3b8',
                       fontSize: 11.5,
                       fontWeight: 700,
                       cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
                     }}
                   >
-                    {CHANNEL_META[ch].label}
+                    <ChannelLogo channel={ch} size={16} />
+                    <span>{CHANNEL_META[ch].label}</span>
                   </button>
                 ))}
               </div>
-              <input type="text" value={simName} onChange={(e) => setSimName(e.target.value)} placeholder="কাস্টমারের নাম" style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5 }} />
-              <textarea rows={3} value={simText} onChange={(e) => setSimText(e.target.value)} placeholder="কাস্টমারের মেসেজ লিখুন…" style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5, resize: 'none' }} />
+              <input type="text" value={simName} onChange={(e) => setSimName(e.target.value)} placeholder={L('Customer Name', 'কাস্টমারের নাম')} style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5 }} />
+              <textarea rows={3} value={simText} onChange={(e) => setSimText(e.target.value)} placeholder={L('Type simulated customer message…', 'কাস্টমারের মেসেজ লিখুন…')} style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5, resize: 'none' }} />
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                <button type="button" onClick={() => setShowSimModal(false)} style={{ padding: '8px 14px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: 'transparent', color: '#cbd5e1', fontSize: 12, cursor: 'pointer' }}>বাতিল</button>
+                <button type="button" onClick={() => setShowSimModal(false)} style={{ padding: '8px 14px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: 'transparent', color: '#cbd5e1', fontSize: 12, cursor: 'pointer' }}>{L('Cancel', 'বাতিল')}</button>
                 <button type="button" disabled={simBusy} onClick={handleRunSimulation} style={{ padding: '8px 16px', borderRadius: 9, border: 'none', background: 'linear-gradient(135deg, #0ea5e9, #2563eb)', color: '#fff', fontWeight: 800, fontSize: 12.5, cursor: 'pointer' }}>
-                  {simBusy ? 'পাঠানো হচ্ছে…' : '🚀 টেস্ট মেসেজ পাঠান'}
+                  {simBusy ? L('Sending…', 'পাঠানো হচ্ছে…') : L('Send Test Message', 'টেস্ট মেসেজ পাঠান')}
                 </button>
               </div>
             </div>
