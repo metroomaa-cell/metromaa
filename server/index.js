@@ -30,6 +30,7 @@ import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, 
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js';
 import { registerOmnichannelRoutes } from './omnichannel_engine.js';
+import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 initStorageProtection();
@@ -4915,6 +4916,7 @@ registerOmnichannelRoutes(app, {
   buildStorefrontTrainingPromptBlock: () => buildStorefrontTrainingPromptBlock(),
   isFakeBDPhone: (p) => isFakeBDPhone(p),
   evaluateAdvancePolicy: (args) => evaluateAdvancePolicy(args),
+  fraudCheck: (phone, customCfg, opts) => fraudCheck(phone, customCfg, opts),
   pauseWaAiForChat: (jid, phone, reason) => pauseAiForChat(jid, phone, reason),
   resumeWaAiForChat: (jid, phone) => resumeAiForChat(jid, phone),
   isWaAiPausedForChat: (jid, phone) => isAiPausedForChat(jid, phone),
@@ -10929,12 +10931,13 @@ STRICT RULES:
                   if (chosenProd) {
                     const qty = Math.max(1, Math.min(10, parseInt(co.qty, 10) || 1));
                     const unitPrice = Number(chosenProd.salePrice || chosenProd.price || 0);
-                    const addrClean = String(co.address || '');
-                    const isDhaka = String(co.area || '').toLowerCase().includes('inside')
-                      || (addrClean.toLowerCase().includes('dhaka') && !/narayanganj|gazipur|savar|tongi|keraniganj|dhamrai/i.test(addrClean))
-                      || (addrClean.includes('ঢাকা') && !/নারায়ণগঞ্জ|গাজীপুর|সাভার|টঙ্গী|কেরানীগঞ্জ|ধামরাই/.test(addrClean));
-                    const area = isDhaka ? 'inside' : 'outside';
-                    const delivery = isDhaka ? insideDhakaFee : outsideDhakaFee;
+                    const addrClean = String(co.address || '').trim();
+                    const geoPreview = normalizeBDAddress(addrClean, co.area);
+                    if (!geoPreview.isAddressComplete) {
+                      aiReplyText = preferEnglish ? geoPreview.missingAddressReasonEn : geoPreview.missingAddressReasonBn;
+                    } else {
+                    const area = geoPreview.area;
+                    const delivery = area === 'inside' ? insideDhakaFee : outsideDhakaFee;
                     const itemsTotal = unitPrice * qty;
                     const total = itemsTotal + delivery;
 
@@ -10978,17 +10981,28 @@ STRICT RULES:
                     if (fraudBlockedMsg) {
                       aiReplyText = fraudBlockedMsg;
                     } else {
-                      let advPolicy = { required: false, advanceAmount: 0 };
-                      try {
-                        advPolicy = await evaluateAdvancePolicy({ phone: cleanCoPhone, area, deliveryFee: delivery, total, settings });
-                      } catch (_) {}
+                      const ver = await verifyChatOrderWithFraudAndGeo({
+                        phone: cleanCoPhone,
+                        address: addrClean,
+                        hintedArea: co.area,
+                        total,
+                        deliveryFee: delivery,
+                        settings,
+                        integrations: getIntegrations() || {},
+                        fraudCheck,
+                        evaluateAdvancePolicy,
+                      });
+                      const advPolicy = ver.advPolicy || { required: false, advanceAmount: 0 };
+                      const finalStatus = ver.status || 'pending';
+                      const finalPayment = ver.payment || 'cash_on_delivery';
+                      const finalGeo = ver.geo || geoPreview;
                       const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
                       const nowIso = new Date().toISOString();
                       const newOrder = addOrder({
                         id: newOrderId,
                         createdAt: nowIso,
-                        status: advPolicy?.required ? 'awaiting_advance' : 'pending',
-                        payment: advPolicy?.required ? 'advance_required' : 'cash_on_delivery',
+                        status: finalStatus,
+                        payment: finalPayment,
                         source: 'website_ai_chat',
                         landing: activeLanding?.slug || '',
                         deviceId: visitorId || session.visitorId || '',
@@ -10996,11 +11010,13 @@ STRICT RULES:
                         customer: {
                           name: String(co.name || session.visitorName || 'Customer').trim(),
                           phone: cleanCoPhone,
-                          address: String(co.address).trim(),
-                          area,
-                          district: isDhaka ? 'Dhaka' : '',
+                          address: finalGeo.normalizedAddress || addrClean,
+                          rawAddress: addrClean,
+                          area: finalGeo.area,
+                          district: finalGeo.district || (finalGeo.area === 'inside' ? 'Dhaka' : ''),
+                          thana: finalGeo.thana || '',
                           ip: clientIp,
-                          note: 'Created via Storefront Saika AI Live Chat'
+                          note: `Created via Storefront Saika AI Live Chat · ${ver.verificationRecord?.reasonBn || ''}`
                         },
                         items: [{
                           id: chosenProd.id,
@@ -11016,26 +11032,37 @@ STRICT RULES:
                         total,
                         advanceRequired: Boolean(advPolicy?.required),
                         advanceAmount: Number(advPolicy?.advanceAmount || 0),
-                        history: [{ status: advPolicy?.required ? 'awaiting_advance' : 'pending', at: nowIso, by: 'Saika AI Chat' }]
+                        saikaVerification: ver.verificationRecord,
+                        history: [{ status: finalStatus, at: nowIso, by: finalStatus === 'confirmed' ? 'Saika AI Auto-Approved (Web Chat)' : 'Saika AI Chat', note: ver.verificationRecord?.reasonBn || '' }]
                       });
                       orderCreatedCard = formatTrackableOrderSummary(newOrder);
                       session.visitorPhone = cleanCoPhone;
                       session.visitorName = String(co.name || session.visitorName || 'Customer').trim();
-                      aiReplyText = preferEnglish
-                        ? `✅ Thank you ${session.visitorName}! Your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total} incl. delivery) is confirmed.`
-                        : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${chosenProd.name} ×${qty}, ডেলিভারিসহ মোট ৳${total}) কনফার্ম হয়েছে।`;
+                      const isAutoApproved = finalStatus === 'confirmed';
+                      aiReplyText = advPolicy?.required
+                        ? (preferEnglish
+                          ? `⚠️ Thank you ${session.visitorName}! Your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total}) has been placed. An advance of ৳${advPolicy.advanceAmount} is required to confirm dispatch.`
+                          : `⚠️ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${chosenProd.name} ×${qty}, মোট ৳${total}) গ্রহণ করা হয়েছে। কনফার্ম করতে ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।`)
+                        : isAutoApproved
+                        ? (preferEnglish
+                          ? `✅ Thank you ${session.visitorName}! Your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total} incl. delivery) is verified & confirmed!`
+                          : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${chosenProd.name} ×${qty}, ডেলিভারিসহ মোট ৳${total}) যাচাই ও কনফার্ম (Approved) হয়েছে।`)
+                        : (preferEnglish
+                          ? `✅ Thank you ${session.visitorName}! We received your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total} COD). Our team will verify and confirm shortly!`
+                          : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${chosenProd.name} ×${qty}, ডেলিভারিসহ মোট ৳${total}) গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।`);
                       try {
                         addStaffNotification({
-                          type: 'new_order',
+                          type: ver.isHighRisk ? 'fraud_alert' : 'new_order',
                           toUsername: 'all',
                           fromUsername: 'ai-agent',
                           fromName: 'Saika AI Chat',
                           phone: cleanCoPhone,
                           customerName: session.visitorName,
                           orderId: newOrderId,
-                          message: `🛍️ ওয়েবসাইট AI চ্যাট থেকে নতুন অর্ডার #${newOrderId} (${chosenProd.name} x${qty}, ৳${total})`
+                          message: `${isAutoApproved ? '✅ [Auto-Approved]' : (ver.isHighRisk ? '🔴 [High-Risk Hold]' : '🛍️ [Pending Review]')} ওয়েবসাইট AI চ্যাট #${newOrderId} (${chosenProd.name} x${qty}, ৳${total}) · ${ver.verificationRecord?.reasonBn || ''}`
                         });
                       } catch (_) {}
+                    }
                     }
                   }
                 } else if (/অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?কনফার্ম\s*(?:হয়েছে|করা\s*হয়েছে)|order\s+(?:is\s+|has\s+been\s+)?confirmed/i.test(aiReplyText)) {
@@ -13540,8 +13567,26 @@ async function runAiVoiceBrain(session, userMessage) {
     };
   }
 
+  // Pre-call Live Courier Fraud & BD Address Normalization Intelligence for Direct Website/Landing Orders!
+  let voiceFraudCtx = '';
+  let voiceGeoCtx = '';
+  if (session.targetOrder) {
+    const tPhone = cleanBDPhone(session.targetOrder.customer?.phone || '');
+    const tGeo = normalizeBDAddress(session.targetOrder.customer?.address || '', session.targetOrder.customer?.area || '');
+    voiceGeoCtx = `BD Geo Audit: District="${tGeo.district || 'Unknown'}", Thana="${tGeo.thana || 'Unknown'}", DeliveryZone="${tGeo.area}", AddressComplete=${tGeo.isAddressComplete}${tGeo.corrected ? ` (Auto-fixed: ${tGeo.corrections.join('; ')})` : ''}.`;
+    try {
+      const cp = tPhone ? getCourierProfile(tPhone) : null;
+      if (cp && (cp.totalParcels > 0 || cp.deliveredParcels > 0)) {
+        const rate = cp.totalParcels > 0 ? Math.round((cp.deliveredParcels / cp.totalParcels) * 100) : 0;
+        voiceFraudCtx = `Live Courier Fraud History: ${cp.deliveredParcels}/${cp.totalParcels} Delivered (${rate}% success, ${cp.cancelledParcels || 0} returned/cancelled). ${rate < 60 && cp.totalParcels >= 2 ? 'WARNING: HIGH RETURN RISK — verify full address & serious intent strictly before confirming; if unsure, hold instead of confirming!' : 'Trusted courier track record.'}`;
+      } else {
+        voiceFraudCtx = 'Live Courier Fraud History: New phone number (0 prior courier parcels) — verify full address & customer intent clearly before confirming.';
+      }
+    } catch (_) {}
+  }
+
   const orderCtx = session.targetOrder
-    ? `Order ID: ${session.targetOrder.id}, Status: ${session.targetOrder.status}, Customer: ${session.targetOrder.customer?.name}, Phone: ${session.targetOrder.customer?.phone}, Address: ${session.targetOrder.customer?.address}, Total: ${session.targetOrder.total} BDT, Items: ${(session.targetOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}`
+    ? `Order ID: ${session.targetOrder.id}, Status: ${session.targetOrder.status}, Customer: ${session.targetOrder.customer?.name}, Phone: ${session.targetOrder.customer?.phone}, Address: ${session.targetOrder.customer?.address}, Total: ${session.targetOrder.total} BDT, Items: ${(session.targetOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}\n${voiceGeoCtx}\n${voiceFraudCtx}`
     : 'No active order linked yet.';
 
   const sysPrompt = `You are a warm, polite, natural-sounding automated Bangladeshi voice assistant calling on behalf of "${storeName}". Never claim to be a human.

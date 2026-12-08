@@ -1635,6 +1635,53 @@ export function OmnichannelInboxAdmin() {
                     style={{ width: 120, padding: '7px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5 }}
                   />
                 </div>
+
+                {/* Saika Smart Fraud-Checked Auto-Approval (Chat/Message Orders Only!) */}
+                <div style={{ padding: 12, borderRadius: 11, background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(52,211,153,0.28)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: '#6ee7b7' }}>
+                    {L('Saika Fraud-Checked Auto-Approval (Chat Orders Only + BD 64-District Geo Fix)', 'Saika ফ্রড-চেকড অটো অর্ডার অ্যাপ্রুভাল (শুধু মেসেজ অর্ডার + ৬৪ জেলা অটো ঠিকানা ফিক্স)')}
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#e2e8f0', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={config.autoApprove?.enabled !== false}
+                      onChange={(e) => setConfig({ ...config, autoApprove: { ...(config.autoApprove || {}), enabled: e.target.checked } })}
+                    />
+                    <span>{L('Auto-Approve verified chat orders when courier success rate & BD address pass', 'কুরিয়ার ফ্রড-চেক ও ঠিকানা ঠিক থাকলে মেসেজ অর্ডার অটো Approved (Confirmed) হবে')}</span>
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 3 }}>{L('Min Courier Success (%)', 'ন্যূনতম কুরিয়ার সাকসেস (%)')}</label>
+                      <input
+                        type="number"
+                        min={50}
+                        max={100}
+                        value={config.autoApprove?.minCourierSuccessRate ?? 80}
+                        onChange={(e) => setConfig({ ...config, autoApprove: { ...(config.autoApprove || {}), minCourierSuccessRate: Math.max(0, Math.min(100, Number(e.target.value) || 80)) } })}
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '7px 9px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12 }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 3 }}>{L('Max Auto-Approve Bill (৳)', 'সর্বোচ্চ অটো-অ্যাপ্রুভ বিল (৳)')}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100000}
+                        value={config.autoApprove?.maxAutoApproveTotal ?? 3000}
+                        onChange={(e) => setConfig({ ...config, autoApprove: { ...(config.autoApprove || {}), maxAutoApproveTotal: Math.max(0, Number(e.target.value) || 0) } })}
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '7px 9px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12 }}
+                      />
+                    </div>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: '#cbd5e1', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(config.autoApprove?.allowNewCustomerAutoApprove)}
+                      onChange={(e) => setConfig({ ...config, autoApprove: { ...(config.autoApprove || {}), allowNewCustomerAutoApprove: e.target.checked } })}
+                    />
+                    <span>{L('Also auto-approve brand-new numbers (0 courier history) — leave OFF for safest review', 'একদম নতুন নম্বরও (০ কুরিয়ার হিস্ট্রি) অটো অ্যাপ্রুভ করবে — নিরাপদ রাখতে বন্ধ রাখুন')}</span>
+                  </label>
+                </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>{L('Extra Saika AI Instructions (All Message Channels)', 'অতিরিক্ত Saika AI নির্দেশনা (সকল মেসেজ চ্যানেলের জন্য)')}</label>
                   <textarea

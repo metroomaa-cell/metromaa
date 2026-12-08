@@ -6,6 +6,7 @@ import {
   addOrder,
   addStaffNotification,
   autoAssignOnlineStaff,
+  getCourierProfile,
   getIntegrations,
   getOrders,
   getSettings,
@@ -14,6 +15,7 @@ import {
 } from './store.js';
 import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { getActiveVisionCatalog } from './whatsapp_vision_bot.js';
+import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dir, 'data');
@@ -683,15 +685,18 @@ Return STRICT JSON ONLY:
         recordTurn(chatKey, 'assistant', confirmAddress);
         return true;
       }
+      // Auto-fix & verify Bangladesh 64-district address (handles Bengali, Banglish & typos!)
+      const waGeo = normalizeBDAddress(d.address, d.deliveryArea);
+      if (!waGeo.isAddressComplete) {
+        await simulateHumanTypingAndSend(remoteJid, waGeo.missingAddressReasonBn);
+        recordTurn(chatKey, 'assistant', waGeo.missingAddressReasonBn);
+        return true;
+      }
       const areaSignals = [...userDisplayText.matchAll(/ঢাকার\s*(ভিতরে|ভেতরে|মধ্যে|বাইরে)|\b(inside|within|outside)\s+dhaka\b/gi)];
       const lastAreaSignal = areaSignals[areaSignals.length - 1]?.[0] || '';
-      const addrStr = String(d.address || '');
-      const inferredDhaka = (addrStr.includes('ঢাকা') && !/নারায়ণগঞ্জ|গাজীপুর|সাভার|টঙ্গী|কেরানীগঞ্জ|ধামরাই/.test(addrStr))
-        || (addrStr.toLowerCase().includes('dhaka') && !/narayanganj|gazipur|savar|tongi|keraniganj|dhamrai/i.test(addrStr));
-      const inferredOutside = /নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|কুমিল্লা|গাজীপুর|সাভার|টঙ্গী|বগুড়া|যশোর|নরসিংদী|ফরিদপুর|টাঙ্গাইল|কক্সবাজার|narayanganj|chittagong|chattogram|sylhet|rajshahi|khulna|barisal|rangpur|mymensingh|comilla|gazipur|savar|tongi|bogra|jessore|cox/i.test(addrStr);
       const explicitArea = lastAreaSignal
         ? (/বাইরে|outside/i.test(lastAreaSignal) ? 'outside_dhaka' : 'inside_dhaka')
-        : (inferredDhaka ? 'inside_dhaka' : (inferredOutside ? 'outside_dhaka' : (d.deliveryArea === 'inside_dhaka' || d.deliveryArea === 'outside_dhaka' ? d.deliveryArea : '')));
+        : (waGeo.district ? (waGeo.area === 'inside' ? 'inside_dhaka' : 'outside_dhaka') : (d.deliveryArea === 'inside_dhaka' || d.deliveryArea === 'outside_dhaka' ? d.deliveryArea : ''));
       if (!explicitArea) {
         const areaReply = 'ডেলিভারি চার্জ ঠিক রাখতে নিশ্চিত করবেন—আপনার ঠিকানাটি ঢাকার ভেতরে, নাকি ঢাকার বাইরে?';
         await simulateHumanTypingAndSend(remoteJid, areaReply);
@@ -804,14 +809,28 @@ Return STRICT JSON ONLY:
           }
         }
 
+        const waVer = await verifyChatOrderWithFraudAndGeo({
+          phone: validPhone,
+          address: String(d.address).trim(),
+          hintedArea: explicitArea,
+          total,
+          deliveryFee,
+          settings,
+          integrations: ig,
+          fraudCheck: async (ph) => getCourierProfile(ph),
+        });
+        const waStatus = waVer.status || 'pending';
         const assignedStaff = autoAssignOnlineStaff('whatsapp_ai');
         const created = addOrder({
           customer: {
             name: String(d.name).trim(),
             phone: validPhone,
-            address: String(d.address).trim(),
+            address: waGeo.normalizedAddress || String(d.address).trim(),
+            rawAddress: String(d.address).trim(),
             area: isDhaka ? 'inside' : 'outside',
-            note: 'Created via WhatsApp Smart AI',
+            district: waGeo.district || (isDhaka ? 'Dhaka' : ''),
+            thana: waGeo.thana || '',
+            note: `Created via WhatsApp Smart AI · ${waVer.verificationRecord?.reasonBn || ''}`,
           },
           items: [
             {
@@ -827,14 +846,17 @@ Return STRICT JSON ONLY:
           discount: 0,
           total,
           payment: 'cash_on_delivery',
-          status: 'pending',
+          status: waStatus,
           source: 'whatsapp_ai',
+          saikaVerification: waVer.verificationRecord,
           assignedTo: assignedStaff?.username || '',
         });
 
         const displayProduct = selectedVariation ? `${matchedProduct.name} (${selectedVariation.name})` : matchedProduct.name;
-        const stockNote = stock === null ? 'স্টক আমাদের টিম নিশ্চিত করবে।' : '';
-        const orderConfirmReply = `ধন্যবাদ ${d.name}! আপনার অর্ডারের অনুরোধটি গ্রহণ করা হয়েছে।\n\n🆔 অর্ডার আইডি: #${created.id}\n📦 পণ্য: ${displayProduct} x${qty}\n💰 মোট বিল: ৳${total} (ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${d.address}\n\nঅর্ডারটি এখনো Pending আছে। ${stockNote} আমাদের টিম তথ্য যাচাই করে ফোনে নিশ্চিত করবে।`;
+        const statusLine = waStatus === 'confirmed'
+          ? '✅ আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে!'
+          : 'অর্ডারটি গ্রহণ করা হয়েছে — আমাদের টিম দ্রুত যাচাই করে নিশ্চিত করবে।';
+        const orderConfirmReply = `ধন্যবাদ ${d.name}! ${statusLine}\n\n🆔 অর্ডার আইডি: #${created.id}\n📦 পণ্য: ${displayProduct} x${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${waGeo.normalizedAddress || d.address}`;
         await simulateHumanTypingAndSend(remoteJid, orderConfirmReply);
         recordTurn(chatKey, 'assistant', orderConfirmReply);
         return true;

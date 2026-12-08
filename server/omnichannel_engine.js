@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
+import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
 
 const DEFAULT_QUICK_REPLIES = [
   { id: 'qr_price', shortcut: '/price', label: 'দাম ও অফার', text: 'আসসালামু আলাইকুম! আমাদের বর্তমান অফার প্রাইস ও বিস্তারিত নিচে দিচ্ছি। অর্ডার করতে আপনার নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা দিন।' },
@@ -34,6 +35,7 @@ export function registerOmnichannelRoutes(app, deps) {
     buildStorefrontTrainingPromptBlock,
     isFakeBDPhone,
     evaluateAdvancePolicy,
+    fraudCheck,
     pauseWaAiForChat,
     resumeWaAiForChat,
     isWaAiPausedForChat,
@@ -365,6 +367,7 @@ export function registerOmnichannelRoutes(app, deps) {
       web_chat: {
         aiAutoReply: raw.web_chat?.aiAutoReply !== false,
       },
+      autoApprove: getAutoApproveConfig({ omnichannel: raw }),
     };
   }
 
@@ -379,6 +382,7 @@ export function registerOmnichannelRoutes(app, deps) {
       instagram: { ...cur.instagram, ...(patch.instagram || {}) },
       whatsapp: { ...cur.whatsapp, ...(patch.whatsapp || {}) },
       web_chat: { ...cur.web_chat, ...(patch.web_chat || {}) },
+      autoApprove: { ...cur.autoApprove, ...(patch.autoApprove || {}) },
     };
     saveIntegrations({ ...ig, omnichannel: next });
     return next;
@@ -827,100 +831,135 @@ or when creating an order:
             discussedProduct = chosenProd;
             const qty = Math.max(1, Math.min(10, parseInt(co.qty, 10) || 1));
             const unitPrice = Number(chosenProd.salePrice || chosenProd.price || 0);
-            const isDhaka = String(co.area || '').toLowerCase().includes('inside')
-              || (String(cleanAddr).toLowerCase().includes('dhaka') && !/narayanganj|gazipur|savar|tongi|keraniganj|dhamrai/i.test(cleanAddr))
-              || (cleanAddr.includes('ঢাকা') && !/নারায়ণগঞ্জ|গাজীপুর|সাভার|টঙ্গী|কেরানীগঞ্জ|ধামরাই/.test(cleanAddr));
-            const area = isDhaka ? 'inside' : 'outside';
-            const delivery = isDhaka ? delIn : delOut;
-            const itemsTotal = unitPrice * qty;
-            const total = itemsTotal + delivery;
 
-            // Fraud Detector guard (phone + same-product cooldown)
-            const fd = settings.fraudDetector || {};
-            let fraudBlockedMsg = '';
-            if (fd.enabled !== false) {
-              const nowMs = Date.now();
-              const cooldownMs = (Number(fd.cooldownHours) || 24) * 3600 * 1000;
-              const dayMs = 24 * 3600 * 1000;
-              const maxPerDay = Number(fd.maxOrdersPerDay) || 1;
-              const maxSameProd = Number(fd.sameProductLimit) || 1;
-              const recent = allOrders.filter((o) => {
-                if (['cancelled', 'incomplete', 'awaiting_advance'].includes(o.status)) return false;
-                const t = new Date(o.createdAt).getTime();
-                return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs) && cleanBDPhone(o.customer?.phone) === cleanCoPhone;
-              });
-              const dayCount = recent.filter((o) => (nowMs - new Date(o.createdAt).getTime()) < dayMs).length;
-              const sameCount = recent.filter((o) => (o.items || []).some((it) => String(it.id) === String(chosenProd.id))).length;
-              const existingRef = recent[0]?.id ? ` (আগের অর্ডার: #${recent[0].id})` : '';
-              if (sameCount >= maxSameProd) {
-                fraudBlockedMsg = `${fd.sameProductNoticeBn || 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।'}${existingRef}`;
-              } else if (dayCount >= maxPerDay) {
-                fraudBlockedMsg = `${fd.maxOrdersNoticeBn || 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।'}${existingRef}`;
-              }
-            }
-
-            if (fraudBlockedMsg) {
+            // Step A: BD 64-District & 500+ Thana Auto-Fix + Completeness Verification
+            const geoPreview = normalizeBDAddress(cleanAddr, co.area);
+            if (!geoPreview.isAddressComplete) {
               orderAttemptBlocked = true;
               replyImageUrl = '';
-              replyText = fraudBlockedMsg;
+              replyText = preferEnglish ? geoPreview.missingAddressReasonEn : geoPreview.missingAddressReasonBn;
             } else {
-              let advPolicy = { required: false, advanceAmount: 0 };
-              if (typeof evaluateAdvancePolicy === 'function') {
-                try {
-                  advPolicy = await evaluateAdvancePolicy({ phone: cleanCoPhone, area, deliveryFee: delivery, total, settings });
-                } catch (_) {}
+              const area = geoPreview.area;
+              const delivery = area === 'inside' ? delIn : delOut;
+              const itemsTotal = unitPrice * qty;
+              const total = itemsTotal + delivery;
+
+              // Step B: Fraud Detector guard (phone + same-product cooldown)
+              const fd = settings.fraudDetector || {};
+              let fraudBlockedMsg = '';
+              if (fd.enabled !== false) {
+                const nowMs = Date.now();
+                const cooldownMs = (Number(fd.cooldownHours) || 24) * 3600 * 1000;
+                const dayMs = 24 * 3600 * 1000;
+                const maxPerDay = Number(fd.maxOrdersPerDay) || 1;
+                const maxSameProd = Number(fd.sameProductLimit) || 1;
+                const recent = allOrders.filter((o) => {
+                  if (['cancelled', 'incomplete', 'awaiting_advance'].includes(o.status)) return false;
+                  const t = new Date(o.createdAt).getTime();
+                  return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs) && cleanBDPhone(o.customer?.phone) === cleanCoPhone;
+                });
+                const dayCount = recent.filter((o) => (nowMs - new Date(o.createdAt).getTime()) < dayMs).length;
+                const sameCount = recent.filter((o) => (o.items || []).some((it) => String(it.id) === String(chosenProd.id))).length;
+                const existingRef = recent[0]?.id ? ` (আগের অর্ডার: #${recent[0].id})` : '';
+                if (sameCount >= maxSameProd) {
+                  fraudBlockedMsg = `${fd.sameProductNoticeBn || 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।'}${existingRef}`;
+                } else if (dayCount >= maxPerDay) {
+                  fraudBlockedMsg = `${fd.maxOrdersNoticeBn || 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।'}${existingRef}`;
+                }
               }
-              const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
-              const nowIso = new Date().toISOString();
-              createdOrder = addOrder({
-                id: newOrderId,
-                createdAt: nowIso,
-                status: advPolicy?.required ? 'awaiting_advance' : 'pending',
-                payment: advPolicy?.required ? 'advance_required' : 'cash_on_delivery',
-                source: `omnichannel_${thread.channel}`,
-                customer: {
-                  name: cleanName,
+
+              if (fraudBlockedMsg) {
+                orderAttemptBlocked = true;
+                replyImageUrl = '';
+                replyText = fraudBlockedMsg;
+              } else {
+                // Step C: Live Courier Fraud Check + Trust Score Auto-Approve Decision!
+                const ver = await verifyChatOrderWithFraudAndGeo({
                   phone: cleanCoPhone,
                   address: cleanAddr,
-                  area,
-                  district: isDhaka ? 'Dhaka' : '',
-                  note: `Created via Saika AI (${thread.channel.toUpperCase()})`,
-                },
-                items: [{
-                  id: chosenProd.id,
-                  name: chosenProd.name,
-                  qty,
-                  price: unitPrice,
-                  subtotal: itemsTotal,
-                  image: (Array.isArray(chosenProd.images) && chosenProd.images[0]) || chosenProd.image || '',
-                }],
-                itemsTotal,
-                delivery,
-                discount: 0,
-                total,
-                advanceRequired: Boolean(advPolicy?.required),
-                advanceAmount: Number(advPolicy?.advanceAmount || 0),
-                history: [{ status: advPolicy?.required ? 'awaiting_advance' : 'pending', at: nowIso, by: `Saika AI (${thread.channel})` }],
-              });
-              thread.customerPhone = cleanCoPhone;
-              if (cleanName && cleanName !== 'Customer') thread.customerName = cleanName;
-              replyImageUrl = '';
-              // SINGLE clean official receipt (ZERO duplicate confirmation lines!)
-              replyText = preferEnglish
-                ? `✅ Thank you ${cleanName}! Your order is confirmed.\n🧾 Order ID: #${newOrderId}\n📦 Product: ${chosenProd.name} ×${qty}\n💰 Total Payable: ৳${total} (incl. ৳${delivery} delivery — ${advPolicy?.required ? `Advance ৳${advPolicy.advanceAmount} required` : 'Cash on Delivery'})\n📍 Address: ${cleanAddr}`
-                : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে কনফার্ম হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ — ${advPolicy?.required ? `অ্যাডভান্স ৳${advPolicy.advanceAmount} প্রযোজ্য` : 'ক্যাশ অন ডেলিভারি'})\n📍 ঠিকানা: ${cleanAddr}`;
-              try {
-                addStaffNotification({
-                  type: 'new_order',
-                  toUsername: 'all',
-                  fromUsername: 'ai-agent',
-                  fromName: `Saika AI (${thread.channel.toUpperCase()})`,
-                  phone: cleanCoPhone,
-                  customerName: cleanName,
-                  orderId: newOrderId,
-                  message: `🛍️ [${thread.channel.toUpperCase()}] AI চ্যাট থেকে নতুন অর্ডার #${newOrderId} (${chosenProd.name} ×${qty}, ৳${total})`,
+                  hintedArea: co.area,
+                  total,
+                  deliveryFee: delivery,
+                  settings,
+                  integrations: getIntegrations ? (getIntegrations() || {}) : {},
+                  fraudCheck,
+                  evaluateAdvancePolicy,
                 });
-              } catch (_) {}
+                const advPolicy = ver.advPolicy || { required: false, advanceAmount: 0 };
+                const finalStatus = ver.status || 'pending';
+                const finalPayment = ver.payment || 'cash_on_delivery';
+                const finalGeo = ver.geo || geoPreview;
+                const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+                const nowIso = new Date().toISOString();
+                createdOrder = addOrder({
+                  id: newOrderId,
+                  createdAt: nowIso,
+                  status: finalStatus,
+                  payment: finalPayment,
+                  source: `omnichannel_${thread.channel}`,
+                  customer: {
+                    name: cleanName,
+                    phone: cleanCoPhone,
+                    address: finalGeo.normalizedAddress || cleanAddr,
+                    rawAddress: cleanAddr,
+                    area: finalGeo.area,
+                    district: finalGeo.district || (finalGeo.area === 'inside' ? 'Dhaka' : ''),
+                    thana: finalGeo.thana || '',
+                    note: `Created via Saika AI (${thread.channel.toUpperCase()}) · ${ver.verificationRecord?.reasonBn || ''}`,
+                  },
+                  items: [{
+                    id: chosenProd.id,
+                    name: chosenProd.name,
+                    qty,
+                    price: unitPrice,
+                    subtotal: itemsTotal,
+                    image: (Array.isArray(chosenProd.images) && chosenProd.images[0]) || chosenProd.image || '',
+                  }],
+                  itemsTotal,
+                  delivery,
+                  discount: 0,
+                  total,
+                  advanceRequired: Boolean(advPolicy?.required),
+                  advanceAmount: Number(advPolicy?.advanceAmount || 0),
+                  saikaVerification: ver.verificationRecord,
+                  history: [{
+                    status: finalStatus,
+                    at: nowIso,
+                    by: finalStatus === 'confirmed' ? `Saika AI Auto-Approved (${thread.channel})` : `Saika AI (${thread.channel})`,
+                    note: ver.verificationRecord?.reasonBn || '',
+                  }],
+                });
+                thread.customerPhone = cleanCoPhone;
+                if (cleanName && cleanName !== 'Customer') thread.customerName = cleanName;
+                replyImageUrl = '';
+                const isAutoApproved = finalStatus === 'confirmed';
+                const addrDisplay = finalGeo.normalizedAddress || cleanAddr;
+                if (advPolicy?.required) {
+                  replyText = preferEnglish
+                    ? `⚠️ Thank you ${cleanName}! Your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total}) has been placed. An advance of ৳${advPolicy.advanceAmount} is required to confirm dispatch.\n📍 Address: ${addrDisplay}`
+                    : `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ)\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।\n📍 ঠিকানা: ${addrDisplay}`;
+                } else if (isAutoApproved) {
+                  replyText = preferEnglish
+                    ? `✅ Thank you ${cleanName}! Your order is verified & confirmed.\n🧾 Order ID: #${newOrderId}\n📦 Product: ${chosenProd.name} ×${qty}\n💰 Total Payable: ৳${total} (incl. ৳${delivery} delivery — Cash on Delivery)\n📍 Address: ${addrDisplay}`
+                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+                } else {
+                  replyText = preferEnglish
+                    ? `✅ Thank you ${cleanName}! We received your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total} COD). Our team will review & dispatch shortly!\n📍 Address: ${addrDisplay}`
+                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+                }
+                try {
+                  addStaffNotification({
+                    type: ver.isHighRisk ? 'fraud_alert' : 'new_order',
+                    toUsername: 'all',
+                    fromUsername: 'ai-agent',
+                    fromName: `Saika AI (${thread.channel.toUpperCase()})`,
+                    phone: cleanCoPhone,
+                    customerName: cleanName,
+                    orderId: newOrderId,
+                    message: `${isAutoApproved ? '✅ [Auto-Approved]' : (ver.isHighRisk ? '🔴 [High-Risk Hold]' : '🛍️ [Pending Review]')} [${thread.channel.toUpperCase()}] #${newOrderId} (${chosenProd.name} ×${qty}, ৳${total}) · ${ver.verificationRecord?.reasonBn || ''}`,
+                  });
+                } catch (_) {}
+              }
             }
           }
         }
