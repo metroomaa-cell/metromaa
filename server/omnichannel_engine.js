@@ -329,7 +329,7 @@ export function registerOmnichannelRoutes(app, deps) {
     }
   }
 
-  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl, cfg }) {
+  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', cfg, businessConnectionId = '' }) {
     const cleanText = String(text || '').trim();
     const cleanImg = String(imageUrl || '').trim();
     if (!cleanText && !cleanImg) return { ok: false, error: 'Empty message' };
@@ -343,11 +343,12 @@ export function registerOmnichannelRoutes(app, deps) {
       const token = cfg.telegram.botToken;
       if (!token) return { ok: false, error: 'Telegram Bot Token সেট করা নেই' };
       try {
+        const bizExtra = businessConnectionId ? { business_connection_id: businessConnectionId } : {};
         if (cleanImg) {
           const r = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: externalUserId, photo: cleanImg, caption: cleanText.slice(0, 1000) }),
+            body: JSON.stringify({ chat_id: externalUserId, photo: cleanImg, caption: cleanText.slice(0, 1000), ...bizExtra }),
           });
           const j = await r.json().catch(() => ({}));
           if (!r.ok || !j.ok) return { ok: false, error: j.description || `Telegram HTTP ${r.status}` };
@@ -356,7 +357,7 @@ export function registerOmnichannelRoutes(app, deps) {
         const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: externalUserId, text: cleanText.slice(0, 4000) }),
+          body: JSON.stringify({ chat_id: externalUserId, text: cleanText.slice(0, 4000), ...bizExtra }),
         });
         const j = await r.json().catch(() => ({}));
         if (!r.ok || !j.ok) return { ok: false, error: j.description || `Telegram HTTP ${r.status}` };
@@ -700,6 +701,7 @@ or when all 4 order details are explicitly provided:
     imageUrl = '',
     externalMsgId = '',
     skipAutoReply = false,
+    businessConnectionId = '',
   }) {
     if (!externalUserId) return null;
     if (externalMsgId && isDuplicateExternalId(`${channel}:${externalMsgId}`)) return null;
@@ -754,6 +756,7 @@ or when all 4 order details are explicitly provided:
       if (resolvedAvatar) thread.avatarUrl = resolvedAvatar;
       if (detectedPhone) thread.customerPhone = detectedPhone;
     }
+    if (businessConnectionId) thread.businessConnectionId = businessConnectionId;
 
     const inMsg = {
       id: `omi_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -810,6 +813,7 @@ or when all 4 order details are explicitly provided:
           externalUserId: thread.externalUserId,
           text: replyText,
           cfg,
+          businessConnectionId: thread.businessConnectionId || businessConnectionId || '',
         });
         // Save AI reply in thread (marking delivery status cleanly)
         const freshStore = loadOmniStore();
@@ -991,18 +995,19 @@ or when all 4 order details are explicitly provided:
   });
 
   // =========================================================================
-  // 2. OFFICIAL TELEGRAM BOT WEBHOOK (ZERO DISCONNECT)
+  // 2. OFFICIAL TELEGRAM BOT WEBHOOK (ZERO DISCONNECT + BUSINESS SUPPORT)
   // =========================================================================
   app.post('/api/webhooks/telegram', async (req, res) => {
     const cfg = getOmniConfig();
+    const isLocalTest = req.headers['x-omni-local-test'] === '1';
     if (cfg.telegram.secretToken) {
       const hdr = String(req.headers['x-telegram-bot-api-secret-token'] || '');
-      if (hdr !== cfg.telegram.secretToken && req.headers['x-omni-local-test'] !== '1') {
+      if (hdr !== cfg.telegram.secretToken && !isLocalTest) {
         return res.status(403).json({ error: 'Invalid Telegram secret token' });
       }
     }
     const update = req.body || {};
-    const msg = update.message || update.edited_message;
+    const msg = update.message || update.edited_message || update.business_message || update.edited_business_message;
     if (!msg || !msg.chat?.id) {
       return res.status(200).json({ ok: true, ignored: true });
     }
@@ -1012,21 +1017,35 @@ or when all 4 order details are explicitly provided:
 
     const customerName = [from.first_name, from.last_name].filter(Boolean).join(' ') || from.username || `Telegram #${chatId.slice(-4)}`;
     const customerHandle = from.username ? `@${from.username}` : '';
+    const businessConnectionId = String(msg.business_connection_id || '').trim();
     let text = String(msg.text || msg.caption || '').trim();
+    if (/^\/start(\s|$)/i.test(text)) {
+      text = 'আসসালামু আলাইকুম, আমি আপনাদের স্টোর ও প্রোডাক্ট সম্পর্কে জানতে চাই।';
+    }
     if (msg.contact?.phone_number) {
       text = `${text} ${msg.contact.phone_number}`.trim();
     }
     if (!text) text = '📷 Media message';
 
-    const out = await processIncomingOmnichannelMessage({
+    console.log(`[Telegram Webhook] Incoming from ${customerName} (${chatId}): "${text.slice(0, 80)}"`);
+
+    const run = () => processIncomingOmnichannelMessage({
       channel: 'telegram',
       externalUserId: chatId,
       customerName,
       customerHandle,
       text,
       externalMsgId: String(update.update_id || msg.message_id || ''),
+      businessConnectionId,
     });
 
+    if (!isLocalTest && !req.headers['x-sync-webhook']) {
+      res.status(200).json({ ok: true });
+      run().catch((err) => console.error('[Telegram Webhook Async Error]:', err?.message || err));
+      return;
+    }
+
+    const out = await run();
     return res.status(200).json({ ok: true, processed: Boolean(out) });
   });
 
@@ -1089,7 +1108,7 @@ or when all 4 order details are explicitly provided:
         body: JSON.stringify({
           url: webhookUrl,
           secret_token: secretToken,
-          allowed_updates: ['message', 'edited_message'],
+          allowed_updates: ['message', 'edited_message', 'business_message', 'edited_business_message'],
         }),
       });
       const whJson = await whResp.json().catch(() => ({}));
@@ -1495,7 +1514,7 @@ or when all 4 order details are explicitly provided:
       const thread = store.threads.find((t) => t.id === threadId);
       if (!thread) return res.status(404).json({ error: 'Thread not found' });
 
-      const sendRes = await sendChannelOutbound({ channel, externalUserId: extId, text, imageUrl, cfg });
+      const sendRes = await sendChannelOutbound({ channel, externalUserId: extId, text, imageUrl, cfg, businessConnectionId: thread.businessConnectionId || '' });
       const msgObj = {
         id: `oms_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         externalMsgId: sendRes.externalMsgId || '',
