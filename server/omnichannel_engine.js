@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
-import { createHmac, randomBytes } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_QUICK_REPLIES = [
@@ -228,7 +228,10 @@ export function registerOmnichannelRoutes(app, deps) {
         return { ok: false, error: channel === 'instagram' ? 'Instagram / Meta Access Token সেট করা নেই' : 'Facebook Page Access Token সেট করা নেই' };
       }
       try {
-        const endpoint = `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(token)}`;
+        const targetNode = channel === 'instagram'
+          ? (cfg.instagram.igAccountId && !cfg.instagram.accessToken ? cfg.instagram.igAccountId : 'me')
+          : (cfg.messenger.pageId || 'me');
+        const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(targetNode)}/messages?access_token=${encodeURIComponent(token)}`;
         let lastMsgId = '';
         if (cleanImg) {
           const rImg = await fetch(endpoint, {
@@ -508,16 +511,21 @@ Write ONLY Saika's direct reply message:`;
 
   app.post('/api/webhooks/meta', async (req, res) => {
     const cfg = getOmniConfig();
-    // Optional HMAC-SHA256 verification when appSecret is configured
-    if (cfg.messenger.appSecret) {
+    const isLocalTest = req.headers['x-omni-local-test'] === '1';
+    // Production-grade HMAC-SHA256 verification using exact raw HTTP body bytes (handles Bengali unicode & escaped slashes!)
+    if (cfg.messenger.appSecret && !isLocalTest) {
       const sig = String(req.headers['x-hub-signature-256'] || '');
-      if (sig.startsWith('sha256=')) {
-        const expected = 'sha256=' + createHmac('sha256', cfg.messenger.appSecret)
-          .update(JSON.stringify(req.body || {}))
-          .digest('hex');
-        if (sig !== expected && req.headers['x-omni-local-test'] !== '1') {
-          return res.status(403).json({ error: 'Invalid Meta signature' });
-        }
+      if (!sig.startsWith('sha256=')) {
+        return res.status(403).json({ error: 'Missing Meta HMAC signature' });
+      }
+      const rawPayload = req.rawBody && Buffer.isBuffer(req.rawBody)
+        ? req.rawBody
+        : Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+      const expected = 'sha256=' + createHmac('sha256', cfg.messenger.appSecret).update(rawPayload).digest('hex');
+      const a = Buffer.from(sig, 'utf8');
+      const b = Buffer.from(expected, 'utf8');
+      if (a.length !== b.length || !timingSafeEqual(a, b)) {
+        return res.status(403).json({ error: 'Invalid Meta signature' });
       }
     }
 
@@ -529,58 +537,84 @@ Write ONLY Saika's direct reply message:`;
 
     const channel = obj === 'instagram' ? 'instagram' : 'messenger';
     const entries = Array.isArray(body.entry) ? body.entry : [];
-    const processed = [];
 
-    for (const entry of entries) {
-      // Standard Messenger / Instagram DM events
-      const messagingEvents = Array.isArray(entry.messaging) ? entry.messaging : [];
-      for (const ev of messagingEvents) {
-        const senderId = String(ev?.sender?.id || '').trim();
-        const msg = ev?.message;
-        if (!senderId || !msg || msg.is_echo) continue;
-        // Skip messages from our own Page/IG account
-        if (senderId === cfg.messenger.pageId || senderId === cfg.instagram.igAccountId) continue;
+    const runProcessing = async () => {
+      const processed = [];
+      for (const entry of entries) {
+        const messagingEvents = Array.isArray(entry.messaging) ? entry.messaging : [];
+        for (const ev of messagingEvents) {
+          const senderId = String(ev?.sender?.id || '').trim();
+          if (!senderId) continue;
+          if (senderId === cfg.messenger.pageId || senderId === cfg.instagram.igAccountId) continue;
 
-        const text = String(msg.text || '').trim();
-        const imgAtt = Array.isArray(msg.attachments)
-          ? msg.attachments.find((a) => a.type === 'image' && a.payload?.url)
-          : null;
-        if (!text && !imgAtt) continue;
+          // Handle Messenger Postbacks (e.g. "Get Started" / Quick Button tap)
+          if (ev.postback && !ev.message) {
+            const pbText = String(ev.postback.title || ev.postback.payload || 'Get Started').trim();
+            const out = await processIncomingOmnichannelMessage({
+              channel,
+              externalUserId: senderId,
+              text: pbText,
+              externalMsgId: ev.postback.mid || `pb_${senderId}_${ev.timestamp || Date.now()}`,
+            });
+            if (out) processed.push(out);
+            continue;
+          }
 
-        const out = await processIncomingOmnichannelMessage({
-          channel,
-          externalUserId: senderId,
-          text,
-          imageUrl: imgAtt?.payload?.url || '',
-          externalMsgId: msg.mid || '',
-        });
-        if (out) processed.push(out);
-      }
+          const msg = ev?.message;
+          if (!msg || msg.is_echo) continue;
 
-      // Optional Facebook Page Comment-to-DM trigger
-      const changes = Array.isArray(entry.changes) ? entry.changes : [];
-      if (channel === 'messenger' && cfg.messenger.commentAutoDm && cfg.messenger.pageAccessToken) {
-        for (const ch of changes) {
-          const val = ch?.value;
-          if (ch?.field === 'feed' && val?.item === 'comment' && val?.verb === 'add' && val?.comment_id) {
-            const commenterId = String(val?.from?.id || '');
-            if (!commenterId || commenterId === cfg.messenger.pageId) continue;
-            const cText = String(val?.message || '');
-            if (/দাম|price|কত|pp|details|order|অর্ডার|ইনবক্স|inbox|লাগবে|নিতে/i.test(cText)) {
-              try {
-                // Public comment reply + private reply via Graph API
-                await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(val.comment_id)}/comments?access_token=${encodeURIComponent(cfg.messenger.pageAccessToken)}`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ message: cfg.messenger.commentReplyText }),
-                }).catch(() => {});
-              } catch (_) {}
+          let text = String(msg.text || '').trim();
+          const atts = Array.isArray(msg.attachments) ? msg.attachments : [];
+          const imgAtt = atts.find((a) => a.type === 'image' && a.payload?.url);
+          if (!text && !imgAtt && atts.length > 0) {
+            const firstType = String(atts[0]?.type || 'media');
+            text = firstType === 'audio' ? '🎤 Voice message' : firstType === 'video' ? '🎥 Video attachment' : `📎 ${firstType} attachment`;
+          }
+          if (!text && !imgAtt) continue;
+
+          const out = await processIncomingOmnichannelMessage({
+            channel,
+            externalUserId: senderId,
+            text,
+            imageUrl: imgAtt?.payload?.url || '',
+            externalMsgId: msg.mid || '',
+          });
+          if (out) processed.push(out);
+        }
+
+        // Optional Facebook Page Comment-to-DM trigger
+        const changes = Array.isArray(entry.changes) ? entry.changes : [];
+        if (channel === 'messenger' && cfg.messenger.commentAutoDm && cfg.messenger.pageAccessToken) {
+          for (const ch of changes) {
+            const val = ch?.value;
+            if (ch?.field === 'feed' && val?.item === 'comment' && val?.verb === 'add' && val?.comment_id) {
+              const commenterId = String(val?.from?.id || '');
+              if (!commenterId || commenterId === cfg.messenger.pageId) continue;
+              const cText = String(val?.message || '');
+              if (/দাম|price|কত|pp|details|order|অর্ডার|ইনবক্স|inbox|লাগবে|নিতে/i.test(cText)) {
+                try {
+                  await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(val.comment_id)}/comments?access_token=${encodeURIComponent(cfg.messenger.pageAccessToken)}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: cfg.messenger.commentReplyText }),
+                  }).catch(() => {});
+                } catch (_) {}
+              }
             }
           }
         }
       }
+      return processed;
+    };
+
+    // Real Meta webhooks require fast <5s 200 OK; process AI reply asynchronously so Meta never retries!
+    if (!isLocalTest && !req.headers['x-sync-webhook']) {
+      res.status(200).send('EVENT_RECEIVED');
+      runProcessing().catch((err) => console.error('[Meta Webhook Async Error]:', err?.message));
+      return;
     }
 
+    const processed = await runProcessing();
     return res.status(200).json({ ok: true, processed: processed.length });
   });
 
@@ -722,7 +756,17 @@ Write ONLY Saika's direct reply message:`;
         const r = await fetch(`https://graph.facebook.com/v21.0/me?fields=id,name,instagram_business_account{id,username}&access_token=${encodeURIComponent(pageToken)}`);
         const d = await r.json().catch(() => ({}));
         if (r.ok && d.id) {
-          report.messenger = { ok: true, pageId: d.id, pageName: d.name || '', igLinked: d.instagram_business_account || null };
+          // Auto-subscribe the Facebook Page to Messenger + Feed webhooks in 1 click!
+          let subscribedOk = false;
+          try {
+            const subR = await fetch(
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(d.id)}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,feed&access_token=${encodeURIComponent(pageToken)}`,
+              { method: 'POST' }
+            );
+            const subD = await subR.json().catch(() => ({}));
+            subscribedOk = Boolean(subR.ok && subD.success);
+          } catch (_) {}
+          report.messenger = { ok: true, pageId: d.id, pageName: d.name || '', subscribedOk, igLinked: d.instagram_business_account || null };
           patch.messenger = {
             enabled: true,
             pageId: d.id,

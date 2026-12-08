@@ -50,7 +50,12 @@ app.use((req, res, next) => {
 app.use(cors());
 app.use((req, res, next) => {
   if (req.method === 'POST' && req.path === '/api/admin/backup/restore') return next();
-  return express.json({ limit: '10mb' })(req, res, next);
+  return express.json({
+    limit: '10mb',
+    verify: (r, _res, buf) => {
+      if (r.path === '/api/webhooks/meta') r.rawBody = buf;
+    },
+  })(req, res, next);
 });
 app.use((err, req, res, next) => {
   if (err) {

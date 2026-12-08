@@ -1504,17 +1504,44 @@ export function OmnichannelInboxAdmin() {
             {setupTab === 'meta' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                 {webhooks && (
-                  <div style={{ padding: 12, borderRadius: 11, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.09)', display: 'flex', flexDirection: 'column', gap: 7, fontSize: 11.5 }}>
-                    <div>
-                      <span style={{ color: '#94a3b8' }}>{L('Meta Callback URL (Webhook): ', 'Meta Callback URL (Webhook): ')}</span>
-                      <code style={{ color: '#6ee7b7' }}>{webhooks.metaUrl}</code>
+                  <div style={{ padding: 12, borderRadius: 11, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(59,130,246,0.28)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 11.5 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span style={{ color: '#94a3b8' }}>Webhook URL: </span>
+                        <code style={{ color: '#6ee7b7' }}>{webhooks.metaUrl}</code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { try { navigator.clipboard.writeText(webhooks.metaUrl); flash('ok', L('Webhook URL copied!', 'Webhook URL কপি হয়েছে!')); } catch (_) {} }}
+                        style={{ padding: '3px 9px', borderRadius: 6, border: '1px solid rgba(110,231,183,0.35)', background: 'rgba(16,185,129,0.14)', color: '#6ee7b7', fontSize: 10.5, fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
+                      >
+                        {L('Copy', 'কপি')}
+                      </button>
                     </div>
-                    <div>
-                      <span style={{ color: '#94a3b8' }}>Verify Token: </span>
-                      <code style={{ color: '#f6dc93' }}>{webhooks.verifyToken}</code>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span style={{ color: '#94a3b8' }}>Verify Token: </span>
+                        <code style={{ color: '#f6dc93' }}>{webhooks.verifyToken}</code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { try { navigator.clipboard.writeText(webhooks.verifyToken); flash('ok', L('Verify Token copied!', 'Verify Token কপি হয়েছে!')); } catch (_) {} }}
+                        style={{ padding: '3px 9px', borderRadius: 6, border: '1px solid rgba(232,197,104,0.35)', background: 'rgba(232,197,104,0.14)', color: '#f6dc93', fontSize: 10.5, fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
+                      >
+                        {L('Copy', 'কপি')}
+                      </button>
                     </div>
                   </div>
                 )}
+
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.22)', fontSize: 11.5, color: '#cbd5e1', lineHeight: 1.6 }}>
+                  <div style={{ fontWeight: 700, color: '#93c5fd', marginBottom: 4 }}>
+                    {L('Quick 3-Step Permanent Setup (Zero Disconnects):', 'সহজ ৩ ধাপে স্থায়ী কানেকশন (কখনোই ডিসকানেক্ট হবে না):')}
+                  </div>
+                  <div>{L('1. In Meta Developers → Your App → Messenger → Webhooks, paste the Webhook URL & Verify Token above and subscribe to "messages" & "messaging_postbacks".', '১. Meta Developers → Your App → Messenger → Webhooks-এ উপরের Webhook URL ও Verify Token বসিয়ে "messages" ও "messaging_postbacks" সাবস্ক্রাইব করুন।')}</div>
+                  <div>{L('2. In Meta Business Settings → System Users → Generate a Never-Expiring Token with pages_messaging & instagram_manage_messages permissions.', '২. Meta Business Settings → System Users থেকে আপনার পেজের Never-Expiring Page Token (pages_messaging ও instagram_manage_messages সহ) নিন।')}</div>
+                  <div>{L('3. Paste the Token below and click Verify — your Page & linked Instagram auto-connect!', '৩. নিচে Token বসিয়ে Verify বাটনে ক্লিক করলেই Facebook Page ও লিংক করা Instagram অটো কানেক্ট হয়ে যাবে!')}</div>
+                </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>{L('Facebook Page Permanent Access Token (System User)', 'Facebook Page Permanent Access Token (System User)')}</label>
                   <input
