@@ -1305,15 +1305,15 @@ export const ContentStudioAdmin: React.FC = () => {
                       </div>
 
                       {/* Edge-to-Edge Studio Media Frame */}
-                      <div style={{ position: 'relative', background: '#05060b', aspectRatio: '4 / 5', maxHeight: 390, overflow: 'hidden' }}>
+                      <div style={{ position: 'relative', background: '#070810', aspectRatio: '4 / 5', overflow: 'hidden' }}>
                         {it.mediaType === 'video' ? (
-                          <video src={it.mediaUrl} controls style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          <video src={it.mediaUrl} controls style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
                         ) : (
                           <img
                             src={it.mediaUrl}
                             alt={it.productName}
                             onClick={() => setLightboxItem(it)}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'zoom-in', display: 'block' }}
+                            style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'zoom-in', display: 'block' }}
                           />
                         )}
 

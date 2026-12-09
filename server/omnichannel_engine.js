@@ -164,6 +164,7 @@ export function registerOmnichannelRoutes(app, deps) {
     getCatalog,
     resolveStoreBrand,
     resolveOmniGeminiKey: () => resolveOmniGeminiKey(),
+    getOmniConfig: () => getOmniConfig(),
     addStaffNotification,
     cleanBDPhone,
   });
@@ -1827,6 +1828,7 @@ or when adding missing item(s) to an existing unshipped order:
       const a = Buffer.from(sig, 'utf8');
       const b = Buffer.from(expected, 'utf8');
       if (a.length !== b.length || !timingSafeEqual(a, b)) {
+        console.warn('[Meta Webhook] Rejected due to invalid X-Hub-Signature-256 HMAC');
         return res.status(403).json({ error: 'Invalid Meta signature' });
       }
     }
@@ -1931,6 +1933,7 @@ or when adding missing item(s) to an existing unshipped order:
           const val = ch?.value;
           // Facebook Page feed comment
           if (channel === 'messenger' && ch?.field === 'feed' && val?.item === 'comment' && val?.verb === 'add' && val?.comment_id) {
+            console.log(`[Meta Feed Webhook] Comment ${val.comment_id} on ${val.post_id}: "${String(val.message || '').slice(0, 60)}"`);
             const cOut = await commentEngine.handleIncomingMetaComment({
               channel: 'messenger',
               postId: String(val?.post_id || ''),
@@ -2106,6 +2109,15 @@ or when adding missing item(s) to an existing unshipped order:
       res.json({ ok: true, config: next });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Failed to save comment automation config' });
+    }
+  });
+
+  app.post('/api/admin/omnichannel/comments/poll-now', adminAuth, async (_req, res) => {
+    try {
+      const out = await commentEngine.pollRecentFacebookComments({ maxAgeHours: 48 });
+      res.json({ ...out, analytics: commentEngine.getCommentAnalytics() });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Comment poll failed' });
     }
   });
 

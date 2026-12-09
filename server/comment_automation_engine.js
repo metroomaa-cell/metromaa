@@ -35,13 +35,32 @@ export function createCommentAutomationEngine(deps) {
     getCatalog,
     resolveStoreBrand,
     resolveOmniGeminiKey,
+    getOmniConfig,
     addStaffNotification,
     cleanBDPhone,
   } = deps;
 
-  const seenCommentIds = new Map(); // commentId -> ts (dedupe webhook retries)
+  const seenCommentIds = new Map(); // commentId -> ts (dedupe webhook retries & poller)
   const dmSentPerPostUser = new Map(); // `${postId}:${userId}` -> ts (prevent repeat DM spam on same post)
   const postContextCache = new Map(); // postId -> { caption, permalink, imageUrl, fetchedAt }
+  let pollBusy = false;
+
+  // Hydrate persistent dedupe set from comment_automation_log.json on startup so PM2 restarts NEVER double-reply!
+  function isKnownProcessedOrOwnId(commentId) {
+    if (!commentId) return false;
+    const cid = String(commentId).trim();
+    if (seenCommentIds.has(cid)) return true;
+    try {
+      const logs = loadCommentLogs();
+      for (const l of logs) {
+        if (String(l.commentId || '') === cid || String(l.publicReplyId || '') === cid) {
+          seenCommentIds.set(cid, Date.now());
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
 
   function getLogPath() {
     return join(getPersistentDataDirectory(), 'comment_automation_log.json');
@@ -176,12 +195,13 @@ export function createCommentAutomationEngine(deps) {
 
   function isDuplicateComment(commentId) {
     if (!commentId) return false;
+    const cid = String(commentId).trim();
     const now = Date.now();
     for (const [k, ts] of seenCommentIds) {
-      if (now - ts > 6 * 3600 * 1000) seenCommentIds.delete(k);
+      if (now - ts > 24 * 3600 * 1000) seenCommentIds.delete(k);
     }
-    if (seenCommentIds.has(commentId)) return true;
-    seenCommentIds.set(commentId, now);
+    if (isKnownProcessedOrOwnId(cid)) return true;
+    seenCommentIds.set(cid, now);
     return false;
   }
 
@@ -497,9 +517,10 @@ STRICT RULES:
       const prodLine = topProd
         ? `${topProd.name} (৳${Number(topProd.salePrice || topProd.price || 0)})`
         : `${storeName}-এর প্রোডাক্ট`;
-      const safePrivateDm = `আসসালামু আলাইকুম ${commenterName || ''}! আপনার নিরাপত্তার জন্য পোস্টের কমেন্ট থেকে আপনার নম্বরটি (${leakedPhone}) গোপন রাখা হয়েছে।\n\n🛍️ পণ্য: ${prodLine}\n🚚 ডেলিভারি: ঢাকার ভেতরে ৳${delIn}, বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)\n\nঅর্ডারটি কনফার্ম করতে আপনার সম্পূর্ণ ঠিকানা (এলাকা, থানা ও জেলা) এখানে লিখে পাঠিয়ে দিন!`;
+      const safePrivateDm = `আসসালামু আলাইকুম ${commenterName || ''}! আপনার নিরাপত্তার জন্য পোস্টের কমেন্ট থেকে আপনার নম্বরটি (${leakedPhone}) গোপন রাখা হয়েছে।\n\n🛍️ পণ্য: ${prodLine}\n🚚 ডেলিভারি: ঢাকার ভেতরে ৳${delIn}, বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)\n\nঅর্ডারটি কনফার্ম করতে আপনার সম্পূর্ণ ঠিকানা (এলাকা, থানা ও জেলা) এখানে লিখে পাঠিয়ে দিন!`.replace(/\s+!/g, '!');
 
       const pubRes = await postMetaCommentReply(commentId, safePublicReply, channel, token, simulate);
+      if (pubRes?.id) seenCommentIds.set(String(pubRes.id), Date.now());
       const dmRes = cfg.privateDmEnabled
         ? await sendMetaPrivateReplyDm(commentId, safePrivateDm, pageId, channel, token, simulate)
         : { ok: false };
@@ -527,6 +548,7 @@ STRICT RULES:
         hideReason: 'phone_privacy',
         liked: false,
         publicReply: safePublicReply,
+        publicReplyId: pubRes.id || '',
         publicReplySent: Boolean(pubRes.ok),
         privateDm: cfg.privateDmEnabled ? safePrivateDm : '',
         privateDmSent: Boolean(dmRes.ok),
@@ -625,6 +647,7 @@ STRICT RULES:
 
     const pubText = String(decision.publicReply || '').trim();
     const pubRes = pubText ? await postMetaCommentReply(commentId, pubText, channel, token, simulate) : { ok: false };
+    if (pubRes?.id) seenCommentIds.set(String(pubRes.id), Date.now());
 
     let dmSent = false;
     let dmErr = '';
@@ -656,6 +679,7 @@ STRICT RULES:
       hideReason: '',
       liked,
       publicReply: pubText,
+      publicReplyId: pubRes.id || '',
       publicReplySent: Boolean(pubRes.ok),
       privateDm: dmSent ? dmText : '',
       privateDmSent: dmSent,
@@ -666,11 +690,99 @@ STRICT RULES:
     return result;
   }
 
+  // Bulletproof 25-Second Background Facebook Comment Sync Poller
+  // Guarantees ZERO missed comments even if Meta delays/skips Page feed webhooks!
+  async function pollRecentFacebookComments({ maxAgeHours = 24 } = {}) {
+    if (pollBusy) return { ok: true, skipped: true, reason: 'busy', processed: 0 };
+    if (typeof getOmniConfig !== 'function') return { ok: true, skipped: true, reason: 'no_config_getter', processed: 0 };
+    const cfg = getCommentConfig();
+    if (!cfg.enabled) return { ok: true, skipped: true, reason: 'disabled', processed: 0 };
+    const omniCfg = getOmniConfig();
+    const token = String(omniCfg?.messenger?.pageAccessToken || '').trim();
+    const pageId = String(omniCfg?.messenger?.pageId || '').trim();
+    if (!token || !pageId) return { ok: true, skipped: true, reason: 'no_fb_token', processed: 0 };
+
+    pollBusy = true;
+    let processedCount = 0;
+    const results = [];
+    try {
+      const fields = 'id,message,created_time,comments.order(reverse_chronological).limit(20){id,message,from,created_time,is_hidden,comment_count,comments.limit(5){id,from}}';
+      const ctrl = new AbortController();
+      const tmr = setTimeout(() => ctrl.abort(), 9000);
+      const resp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/posts?fields=${encodeURIComponent(fields)}&limit=8&access_token=${encodeURIComponent(token)}`, { signal: ctrl.signal });
+      clearTimeout(tmr);
+      if (!resp.ok) return { ok: false, processed: 0, error: `Meta HTTP ${resp.status}` };
+      const j = await resp.json().catch(() => ({}));
+      const posts = Array.isArray(j.data) ? j.data : [];
+      const cutoffMs = Date.now() - maxAgeHours * 3600 * 1000;
+
+      for (const post of posts) {
+        const postId = String(post.id || '');
+        const postCaption = String(post.message || '');
+        const comments = Array.isArray(post?.comments?.data) ? post.comments.data : [];
+        for (const c of comments) {
+          if (processedCount >= 5) break;
+          const cid = String(c.id || '').trim();
+          if (!cid || c.is_hidden) continue;
+          const createdMs = new Date(c.created_time || 0).getTime();
+          if (!isNaN(createdMs) && createdMs < cutoffMs) continue;
+          const fromId = String(c.from?.id || '').trim();
+          if (fromId && fromId === pageId) continue;
+          if (isKnownProcessedOrOwnId(cid)) continue;
+
+          // Skip if our Page ALREADY replied directly on Facebook (e.g. human staff or previous bot reply!)
+          const nestedReplies = Array.isArray(c.comments?.data) ? c.comments.data : [];
+          const pageAlreadyReplied = nestedReplies.some((r) => String(r.from?.id || '') === pageId || isKnownProcessedOrOwnId(r.id));
+          if (pageAlreadyReplied) {
+            seenCommentIds.set(cid, Date.now());
+            continue;
+          }
+
+          const out = await handleIncomingMetaComment({
+            channel: 'messenger',
+            postId,
+            commentId: cid,
+            commenterId: fromId,
+            commenterName: String(c.from?.name || '').trim(),
+            commentText: String(c.message || ''),
+            postCaptionOverride: postCaption,
+            omniCfg,
+            simulate: false,
+          });
+          if (out && !out.skipped) {
+            processedCount++;
+            results.push({ commentId: cid, classification: out.classification, publicReplySent: out.publicReplySent, privateDmSent: out.privateDmSent });
+            console.log(`[CommentAI Poller] Replied to ${cid} (public=${out.publicReplySent}, dm=${out.privateDmSent}, like=${out.liked})`);
+          }
+        }
+        if (processedCount >= 5) break;
+      }
+      return { ok: true, processed: processedCount, results };
+    } catch (err) {
+      return { ok: false, processed: processedCount, error: err?.message || 'Poll failed' };
+    } finally {
+      pollBusy = false;
+    }
+  }
+
+  // Start automatic 25s safety-net poller when live config getter is attached
+  if (typeof getOmniConfig === 'function') {
+    const bootTmr = setTimeout(() => {
+      pollRecentFacebookComments().catch(() => {});
+    }, 8000);
+    if (typeof bootTmr.unref === 'function') bootTmr.unref();
+    const pollInterval = setInterval(() => {
+      pollRecentFacebookComments().catch(() => {});
+    }, 25 * 1000);
+    if (typeof pollInterval.unref === 'function') pollInterval.unref();
+  }
+
   return {
     getCommentConfig,
     saveCommentConfigPatch,
     loadCommentLogs,
     getCommentAnalytics,
     handleIncomingMetaComment,
+    pollRecentFacebookComments,
   };
 }

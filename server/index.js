@@ -55,7 +55,7 @@ app.use((req, res, next) => {
   return express.json({
     limit: '10mb',
     verify: (r, _res, buf) => {
-      if (r.path === '/api/webhooks/meta') r.rawBody = buf;
+      if ((r.originalUrl || r.url || r.path || '').startsWith('/api/webhooks/meta')) r.rawBody = buf;
     },
   })(req, res, next);
 });
