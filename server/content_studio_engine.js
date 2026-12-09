@@ -3,36 +3,41 @@ import { dirname, join } from 'path';
 import { randomUUID } from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 
-const MARKETING_ANGLES = [
+const STYLE_PRESETS = [
   {
-    id: 'studio_luxury',
-    label: 'Studio Luxury Showcase',
-    visualDirective: 'Place the EXACT product bottle/package from the reference image on a clean luxury marble podium with soft sunlit bokeh, fresh water droplets, botanical accents, and warm golden rim lighting. Commercial beauty/e-commerce editorial photography, ultra-sharp product label preservation, 100% faithful to the original product.',
-    captionDirective: 'Write a luxury trust-building Bengali Facebook/Instagram post highlighting authenticity, premium quality, and why customers love it.',
+    id: 'luxury_marble',
+    label: 'Luxury Gold & Marble',
+    emoji: '✨',
+    visualDirective: 'Place the EXACT product from the reference image on a sleek cream-white Carrara marble pedestal with soft golden sunlit bokeh, subtle glistening water droplets, warm golden rim lighting, and refined botanical accents. High-fashion luxury skincare/e-commerce commercial photography, ultra-sharp original label preservation.',
+    captionDirective: 'Write a luxury trust-building Bengali Facebook/Instagram post highlighting 100% authenticity, premium quality, and why customers love it.',
   },
   {
-    id: 'problem_solution',
-    label: 'Problem → Solution Hook',
-    visualDirective: 'Create a bright, high-converting modern skincare/e-commerce ad poster featuring the EXACT product from the reference image in the foreground on a clean soft pastel aesthetic surface with glowing morning light, dewy freshness, and crisp studio shadows. Keep product shape and label 100% identical to reference.',
-    captionDirective: 'Start with a relatable daily problem hook in Bengali, then present this product as the fast, effective solution with 3 bullet benefits.',
+    id: 'korean_glow',
+    label: 'Korean Glass-Skin Glow',
+    emoji: '🌸',
+    visualDirective: 'Create a luminous, bright Korean-beauty style commercial ad poster featuring the EXACT product from the reference image on a glossy pastel pearl surface with crystal-clear water ripples, dewy soft pink-gold morning sunlight, and ethereal clean studio depth. Keep packaging 100% faithful to reference.',
+    captionDirective: 'Start with a relatable glowing-skin / daily routine hook in Bengali, then share 3 real benefits and why it is trending in Bangladesh.',
   },
   {
-    id: 'benefit_spotlight',
-    label: 'Ingredient & Benefit Spotlight',
-    visualDirective: 'Create a market-friendly commercial studio shot of the EXACT product from the reference image surrounded by subtle visual cues of its core ingredients/texture (soft serum drops, clean botanical leaves, luminous studio backdrop). Keep product packaging 100% authentic and unaltered.',
-    captionDirective: 'Focus on the top 3 real ingredients/benefits, how easy it is to use daily, and quick visible results in warm Bangladeshi Bengali.',
-  },
-  {
-    id: 'offer_urgency',
-    label: 'Offer & COD Urgency',
-    visualDirective: 'Create an eye-catching, clean, modern e-commerce promotional hero photo featuring the EXACT product from the reference image with vibrant warm studio lighting, clean pedestal composition, and generous clean breathing space around the product. Keep the product 100% faithful to the reference image.',
-    captionDirective: 'Emphasize limited stock, great value price, 100% Cash on Delivery across Bangladesh, and urge readers to comment "PP" or inbox now.',
+    id: 'flash_offer',
+    label: 'High-Converting Offer Ad',
+    emoji: '🔥',
+    visualDirective: 'Create an eye-catching, high-converting modern e-commerce hero ad shot featuring the EXACT product from the reference image dramatically lit on a rich velvet-slate & warm gold accent studio stage with crisp reflections and clean visual hierarchy. Keep product bottle/label 100% authentic.',
+    captionDirective: 'Highlight limited stock, unbeatable value price, 100% Cash on Delivery across Bangladesh, and strong urgency to comment "PP" or inbox now.',
   },
   {
     id: 'minimal_editorial',
-    label: 'Minimalist Aesthetic',
-    visualDirective: 'Create a sleek Korean-style minimalist editorial product shot of the EXACT product from the reference image on natural travertine stone with soft window shadow stripes and clean daylight. Keep the product 100% identical to the reference image.',
-    captionDirective: 'Write a crisp, modern, friendly Bengali caption focusing on effortless daily routine and fast 24–48h delivery.',
+    label: 'Minimalist Editorial',
+    emoji: '🤍',
+    visualDirective: 'Create a magazine-cover minimalist editorial studio photograph of the EXACT product from the reference image resting on natural travertine stone with soft architectural window shadow lines and crisp daylight. Keep product packaging 100% identical to reference.',
+    captionDirective: 'Write a crisp, clean, modern Bengali caption focusing on effortless daily use, real ingredients, and fast 24–48h delivery.',
+  },
+  {
+    id: 'festive_glam',
+    label: 'Festive Royal Glam',
+    emoji: '👑',
+    visualDirective: 'Create a celebratory, ultra-premium festive gift-worthy studio shot of the EXACT product from the reference image surrounded by warm champagne-gold silk ribbons, soft twinkling fairy-light bokeh, and royal dark-emerald & gold studio contrast. Keep original packaging 100% faithful.',
+    captionDirective: 'Write an exciting celebratory Bengali offer caption perfect for gifting or self-care with fast Cash on Delivery.',
   },
 ];
 
@@ -56,7 +61,8 @@ const VIDEO_ANGLES = [
 
 const DEFAULT_SCHEDULE_TIMES = ['10:30', '13:30', '16:30', '19:30', '21:30', '22:30', '11:30'];
 
-function getDhakaNowParts() {
+function getDhakaNowParts(offsetDays = 0) {
+  const dt = new Date(Date.now() + offsetDays * 24 * 3600 * 1000);
   const fmt = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Dhaka',
     year: 'numeric',
@@ -64,15 +70,17 @@ function getDhakaNowParts() {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    weekday: 'short',
     hour12: false,
   });
   const parts = {};
-  for (const p of fmt.formatToParts(new Date())) {
+  for (const p of fmt.formatToParts(dt)) {
     parts[p.type] = p.value;
   }
   const hh = parts.hour === '24' ? '00' : parts.hour;
   return {
     dateKey: `${parts.year}-${parts.month}-${parts.day}`,
+    weekday: parts.weekday || '',
     hhmm: `${hh}:${parts.minute}`,
     hour: Number(hh),
     minute: Number(parts.minute),
@@ -99,6 +107,15 @@ export function registerContentStudioRoutes(app, deps) {
 
   let schedulerBusy = false;
   const firedSlotsToday = new Set(); // `${dateKey}|${hhmm}`
+  let batchJob = {
+    running: false,
+    done: 0,
+    total: 0,
+    currentLabel: '',
+    startedAt: null,
+    finishedAt: null,
+    lastError: '',
+  };
 
   function getQueuePath() {
     return join(getPersistentDataDirectory(), 'content_studio_queue.json');
@@ -130,6 +147,44 @@ export function registerContentStudioRoutes(app, deps) {
     }
   }
 
+  function flattenStoreReviews() {
+    const raw = typeof getReviews === 'function' ? getReviews() : [];
+    if (Array.isArray(raw)) return raw;
+    if (raw && typeof raw === 'object') {
+      const out = [];
+      for (const [pid, list] of Object.entries(raw)) {
+        if (!Array.isArray(list)) continue;
+        for (const r of list) {
+          if (r && typeof r === 'object') {
+            out.push({ ...r, productId: r.productId || (pid !== 'unassigned' ? pid : '') });
+          }
+        }
+      }
+      return out;
+    }
+    return [];
+  }
+
+  function loadCommentLeadStatsByPost() {
+    const map = new Map();
+    try {
+      const p = join(getPersistentDataDirectory(), 'comment_automation_log.json');
+      if (!existsSync(p)) return map;
+      const logs = JSON.parse(readFileSync(p, 'utf8'));
+      if (!Array.isArray(logs)) return map;
+      for (const l of logs) {
+        const pid = String(l.postId || '').trim();
+        if (!pid) continue;
+        const cur = map.get(pid) || { comments: 0, privateDms: 0, phoneLeads: 0 };
+        cur.comments++;
+        if (l.privateDmSent) cur.privateDms++;
+        if (l.hideReason === 'phone_privacy') cur.phoneLeads++;
+        map.set(pid, cur);
+      }
+    } catch (_) {}
+    return map;
+  }
+
   function getStudioConfig() {
     const ig = getIntegrations() || {};
     const raw = ig.contentStudio || {};
@@ -149,6 +204,9 @@ export function registerContentStudioRoutes(app, deps) {
         : 'gemini-3.1-flash-lite-image',
       videoModel: 'gemini-omni-1.2-flash',
       aspectRatio: ['4:5', '1:1', '9:16'].includes(raw.aspectRatio) ? raw.aspectRatio : '4:5',
+      defaultStylePreset: STYLE_PRESETS.some((s) => s.id === raw.defaultStylePreset) ? raw.defaultStylePreset : 'luxury_marble',
+      brandWatermarkEnabled: raw.brandWatermarkEnabled !== false,
+      showPriceBadge: Boolean(raw.showPriceBadge),
       separateGeminiApiKey: String(raw.separateGeminiApiKey || '').trim(),
       dailyQuotaCap: Math.max(1, Math.min(20, Number(raw.dailyQuotaCap ?? 8) || 8)),
       excludedProductIds: Array.isArray(raw.excludedProductIds) ? [...new Set(raw.excludedProductIds.map((x) => String(x).trim()).filter(Boolean))] : [],
@@ -181,6 +239,11 @@ export function registerContentStudioRoutes(app, deps) {
       ...(typeof patch.aspectRatio === 'string' && ['4:5', '1:1', '9:16'].includes(patch.aspectRatio)
         ? { aspectRatio: patch.aspectRatio }
         : {}),
+      ...(typeof patch.defaultStylePreset === 'string' && STYLE_PRESETS.some((s) => s.id === patch.defaultStylePreset)
+        ? { defaultStylePreset: patch.defaultStylePreset }
+        : {}),
+      ...(typeof patch.brandWatermarkEnabled === 'boolean' ? { brandWatermarkEnabled: patch.brandWatermarkEnabled } : {}),
+      ...(typeof patch.showPriceBadge === 'boolean' ? { showPriceBadge: patch.showPriceBadge } : {}),
       ...(typeof patch.separateGeminiApiKey === 'string' ? { separateGeminiApiKey: patch.separateGeminiApiKey.trim() } : {}),
       ...(patch.dailyQuotaCap !== undefined ? { dailyQuotaCap: Math.max(1, Math.min(20, Number(patch.dailyQuotaCap) || 8)) } : {}),
       ...(Array.isArray(patch.excludedProductIds)
@@ -227,29 +290,10 @@ export function registerContentStudioRoutes(app, deps) {
     if (!store.dailyUsage || typeof store.dailyUsage !== 'object') store.dailyUsage = {};
     if (!store.dailyUsage[dateKey]) store.dailyUsage[dateKey] = { images: 0, videos: 0, reviews: 0, published: 0 };
     store.dailyUsage[dateKey][field] = (Number(store.dailyUsage[dateKey][field]) || 0) + 1;
-    // Keep last 30 days only
     const keys = Object.keys(store.dailyUsage).sort().slice(-30);
     const trimmed = {};
     for (const k of keys) trimmed[k] = store.dailyUsage[k];
     store.dailyUsage = trimmed;
-  }
-
-  function flattenStoreReviews() {
-    const raw = typeof getReviews === 'function' ? getReviews() : [];
-    if (Array.isArray(raw)) return raw;
-    if (raw && typeof raw === 'object') {
-      const out = [];
-      for (const [pid, list] of Object.entries(raw)) {
-        if (!Array.isArray(list)) continue;
-        for (const r of list) {
-          if (r && typeof r === 'object') {
-            out.push({ ...r, productId: r.productId || (pid !== 'unassigned' ? pid : '') });
-          }
-        }
-      }
-      return out;
-    }
-    return [];
   }
 
   function computeProductDemandRanking() {
@@ -276,7 +320,6 @@ export function registerContentStudioRoutes(app, deps) {
       }
     }
 
-    // Count recent omnichannel inquiries per product (from omnichannel_inbox.json if present)
     const inquiryCounts = new Map();
     try {
       const omniPath = join(getPersistentDataDirectory(), 'omnichannel_inbox.json');
@@ -307,19 +350,22 @@ export function registerContentStudioRoutes(app, deps) {
 
     const postStats = new Map();
     for (const it of (studioStore.items || [])) {
-      const pid = String(it.productId || '');
-      if (!pid) continue;
-      const cur = postStats.get(pid) || { total: 0, last7d: 0, videos7d: 0, lastPostedAt: '' };
-      cur.total++;
-      const t = new Date(it.createdAt || 0).getTime();
-      if (!isNaN(t) && (nowMs - t) < day7) {
-        cur.last7d++;
-        if (it.type === 'video') cur.videos7d++;
+      const pids = Array.isArray(it.productIds) && it.productIds.length > 0 ? it.productIds : (it.productId ? [it.productId] : []);
+      for (const rawPid of pids) {
+        const pid = String(rawPid || '');
+        if (!pid) continue;
+        const cur = postStats.get(pid) || { total: 0, last7d: 0, videos7d: 0, lastPostedAt: '' };
+        cur.total++;
+        const t = new Date(it.createdAt || 0).getTime();
+        if (!isNaN(t) && (nowMs - t) < day7) {
+          cur.last7d++;
+          if (it.type === 'video') cur.videos7d++;
+        }
+        if (!cur.lastPostedAt || String(it.createdAt || '') > cur.lastPostedAt) {
+          cur.lastPostedAt = it.createdAt || '';
+        }
+        postStats.set(pid, cur);
       }
-      if (!cur.lastPostedAt || String(it.createdAt || '') > cur.lastPostedAt) {
-        cur.lastPostedAt = it.createdAt || '';
-      }
-      postStats.set(pid, cur);
     }
 
     return activeProducts.map((p) => {
@@ -352,10 +398,58 @@ export function registerContentStudioRoutes(app, deps) {
     }).sort((a, b) => b.demandScore - a.demandScore);
   }
 
+  function build7DayCalendar(cfg, rankedProducts, queueItems) {
+    const eligible = rankedProducts.filter((p) => !p.excluded);
+    const activeTimes = (cfg.scheduleTimesDhaka || DEFAULT_SCHEDULE_TIMES).slice(0, cfg.dailyPostsTarget);
+    const days = [];
+    let posterCursor = 0;
+    let videoCursor = 0;
+
+    for (let d = 0; d < 7; d++) {
+      const { dateKey, weekday } = getDhakaNowParts(d);
+      const dayItems = (queueItems || []).filter((it) =>
+        String(it.scheduledFor || '').startsWith(dateKey) || String(it.createdAt || '').startsWith(dateKey)
+      );
+      const slots = activeTimes.map((timeStr, sIdx) => {
+        let slotType = 'poster';
+        if (cfg.dailyVideoTarget > 0 && sIdx === Math.min(1, activeTimes.length - 1)) slotType = 'video';
+        else if (cfg.dailyReviewTarget > 0 && sIdx === Math.min(2, activeTimes.length - 1)) slotType = 'review_card';
+
+        const matchedItem = dayItems.find((it) => String(it.scheduledFor || '').includes(timeStr))
+          || (d === 0 ? dayItems[sIdx] : null);
+
+        let plannedProd = null;
+        if (eligible.length > 0) {
+          if (slotType === 'video') {
+            plannedProd = eligible[videoCursor % Math.min(eligible.length, 6)];
+            videoCursor++;
+          } else {
+            plannedProd = eligible[posterCursor % eligible.length];
+            posterCursor++;
+          }
+        }
+        const stylePreset = STYLE_PRESETS[(d + sIdx) % STYLE_PRESETS.length];
+        return {
+          time: timeStr,
+          slotType,
+          stylePresetId: stylePreset.id,
+          styleEmoji: stylePreset.emoji,
+          styleLabel: stylePreset.label,
+          plannedProductId: plannedProd?.id || '',
+          plannedProductName: plannedProd?.name || 'Auto-Selected Product',
+          plannedProductImage: plannedProd?.image || '',
+          existingItemId: matchedItem?.id || '',
+          status: matchedItem ? matchedItem.status : 'planned',
+        };
+      });
+      days.push({ dateKey, weekday, isToday: d === 0, slots });
+    }
+    return days;
+  }
+
   async function loadReferenceImageBase64(rawUrl, brand) {
     const s = String(rawUrl || '').trim();
     if (!s) return null;
-    // Try local uploads file first (instant 0ms!)
     if (s.startsWith('/uploads/')) {
       const fileName = s.replace(/^\/uploads\//, '');
       const candidates = [
@@ -373,7 +467,6 @@ export function registerContentStudioRoutes(app, deps) {
         }
       }
     }
-    // Remote URL fetch
     const targetUrl = /^https?:\/\//i.test(s) ? s : (s.startsWith('/') && brand?.domain ? `https://${brand.domain}${s}` : '');
     if (!targetUrl) return null;
     try {
@@ -401,14 +494,35 @@ export function registerContentStudioRoutes(app, deps) {
     return { fileName, relativeUrl: `/uploads/${fileName}`, fullPath };
   }
 
-  async function generateBengaliCaption({ apiKey, storeName, domain, delIn, delOut, type, product, angle, reviewObj, screenshotRef }) {
+  async function generateBengaliCaption({ apiKey, storeName, domain, delIn, delOut, type, product, comboProducts = [], comboOfferNote = '', angle, reviewObj, screenshotRef, toneStyle = '' }) {
     const price = Number(product?.salePrice || product?.price || 0);
     const kb = product && typeof getCachedProductKnowledge === 'function' ? getCachedProductKnowledge(product) : null;
     const kbSummary = kb ? [kb.benefits || kb.summaryBn, kb.howToUse, kb.suitableFor].filter(Boolean).join(' | ').slice(0, 320) : '';
     const prodLink = product ? `https://${domain}/product/${product.slug || product.id}` : `https://${domain}`;
 
     let prompt = '';
-    if (type === 'review_card' || type === 'review_screenshot') {
+    if (type === 'combo_poster' && comboProducts.length >= 2) {
+      const pA = comboProducts[0];
+      const pB = comboProducts[1];
+      const prA = Number(pA.salePrice || pA.price || 0);
+      const prB = Number(pB.salePrice || pB.price || 0);
+      prompt = `You are a top Bangladeshi Facebook & Instagram e-commerce copywriter for "${storeName}".
+Write a high-converting Bangladeshi Bengali COMBO OFFER post caption featuring BOTH products together!
+Product 1: ${pA.name} (৳${prA})
+Product 2: ${pB.name} (৳${prB})
+Combined Total: ৳${prA + prB}
+${comboOfferNote ? `Special Combo Offer Note: ${comboOfferNote}` : ''}
+Delivery: Inside Dhaka ৳${delIn}, Outside Dhaka ৳${delOut} (100% Cash on Delivery across Bangladesh).
+Style: ${toneStyle || angle?.label || 'High-Converting Combo'}
+
+FORMAT STRICTLY:
+- Line 1: Scroll-stopping Combo Hook in Bengali with 1 emoji
+- Explain why using these 2 products together gives double results (3 crisp ✅ bullet points)
+- Mention exact prices & 100% Cash on Delivery across Bangladesh
+- Strong CTA: "এই কম্বোটি নিতে কমেন্টে 'COMBO' বা 'PP' লিখুন অথবা ইনবক্স করুন! 🛍️"
+- 5 relevant hashtags
+Max 115 words, natural Bengali, gender-neutral (never assume ভাই/আপু). Return ONLY the caption text.`;
+    } else if (type === 'review_card' || type === 'review_screenshot') {
       prompt = `You are a top Bangladeshi Facebook & Instagram e-commerce copywriter for "${storeName}".
 Write a high-converting, warm, authentic Bangladeshi Bengali Social Proof Review post caption!
 ${product ? `Product: ${product.name} | Price: ৳${price} | Link: ${prodLink}` : ''}
@@ -436,13 +550,13 @@ FORMAT STRICTLY:
 - 3 punchy bullet benefits (✨)
 - Offer/Delivery trust line (৳${price}, 100% COD)
 - Strong CTA: "নিতে চাইলে কমেন্টে 'PP' লিখুন অথবা সরাসরি ইনবক্স করুন! 🛍️"
-- 5 relevant hashtags (#skincare #bangladesh #${storeName.toLowerCase().replace(/[^a-z0-9]/g, '')} etc.)
+- 5 relevant hashtags
 Max 95 words, natural Bengali, gender-neutral. Return ONLY the caption text.`;
     } else {
       prompt = `You are a top Bangladeshi e-commerce copywriter for "${storeName}".
 Write a market-friendly, 100% professional, high-converting Bangladeshi Bengali Facebook & Instagram post caption!
 Product: ${product?.name} | Price: ৳${price} | Link: ${prodLink}
-Marketing Angle: ${angle?.label} — ${angle?.captionDirective || ''}
+Marketing Style: ${toneStyle || angle?.label || 'Studio Luxury'} — ${angle?.captionDirective || ''}
 ${kbSummary ? `Verified Product Benefits: ${kbSummary}` : ''}
 Delivery: Inside Dhaka ৳${delIn}, Outside Dhaka ৳${delOut} (100% Cash on Delivery across Bangladesh).
 
@@ -472,12 +586,67 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       }
     }
 
-    // Clean Bengali fallback caption if text API hiccups
+    if (type === 'combo_poster' && comboProducts.length >= 2) {
+      const pA = comboProducts[0];
+      const pB = comboProducts[1];
+      const tot = Number(pA.salePrice || pA.price || 0) + Number(pB.salePrice || pB.price || 0);
+      return `🔥 স্পেশাল কম্বো অফার — ${pA.name} + ${pB.name}!\n\n✅ একসাথে নিলে ডাবল রেজাল্ট ও একটাই ডেলিভারি চার্জ\n✅ ১০০% অরিজিনাল অথেনটিক গ্যারান্টি\n✅ মোট দাম ৳${tot}${comboOfferNote ? ` (${comboOfferNote})` : ''} · ক্যাশ অন ডেলিভারি\n\n📩 অর্ডার করতে কমেন্টে 'COMBO' বা 'PP' লিখুন অথবা ইনবক্স করুন!`;
+    }
     const prodLabel = product ? `${product.name} (৳${price})` : storeName;
     return `✨ ${prodLabel} — ১০০% অরিজিনাল কোয়ালিটি এখন ${storeName}-এ!\n\n✅ প্রিমিয়াম অথেনটিক প্রোডাক্ট\n✅ সারাদেশে ১০০% ক্যাশ অন ডেলিভারি\n✅ ঢাকার ভেতরে ৳${delIn} ও ঢাকার বাইরে ৳${delOut}\n\n📩 অর্ডার করতে কমেন্টে 'PP' লিখুন অথবা সরাসরি ইনবক্স করুন!\n🔗 ${prodLink}`;
   }
 
-  async function generateStudioItem({ type = 'poster', productId = '', reviewId = '', angleIndex = null, scheduledFor = '', forceNow = false }) {
+  async function generateVisualAsset({ apiKey, cfg, storeName, type, fullProduct, comboProducts = [], comboOfferNote = '', angle, chosenReview, refImgs = [] }) {
+    const ai = new GoogleGenAI({ apiKey });
+    const brandHint = cfg.brandWatermarkEnabled
+      ? ` Subtle minimalist luxury "${storeName}" watermark badge tucked cleanly in a corner.`
+      : '';
+    const priceHint = cfg.showPriceBadge && fullProduct
+      ? ` Include a sleek minimal gold price pill showing "৳${Number(fullProduct.salePrice || fullProduct.price || 0)}".`
+      : '';
+
+    if (type === 'video') {
+      const modelUsed = cfg.videoModel || 'gemini-omni-1.2-flash';
+      const vPrompt = `${angle.prompt} Feature product "${fullProduct.name}" cleanly in a vertical 9:16 or 4:5 social commercial frame.`;
+      const vInput = refImgs[0]
+        ? [{ type: 'image', data: refImgs[0].base64, mime_type: refImgs[0].mimeType }, { type: 'text', text: vPrompt }]
+        : vPrompt;
+      const interaction = await ai.interactions.create({ model: modelUsed, input: vInput });
+      const videoB64 = interaction?.output_video?.data;
+      if (!videoB64) throw new Error('Video model returned empty output_video');
+      const saved = saveGeneratedMediaBuffer(Buffer.from(videoB64, 'base64'), 'mp4');
+      return { mediaUrl: saved.relativeUrl, mediaType: 'video', modelUsed };
+    }
+
+    const modelUsed = cfg.imageModel || 'gemini-3.1-flash-lite-image';
+    let imgPrompt = '';
+    if (type === 'combo_poster' && comboProducts.length >= 2) {
+      imgPrompt = `${angle.visualDirective} Display BOTH exact products from the 2 reference images side-by-side harmoniously as a luxury Duo Combo Set ("${comboProducts[0].name}" and "${comboProducts[1].name}") for brand "${storeName}". Keep BOTH product bottles/packaging 100% faithful and authentic to their reference photos with balanced scale and studio reflections.${brandHint}${comboOfferNote ? ` Theme: ${comboOfferNote}.` : ''} Do NOT add garbled random text.`;
+    } else if (type === 'review_card') {
+      const revSnippet = String(chosenReview?.comment || chosenReview?.text || '100% Original & Amazing Quality!').slice(0, 120);
+      imgPrompt = `Design a clean, ultra-professional, luxury e-commerce Customer Testimonial & Social Proof poster for "${storeName}". Place the EXACT product from the reference image prominently on a sleek warm cream & gold studio backdrop with 5 glowing golden stars (★★★★★) and refined high-trust editorial styling representing a verified 5-star review ("${revSnippet}"). Keep product packaging 100% authentic and sharp.${brandHint} Avoid garbled tiny text.`;
+    } else {
+      imgPrompt = `${angle.visualDirective} Product: "${fullProduct.name}" for brand "${storeName}". 100% market-friendly, crisp, commercial e-commerce poster ready for Facebook & Instagram.${brandHint}${priceHint} Do NOT add garbled random text; let the authentic product shine cleanly!`;
+    }
+
+    const inputParts = [
+      ...refImgs.map((r) => ({ type: 'image', data: r.base64, mime_type: r.mimeType })),
+      { type: 'text', text: imgPrompt },
+    ];
+    const interaction = await ai.interactions.create({
+      model: modelUsed,
+      input: inputParts,
+      response_format: { type: 'image', aspect_ratio: cfg.aspectRatio || '4:5', image_size: '1K' },
+    });
+    const imgB64 = interaction?.output_image?.data;
+    if (!imgB64) throw new Error('Image model returned empty output_image');
+    const mime = String(interaction?.output_image?.mime_type || 'image/png');
+    const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : 'png';
+    const saved = saveGeneratedMediaBuffer(Buffer.from(imgB64, 'base64'), ext);
+    return { mediaUrl: saved.relativeUrl, mediaType: 'image', modelUsed };
+  }
+
+  async function generateStudioItem({ type = 'poster', productId = '', productIds = [], comboOfferNote = '', stylePresetId = '', reviewId = '', angleIndex = null, scheduledFor = '', forceNow = false }) {
     const cfg = getStudioConfig();
     const apiKey = resolveStudioApiKey(cfg);
     if (!apiKey) throw new Error('Gemini API Key কনফিগার করা নেই! Settings অথবা Content Studio-তে API Key দিন।');
@@ -503,9 +672,19 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     const pickProductObj = (pid) => fullCatalog.find((p) => String(p.id) === String(pid)) || null;
 
     let chosenRanked = productId ? ranked.find((p) => String(p.id) === String(productId)) : null;
+    let comboProductObjs = [];
     let chosenReview = null;
 
-    if (type === 'review_card') {
+    if (type === 'combo_poster') {
+      const cleanIds = Array.isArray(productIds) ? productIds.map((x) => String(x).trim()).filter(Boolean) : [];
+      const firstId = cleanIds[0] || eligible[0]?.id;
+      const secondId = cleanIds[1] || eligible.find((p) => p.id !== firstId)?.id || eligible[0]?.id;
+      const pA = pickProductObj(firstId) || ranked.find((p) => p.id === firstId);
+      const pB = pickProductObj(secondId) || ranked.find((p) => p.id === secondId);
+      if (!pA || !pB) throw new Error('কম্বো পোস্টারের জন্য কমপক্ষে ২টি প্রোডাক্ট সিলেক্ট করুন');
+      comboProductObjs = [pA, pB];
+      chosenRanked = ranked.find((p) => p.id === String(pA.id)) || eligible[0];
+    } else if (type === 'review_card') {
       const allRevs = flattenStoreReviews().filter((r) => Number(r.rating || 5) >= 4 && String(r.comment || r.text || '').trim().length >= 8);
       const alreadyRevIds = new Set(store.items.filter((i) => i.reviewId).map((i) => String(i.reviewId)));
       chosenReview = reviewId
@@ -516,12 +695,10 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       }
       if (!chosenRanked) chosenRanked = eligible[0];
     } else if (type === 'video') {
-      // Pick HIGHEST-DEMAND product not given a video recently (supports smart re-video with fresh angle!)
       if (!chosenRanked) {
         chosenRanked = eligible.find((p) => p.videosLast7d === 0) || eligible[0];
       }
     } else {
-      // Poster: Pick least-recently-posted eligible product (if small catalog, allows up to repeatSmallCatalogCount× with fresh angle!)
       if (!chosenRanked) {
         const sortedByFreshness = [...eligible].sort((a, b) => {
           if (a.postsLast7d !== b.postsLast7d) return a.postsLast7d - b.postsLast7d;
@@ -532,76 +709,41 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     }
 
     const fullProduct = pickProductObj(chosenRanked.id) || chosenRanked;
-    const refImg = await loadReferenceImageBase64(chosenRanked.image, brand);
+    const refImgs = [];
+    if (type === 'combo_poster') {
+      for (const cp of comboProductObjs) {
+        const rawImg = (Array.isArray(cp.images) && cp.images[0]) || cp.image || '';
+        const loaded = await loadReferenceImageBase64(rawImg, brand);
+        if (loaded) refImgs.push(loaded);
+      }
+    } else {
+      const loaded = await loadReferenceImageBase64(chosenRanked.image, brand);
+      if (loaded) refImgs.push(loaded);
+    }
 
     const priorCount = chosenRanked.totalPosts || 0;
+    const presetOverride = stylePresetId ? STYLE_PRESETS.find((s) => s.id === stylePresetId) : null;
     const angle = type === 'video'
       ? VIDEO_ANGLES[(angleIndex !== null ? angleIndex : priorCount) % VIDEO_ANGLES.length]
-      : MARKETING_ANGLES[(angleIndex !== null ? angleIndex : priorCount) % MARKETING_ANGLES.length];
+      : (presetOverride || STYLE_PRESETS[(angleIndex !== null ? angleIndex : priorCount) % STYLE_PRESETS.length]);
 
-    const ai = new GoogleGenAI({ apiKey });
-    let mediaUrl = '';
-    let mediaType = 'image';
-    let modelUsed = '';
-
+    let asset;
     try {
-      if (type === 'video') {
-        modelUsed = cfg.videoModel || 'gemini-omni-1.2-flash';
-        const vPrompt = `${angle.prompt} Feature product "${fullProduct.name}" cleanly in a vertical 9:16 or square social commercial frame.`;
-        const vInput = refImg
-          ? [{ type: 'image', data: refImg.base64, mime_type: refImg.mimeType }, { type: 'text', text: vPrompt }]
-          : vPrompt;
-        const interaction = await ai.interactions.create({
-          model: modelUsed,
-          input: vInput,
-        });
-        const videoB64 = interaction?.output_video?.data;
-        if (!videoB64) throw new Error('Video model returned empty output_video');
-        const saved = saveGeneratedMediaBuffer(Buffer.from(videoB64, 'base64'), 'mp4');
-        mediaUrl = saved.relativeUrl;
-        mediaType = 'video';
-      } else if (type === 'review_card') {
-        modelUsed = cfg.imageModel || 'gemini-3.1-flash-lite-image';
-        const revSnippet = String(chosenReview?.comment || chosenReview?.text || '100% Original & Amazing Quality!').slice(0, 120);
-        const rPrompt = `Design a clean, ultra-professional, luxury e-commerce Customer Testimonial & Social Proof poster for "${storeName}". Place the EXACT product from the reference image prominently on the right/center on a sleek warm cream & gold studio background. Add 5 glowing golden stars (★★★★★) and a clean minimalist luxury aesthetic card layout. Do NOT distort the product packaging or bottle label; keep it 100% authentic and sharp. Avoid garbled tiny text; focus on clean high-trust commercial visual appeal representing a 5-star customer review ("${revSnippet}").`;
-        const iInput = refImg
-          ? [{ type: 'image', data: refImg.base64, mime_type: refImg.mimeType }, { type: 'text', text: rPrompt }]
-          : rPrompt;
-        const interaction = await ai.interactions.create({
-          model: modelUsed,
-          input: iInput,
-          response_format: { type: 'image', aspect_ratio: cfg.aspectRatio || '4:5', image_size: '1K' },
-        });
-        const imgB64 = interaction?.output_image?.data;
-        if (!imgB64) throw new Error('Image model returned empty output_image');
-        const mime = String(interaction?.output_image?.mime_type || 'image/png');
-        const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : 'png';
-        const saved = saveGeneratedMediaBuffer(Buffer.from(imgB64, 'base64'), ext);
-        mediaUrl = saved.relativeUrl;
-        mediaType = 'image';
-      } else {
-        modelUsed = cfg.imageModel || 'gemini-3.1-flash-lite-image';
-        const pPrompt = `${angle.visualDirective} Product name: "${fullProduct.name}" for brand "${storeName}". Make it 100% market-friendly, crisp, clean commercial e-commerce photography ready for Facebook & Instagram ads. Do NOT add garbled random text; let the real product packaging shine cleanly!`;
-        const iInput = refImg
-          ? [{ type: 'image', data: refImg.base64, mime_type: refImg.mimeType }, { type: 'text', text: pPrompt }]
-          : pPrompt;
-        const interaction = await ai.interactions.create({
-          model: modelUsed,
-          input: iInput,
-          response_format: { type: 'image', aspect_ratio: cfg.aspectRatio || '4:5', image_size: '1K' },
-        });
-        const imgB64 = interaction?.output_image?.data;
-        if (!imgB64) throw new Error('Image model returned empty output_image');
-        const mime = String(interaction?.output_image?.mime_type || 'image/png');
-        const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : 'png';
-        const saved = saveGeneratedMediaBuffer(Buffer.from(imgB64, 'base64'), ext);
-        mediaUrl = saved.relativeUrl;
-        mediaType = 'image';
-      }
+      asset = await generateVisualAsset({
+        apiKey,
+        cfg,
+        storeName,
+        type,
+        fullProduct,
+        comboProducts: comboProductObjs,
+        comboOfferNote,
+        angle,
+        chosenReview,
+        refImgs,
+      });
     } catch (genErr) {
       const msg = String(genErr?.message || genErr);
       if (/429|quota|RESOURCE_EXHAUSTED|rate.?limit/i.test(msg)) {
-        saveStudioConfigPatch({ enabled: false });
         const igNow = getIntegrations() || {};
         saveIntegrations({
           ...igNow,
@@ -613,7 +755,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
             toUsername: 'all',
             fromUsername: 'content-studio',
             fromName: 'AI Content Studio',
-            message: `⚠️ Gemini API কোটা লিমিটের কারণে Content Studio অটো-পজ হয়েছে (Auto-Reply নিরাপদ আছে)। Error: ${msg.slice(0, 120)}`,
+            message: `⚠️ Gemini API কোটা লিমিটের কারণে Content Studio অটো-পজ হয়েছে (Auto-Reply নিরাপদ আছে)।`,
           });
         } catch (_) {}
       }
@@ -628,27 +770,42 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       delOut,
       type,
       product: fullProduct,
+      comboProducts: comboProductObjs,
+      comboOfferNote,
       angle,
       reviewObj: chosenReview,
     });
 
+    const allItemProdIds = type === 'combo_poster'
+      ? comboProductObjs.map((p) => String(p.id))
+      : [String(fullProduct.id)];
+    const displayName = type === 'combo_poster'
+      ? `${comboProductObjs[0].name} + ${comboProductObjs[1].name}`
+      : fullProduct.name;
+    const displayPrice = type === 'combo_poster'
+      ? Number(comboProductObjs[0].salePrice || comboProductObjs[0].price || 0) + Number(comboProductObjs[1].salePrice || comboProductObjs[1].price || 0)
+      : Number(fullProduct.salePrice || fullProduct.price || 0);
+
     const newItem = {
       id: `cs_${Date.now()}_${randomUUID().slice(0, 5)}`,
-      type, // 'poster' | 'video' | 'review_card' | 'review_screenshot'
+      type, // 'poster' | 'combo_poster' | 'video' | 'review_card' | 'review_screenshot'
       status: 'draft', // 'draft' | 'published' | 'failed'
       productId: String(fullProduct.id),
-      productName: fullProduct.name,
-      productPrice: Number(fullProduct.salePrice || fullProduct.price || 0),
+      productIds: allItemProdIds,
+      productName: displayName,
+      productPrice: displayPrice,
+      comboOfferNote: comboOfferNote || '',
       reviewId: chosenReview?.id ? String(chosenReview.id) : '',
       angleId: angle.id,
       angleLabel: angle.label,
-      modelUsed,
-      mediaType,
-      mediaUrl,
+      modelUsed: asset.modelUsed,
+      mediaType: asset.mediaType,
+      mediaUrl: asset.mediaUrl,
       caption,
       scheduledFor: scheduledFor || '',
       fbPostId: '',
       igMediaId: '',
+      metrics: null,
       publishError: '',
       createdAt: new Date().toISOString(),
       publishedAt: null,
@@ -661,8 +818,8 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     return newItem;
   }
 
-  function autoPinPostToCommentAi(postId, product) {
-    if (!postId || !product?.id) return;
+  function autoPinPostToCommentAi(postId, productIds, label) {
+    if (!postId || !Array.isArray(productIds) || productIds.length === 0) return;
     try {
       const ig = getIntegrations() || {};
       const curOmni = ig.omnichannel || {};
@@ -672,8 +829,8 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       const nextPins = [
         {
           postId: String(postId),
-          label: String(product.name || '').slice(0, 60),
-          productIds: [String(product.id)],
+          label: String(label || '').slice(0, 60),
+          productIds: productIds.map((id) => String(id)).slice(0, 4),
           customOfferNote: '',
         },
         ...filtered,
@@ -697,7 +854,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     const fbCfg = ig?.omnichannel?.messenger || {};
     const igCfg = ig?.omnichannel?.instagram || {};
     const pageToken = String(fbCfg.pageAccessToken || '').trim();
-    const pageId = String(fbCfg.pageId || '').trim();
+    const pageId = String(fbCfg.pageId || '').trim() || 'me';
     const igToken = String(igCfg.accessToken || pageToken).trim();
     const igAccountId = String(igCfg.igAccountId || '').trim();
 
@@ -715,44 +872,29 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     let igMediaId = '';
     const errors = [];
 
-    // 1. Publish to Facebook Page
     if (cfg.publishFacebook) {
-      if (!pageToken || !pageId) {
-        errors.push('Facebook Page ID বা Access Token সেট করা নেই (Omnichannel Settings থেকে কানেক্ট করুন)');
+      if (!pageToken) {
+        errors.push('Facebook Page Access Token সেট করা নেই (Omnichannel Settings থেকে কানেক্ট করুন)');
       } else {
         try {
           if (item.mediaType === 'video') {
             const r = await fetch(`https://graph-video.facebook.com/v21.0/${encodeURIComponent(pageId)}/videos?access_token=${encodeURIComponent(pageToken)}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                file_url: publicMediaUrl,
-                description: item.caption || '',
-                published: true,
-              }),
+              body: JSON.stringify({ file_url: publicMediaUrl, description: item.caption || '', published: true }),
             });
             const j = await r.json().catch(() => ({}));
-            if (r.ok && j.id) {
-              fbPostId = `${pageId}_${j.id}`;
-            } else {
-              errors.push(`FB Video: ${j?.error?.message || `HTTP ${r.status}`}`);
-            }
+            if (r.ok && j.id) fbPostId = `${pageId}_${j.id}`;
+            else errors.push(`FB Video: ${j?.error?.message || `HTTP ${r.status}`}`);
           } else {
             const r = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/photos?access_token=${encodeURIComponent(pageToken)}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                url: publicMediaUrl,
-                caption: item.caption || '',
-                published: true,
-              }),
+              body: JSON.stringify({ url: publicMediaUrl, caption: item.caption || '', published: true }),
             });
             const j = await r.json().catch(() => ({}));
-            if (r.ok && (j.post_id || j.id)) {
-              fbPostId = String(j.post_id || `${pageId}_${j.id}`);
-            } else {
-              errors.push(`FB Photo: ${j?.error?.message || `HTTP ${r.status}`}`);
-            }
+            if (r.ok && (j.post_id || j.id)) fbPostId = String(j.post_id || `${pageId}_${j.id}`);
+            else errors.push(`FB Photo: ${j?.error?.message || `HTTP ${r.status}`}`);
           }
         } catch (fbErr) {
           errors.push(`FB Network: ${fbErr?.message || fbErr}`);
@@ -760,7 +902,6 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       }
     }
 
-    // 2. Optional Publish to Instagram Business Account
     if (cfg.publishInstagram && igAccountId && igToken) {
       try {
         const createBody = item.mediaType === 'video'
@@ -773,9 +914,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
         });
         const j1 = await r1.json().catch(() => ({}));
         if (r1.ok && j1.id) {
-          if (item.mediaType === 'video') {
-            await new Promise((r) => setTimeout(r, 8000));
-          }
+          if (item.mediaType === 'video') await new Promise((r) => setTimeout(r, 8000));
           const r2 = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(igAccountId)}/media_publish?access_token=${encodeURIComponent(igToken)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -800,10 +939,10 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     if (ok) {
       item.publishedAt = new Date().toISOString();
       bumpTodayUsage(store, 'published');
-      // Auto-Pin newly published Post ID -> Product ID in Comment AI so every "PP" comment converts instantly!
-      if (cfg.autoPinCommentProduct && item.productId) {
-        if (fbPostId) autoPinPostToCommentAi(fbPostId, { id: item.productId, name: item.productName });
-        if (igMediaId) autoPinPostToCommentAi(igMediaId, { id: item.productId, name: item.productName });
+      const pinProdIds = Array.isArray(item.productIds) && item.productIds.length > 0 ? item.productIds : (item.productId ? [item.productId] : []);
+      if (cfg.autoPinCommentProduct && pinProdIds.length > 0) {
+        if (fbPostId) autoPinPostToCommentAi(fbPostId, pinProdIds, item.productName);
+        if (igMediaId) autoPinPostToCommentAi(igMediaId, pinProdIds, item.productName);
       }
       try {
         addStaffNotification({
@@ -819,9 +958,9 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     return { ok, item, errors };
   }
 
-  // Background Dhaka-Time Smart Auto-Scheduler (runs every 60 seconds!)
+  // Background Dhaka-Time Smart Auto-Scheduler (every 60s)
   async function runAutoSchedulerTick() {
-    if (schedulerBusy) return;
+    if (schedulerBusy || batchJob.running) return;
     const cfg = getStudioConfig();
     if (!cfg.enabled) return;
 
@@ -841,15 +980,12 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       const todayU = getTodayUsage(store);
       if (todayU.totalGenerated >= cfg.dailyQuotaCap) return;
 
-      // Decide content mix for this slot:
-      // 1. Check if there is a queued admin review_screenshot draft waiting to publish!
       const waitingScreenshot = store.items.find((x) => x.status === 'draft' && x.type === 'review_screenshot');
       if (waitingScreenshot && cfg.publishMode === 'autopilot') {
         await publishQueueItemToMeta(waitingScreenshot.id);
         return;
       }
 
-      // 2. Decide whether this slot should be Video, Review Card, or Product Poster!
       let slotType = 'poster';
       if (todayU.videos < cfg.dailyVideoTarget && slotIndex === Math.min(1, activeSlots.length - 1)) {
         slotType = 'video';
@@ -874,7 +1010,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
   if (typeof schedulerTimer.unref === 'function') schedulerTimer.unref();
 
   // =========================================================================
-  // ADMIN REST APIs FOR AI CONTENT STUDIO
+  // ADMIN REST APIs
   // =========================================================================
   app.get('/api/admin/content-studio/overview', adminAuth, (_req, res) => {
     try {
@@ -882,21 +1018,42 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       const store = loadStudioStore();
       const todayUsage = getTodayUsage(store);
       const products = computeProductDemandRanking();
+      const commentLeadMap = loadCommentLeadStatsByPost();
       const ig = getIntegrations() || {};
-      const fbConnected = Boolean(ig?.omnichannel?.messenger?.pageAccessToken && ig?.omnichannel?.messenger?.pageId);
+      const settings = getSettings() || {};
+      const brand = resolveStoreBrand();
+      const fbConnected = Boolean(ig?.omnichannel?.messenger?.pageAccessToken);
+      const fbPageName = String(ig?.omnichannel?.messenger?.pageName || settings.storeName || brand.name || 'Facebook Page');
       const igConnected = Boolean(ig?.omnichannel?.instagram?.igAccountId && (ig?.omnichannel?.instagram?.accessToken || ig?.omnichannel?.messenger?.pageAccessToken));
+      const igUsername = String(ig?.omnichannel?.instagram?.igUsername || '');
+      const geminiConnected = Boolean(resolveStudioApiKey(config));
       const reviewsCount = flattenStoreReviews().filter((r) => Number(r.rating || 5) >= 4).length;
       const { dateKey, hhmm } = getDhakaNowParts();
+
+      const enrichedQueue = store.items.slice(0, 60).map((it) => {
+        const cStats = (it.fbPostId && commentLeadMap.get(it.fbPostId)) || (it.igMediaId && commentLeadMap.get(it.igMediaId)) || null;
+        return { ...it, commentLeads: cStats || { comments: 0, privateDms: 0, phoneLeads: 0 } };
+      });
+      const calendar7d = build7DayCalendar(config, products, enrichedQueue);
+
       res.json({
         ok: true,
+        storeName: settings.storeName || brand.name || 'Store',
+        storeDomain: brand.domain || '',
+        fbPageName,
+        igUsername,
+        geminiConnected,
         config: { ...config, separateGeminiApiKey: config.separateGeminiApiKey ? '••••••' : '', hasSeparateKey: Boolean(config.separateGeminiApiKey) },
+        stylePresets: STYLE_PRESETS.map((s) => ({ id: s.id, label: s.label, emoji: s.emoji })),
         todayUsage,
         dhakaNow: `${dateKey} ${hhmm}`,
         fbConnected,
         igConnected,
         reviewsCount,
+        batchJob,
+        calendar7d,
         products,
-        queue: store.items.slice(0, 60),
+        queue: enrichedQueue,
       });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Failed to load Content Studio overview' });
@@ -917,11 +1074,15 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
   app.post('/api/admin/content-studio/generate', adminAuth, async (req, res) => {
     try {
       const body = req.body || {};
-      const type = ['poster', 'video', 'review_card'].includes(body.type) ? body.type : 'poster';
+      const type = ['poster', 'combo_poster', 'video', 'review_card'].includes(body.type) ? body.type : 'poster';
       const item = await generateStudioItem({
         type,
         productId: String(body.productId || '').trim(),
+        productIds: Array.isArray(body.productIds) ? body.productIds : [],
+        comboOfferNote: String(body.comboOfferNote || '').trim(),
+        stylePresetId: String(body.stylePresetId || '').trim(),
         reviewId: String(body.reviewId || '').trim(),
+        scheduledFor: String(body.scheduledFor || '').trim(),
         forceNow: true,
       });
       let publishResult = null;
@@ -934,7 +1095,178 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     }
   });
 
-  // Upload Real WhatsApp / Messenger Customer Review Screenshot -> AI writes Bengali caption & queues it!
+  // 1-Click Full Today's Batch Generator (4–7 mixed items asynchronously with live progress!)
+  app.post('/api/admin/content-studio/generate-batch', adminAuth, (req, res) => {
+    if (batchJob.running) {
+      return res.json({ ok: true, alreadyRunning: true, batchJob });
+    }
+    const cfg = getStudioConfig();
+    const { dateKey } = getDhakaNowParts();
+    const count = Math.max(1, Math.min(7, Number(req.body?.count || cfg.dailyPostsTarget) || 5));
+    const includeVideo = req.body?.includeVideo !== false && cfg.dailyVideoTarget > 0;
+    const includeReview = req.body?.includeReview !== false && cfg.dailyReviewTarget > 0;
+    const activeTimes = (cfg.scheduleTimesDhaka || DEFAULT_SCHEDULE_TIMES).slice(0, count);
+
+    const plan = [];
+    for (let i = 0; i < count; i++) {
+      let t = 'poster';
+      if (includeVideo && i === Math.min(1, count - 1)) t = 'video';
+      else if (includeReview && i === Math.min(2, count - 1)) t = 'review_card';
+      plan.push({ type: t, scheduledFor: `${dateKey} ${activeTimes[i] || '12:00'}`, stylePresetId: STYLE_PRESETS[i % STYLE_PRESETS.length].id });
+    }
+
+    batchJob = { running: true, done: 0, total: plan.length, currentLabel: 'ব্যাচ শুরু হচ্ছে…', startedAt: new Date().toISOString(), finishedAt: null, lastError: '' };
+    res.json({ ok: true, started: true, batchJob });
+
+    (async () => {
+      try {
+        for (let i = 0; i < plan.length; i++) {
+          const step = plan[i];
+          batchJob.currentLabel = `${i + 1}/${plan.length}: ${step.type === 'video' ? 'AI ভিডিও রিল' : step.type === 'review_card' ? '৫★ রিভিউ কার্ড' : 'প্রো পোস্টার'} তৈরি হচ্ছে…`;
+          await generateStudioItem({
+            type: step.type,
+            stylePresetId: step.stylePresetId,
+            scheduledFor: step.scheduledFor,
+            forceNow: true,
+          });
+          batchJob.done = i + 1;
+        }
+        batchJob.currentLabel = '✅ সম্পূর্ণ ব্যাচ তৈরি হয়েছে!';
+      } catch (err) {
+        batchJob.lastError = String(err?.message || err).slice(0, 220);
+        batchJob.currentLabel = '⚠️ ব্যাচ আংশিক সম্পন্ন হয়েছে';
+      } finally {
+        batchJob.running = false;
+        batchJob.finishedAt = new Date().toISOString();
+      }
+    })();
+  });
+
+  // 1-Click Regenerate Visual Image for existing queue item (fresh style/angle!)
+  app.post('/api/admin/content-studio/queue/:id/regenerate-image', adminAuth, async (req, res) => {
+    try {
+      const cfg = getStudioConfig();
+      const apiKey = resolveStudioApiKey(cfg);
+      if (!apiKey) return res.status(400).json({ error: 'Gemini API Key কনফিগার করা নেই' });
+      const store = loadStudioStore();
+      const item = store.items.find((x) => x.id === req.params.id);
+      if (!item) return res.status(404).json({ error: 'Item not found' });
+
+      const settings = getSettings() || {};
+      const brand = resolveStoreBrand();
+      const storeName = settings.storeName || brand.name || 'Store';
+      const allProds = getCatalog()?.products || [];
+      const prodIds = Array.isArray(item.productIds) && item.productIds.length > 0 ? item.productIds : (item.productId ? [item.productId] : []);
+      const matchedProds = prodIds.map((id) => allProds.find((p) => String(p.id) === String(id))).filter(Boolean);
+      const primaryProd = matchedProds[0] || { id: item.productId, name: item.productName, price: item.productPrice };
+
+      const refImgs = [];
+      for (const mp of matchedProds.slice(0, 2)) {
+        const rawImg = (Array.isArray(mp.images) && mp.images[0]) || mp.image || '';
+        const loaded = await loadReferenceImageBase64(rawImg, brand);
+        if (loaded) refImgs.push(loaded);
+      }
+
+      const curIdx = STYLE_PRESETS.findIndex((s) => s.id === item.angleId);
+      const requestedStyle = req.body?.stylePresetId ? STYLE_PRESETS.find((s) => s.id === req.body.stylePresetId) : null;
+      const nextAngle = item.type === 'video'
+        ? VIDEO_ANGLES[(VIDEO_ANGLES.findIndex((v) => v.id === item.angleId) + 1) % VIDEO_ANGLES.length]
+        : (requestedStyle || STYLE_PRESETS[(curIdx + 1) % STYLE_PRESETS.length]);
+
+      const asset = await generateVisualAsset({
+        apiKey,
+        cfg,
+        storeName,
+        type: item.type === 'review_screenshot' ? 'poster' : item.type,
+        fullProduct: primaryProd,
+        comboProducts: matchedProds,
+        comboOfferNote: item.comboOfferNote || '',
+        angle: nextAngle,
+        refImgs,
+      });
+
+      item.mediaUrl = asset.mediaUrl;
+      item.mediaType = asset.mediaType;
+      item.modelUsed = asset.modelUsed;
+      item.angleId = nextAngle.id;
+      item.angleLabel = nextAngle.label;
+      bumpTodayUsage(store, item.type === 'video' ? 'videos' : 'images');
+      saveStudioStore(store);
+      res.json({ ok: true, item });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Regenerate failed' });
+    }
+  });
+
+  // 1-Click Rewrite Bengali Caption for existing queue item (~1.5s!)
+  app.post('/api/admin/content-studio/queue/:id/rewrite-caption', adminAuth, async (req, res) => {
+    try {
+      const cfg = getStudioConfig();
+      const apiKey = resolveStudioApiKey(cfg);
+      const store = loadStudioStore();
+      const item = store.items.find((x) => x.id === req.params.id);
+      if (!item) return res.status(404).json({ error: 'Item not found' });
+
+      const settings = getSettings() || {};
+      const brand = resolveStoreBrand();
+      const storeName = settings.storeName || brand.name || 'Store';
+      const domain = brand.domain || 'metrroma.com';
+      const delIn = Number(settings.deliveryInside ?? settings.deliveryInsideDhaka ?? 80);
+      const delOut = Number(settings.deliveryOutside ?? settings.deliveryOutsideDhaka ?? 130);
+      const allProds = getCatalog()?.products || [];
+      const prodIds = Array.isArray(item.productIds) && item.productIds.length > 0 ? item.productIds : (item.productId ? [item.productId] : []);
+      const matchedProds = prodIds.map((id) => allProds.find((p) => String(p.id) === String(id))).filter(Boolean);
+      const primaryProd = matchedProds[0] || { id: item.productId, name: item.productName, price: item.productPrice };
+      const randomAngle = STYLE_PRESETS[Math.floor(Math.random() * STYLE_PRESETS.length)];
+
+      item.caption = await generateBengaliCaption({
+        apiKey,
+        storeName,
+        domain,
+        delIn,
+        delOut,
+        type: item.type,
+        product: primaryProd,
+        comboProducts: matchedProds,
+        comboOfferNote: item.comboOfferNote || '',
+        angle: randomAngle,
+        toneStyle: String(req.body?.toneStyle || randomAngle.label),
+      });
+      saveStudioStore(store);
+      res.json({ ok: true, item });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Caption rewrite failed' });
+    }
+  });
+
+  // Live Post Engagement Sync from Meta Graph API (Likes, Comments, Shares)
+  app.post('/api/admin/content-studio/queue/:id/sync-metrics', adminAuth, async (req, res) => {
+    try {
+      const store = loadStudioStore();
+      const item = store.items.find((x) => x.id === req.params.id);
+      if (!item || !item.fbPostId) return res.status(400).json({ error: 'Published Facebook Post ID পাওয়া যায়নি' });
+      const ig = getIntegrations() || {};
+      const token = String(ig?.omnichannel?.messenger?.pageAccessToken || '').trim();
+      if (!token) return res.status(400).json({ error: 'Facebook Page Token সেট করা নেই' });
+
+      const r = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(item.fbPostId)}?fields=reactions.summary(true),comments.summary(true),shares&access_token=${encodeURIComponent(token)}`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) return res.status(400).json({ error: j?.error?.message || `Meta HTTP ${r.status}` });
+
+      item.metrics = {
+        likes: Number(j?.reactions?.summary?.total_count || 0),
+        comments: Number(j?.comments?.summary?.total_count || 0),
+        shares: Number(j?.shares?.count || 0),
+        syncedAt: new Date().toISOString(),
+      };
+      saveStudioStore(store);
+      res.json({ ok: true, item });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Sync metrics failed' });
+    }
+  });
+
+  // Upload Real WhatsApp / Messenger Review Screenshot -> AI writes Bengali caption & queues it!
   app.post('/api/admin/content-studio/upload-review-screenshot', adminAuth, async (req, res) => {
     try {
       const body = req.body || {};
@@ -978,6 +1310,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
         type: 'review_screenshot',
         status: 'draft',
         productId: prod ? String(prod.id) : '',
+        productIds: prod ? [String(prod.id)] : [],
         productName: prod ? prod.name : 'Customer Review Screenshot',
         productPrice: prod ? Number(prod.salePrice || prod.price || 0) : 0,
         reviewId: '',
@@ -990,6 +1323,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
         scheduledFor: '',
         fbPostId: '',
         igMediaId: '',
+        metrics: null,
         publishError: '',
         createdAt: new Date().toISOString(),
         publishedAt: null,
@@ -999,9 +1333,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       saveStudioStore(store);
 
       let publishResult = null;
-      if (body.publishNow) {
-        publishResult = await publishQueueItemToMeta(newItem.id);
-      }
+      if (body.publishNow) publishResult = await publishQueueItemToMeta(newItem.id);
       res.json({ ok: true, item: publishResult?.item || newItem, publishResult });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Screenshot upload failed' });
@@ -1038,7 +1370,6 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       if (idx === -1) return res.status(404).json({ error: 'Item not found' });
       const [removed] = store.items.splice(idx, 1);
       saveStudioStore(store);
-      // Clean up local generated media file if not published
       if (removed?.status !== 'published' && String(removed?.mediaUrl || '').startsWith('/uploads/studio_')) {
         try {
           const fp = join(uploadsDir, removed.mediaUrl.replace(/^\/uploads\//, ''));
