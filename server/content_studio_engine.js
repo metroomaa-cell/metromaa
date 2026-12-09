@@ -234,13 +234,31 @@ export function registerContentStudioRoutes(app, deps) {
     store.dailyUsage = trimmed;
   }
 
+  function flattenStoreReviews() {
+    const raw = typeof getReviews === 'function' ? getReviews() : [];
+    if (Array.isArray(raw)) return raw;
+    if (raw && typeof raw === 'object') {
+      const out = [];
+      for (const [pid, list] of Object.entries(raw)) {
+        if (!Array.isArray(list)) continue;
+        for (const r of list) {
+          if (r && typeof r === 'object') {
+            out.push({ ...r, productId: r.productId || (pid !== 'unassigned' ? pid : '') });
+          }
+        }
+      }
+      return out;
+    }
+    return [];
+  }
+
   function computeProductDemandRanking() {
     const cfg = getStudioConfig();
     const excludedSet = new Set(cfg.excludedProductIds || []);
     const prioritySet = new Set(cfg.priorityVideoProductIds || []);
     const activeProducts = (getCatalog()?.products || []).filter((p) => p && !p.archived && p.status !== 'draft' && !p.soldOut);
     const allOrders = getOrders ? (getOrders() || []) : [];
-    const allReviews = getReviews ? (getReviews() || []) : [];
+    const allReviews = flattenStoreReviews();
     const studioStore = loadStudioStore();
 
     const nowMs = Date.now();
@@ -488,7 +506,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     let chosenReview = null;
 
     if (type === 'review_card') {
-      const allRevs = (getReviews ? (getReviews() || []) : []).filter((r) => Number(r.rating || 5) >= 4 && String(r.comment || r.text || '').trim().length >= 8);
+      const allRevs = flattenStoreReviews().filter((r) => Number(r.rating || 5) >= 4 && String(r.comment || r.text || '').trim().length >= 8);
       const alreadyRevIds = new Set(store.items.filter((i) => i.reviewId).map((i) => String(i.reviewId)));
       chosenReview = reviewId
         ? allRevs.find((r) => String(r.id) === String(reviewId))
@@ -867,7 +885,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       const ig = getIntegrations() || {};
       const fbConnected = Boolean(ig?.omnichannel?.messenger?.pageAccessToken && ig?.omnichannel?.messenger?.pageId);
       const igConnected = Boolean(ig?.omnichannel?.instagram?.igAccountId && (ig?.omnichannel?.instagram?.accessToken || ig?.omnichannel?.messenger?.pageAccessToken));
-      const reviewsCount = (getReviews ? (getReviews() || []) : []).filter((r) => Number(r.rating || 5) >= 4).length;
+      const reviewsCount = flattenStoreReviews().filter((r) => Number(r.rating || 5) >= 4).length;
       const { dateKey, hhmm } = getDhakaNowParts();
       res.json({
         ok: true,
