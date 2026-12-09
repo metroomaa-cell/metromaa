@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
+import { createCommentAutomationEngine } from './comment_automation_engine.js';
 
 const DEFAULT_QUICK_REPLIES = [
   { id: 'qr_price', shortcut: '/price', label: 'দাম ও অফার', text: 'আসসালামু আলাইকুম! আমাদের বর্তমান অফার প্রাইস ও বিস্তারিত নিচে দিচ্ছি। অর্ডার করতে আপনার নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা দিন।' },
@@ -154,6 +155,18 @@ export function registerOmnichannelRoutes(app, deps) {
     const d = new Date(val);
     return isNaN(d.getTime()) ? (fallback || new Date().toISOString()) : d.toISOString();
   }
+
+  const commentEngine = createCommentAutomationEngine({
+    getPersistentDataDirectory,
+    getIntegrations,
+    saveIntegrations,
+    getSettings,
+    getCatalog,
+    resolveStoreBrand,
+    resolveOmniGeminiKey: () => resolveOmniGeminiKey(),
+    addStaffNotification,
+    cleanBDPhone,
+  });
 
   function resolveOmniGeminiKey() {
     const k1 = typeof getStorefrontChatGeminiKey === 'function' ? String(getStorefrontChatGeminiKey() || '').trim() : '';
@@ -1912,25 +1925,39 @@ or when adding missing item(s) to an existing unshipped order:
           if (out) processed.push(out);
         }
 
-        // Optional Facebook Page Comment-to-DM trigger
+        // Smart AI Comment Auto-Reply + Auto Private Inbox DM + Phone Privacy Shield + Auto-Like + Spam Hide (Facebook & Instagram!)
         const changes = Array.isArray(entry.changes) ? entry.changes : [];
-        if (channel === 'messenger' && cfg.messenger.commentAutoDm && cfg.messenger.pageAccessToken) {
-          for (const ch of changes) {
-            const val = ch?.value;
-            if (ch?.field === 'feed' && val?.item === 'comment' && val?.verb === 'add' && val?.comment_id) {
-              const commenterId = String(val?.from?.id || '');
-              if (!commenterId || commenterId === cfg.messenger.pageId) continue;
-              const cText = String(val?.message || '');
-              if (/দাম|price|কত|pp|details|order|অর্ডার|ইনবক্স|inbox|লাগবে|নিতে/i.test(cText)) {
-                try {
-                  await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(val.comment_id)}/comments?access_token=${encodeURIComponent(cfg.messenger.pageAccessToken)}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: cfg.messenger.commentReplyText }),
-                  }).catch(() => {});
-                } catch (_) {}
-              }
-            }
+        for (const ch of changes) {
+          const val = ch?.value;
+          // Facebook Page feed comment
+          if (channel === 'messenger' && ch?.field === 'feed' && val?.item === 'comment' && val?.verb === 'add' && val?.comment_id) {
+            const cOut = await commentEngine.handleIncomingMetaComment({
+              channel: 'messenger',
+              postId: String(val?.post_id || ''),
+              commentId: String(val?.comment_id || ''),
+              parentId: String(val?.parent_id || ''),
+              commenterId: String(val?.from?.id || ''),
+              commenterName: String(val?.from?.name || ''),
+              commentText: String(val?.message || ''),
+              omniCfg: cfg,
+              simulate: Boolean(isLocalTest),
+            });
+            if (cOut && !cOut.skipped) processed.push(cOut);
+          }
+          // Instagram post comment
+          if (channel === 'instagram' && ch?.field === 'comments' && val?.id) {
+            const cOut = await commentEngine.handleIncomingMetaComment({
+              channel: 'instagram',
+              postId: String(val?.media?.id || ''),
+              commentId: String(val?.id || ''),
+              parentId: String(val?.parent_id || ''),
+              commenterId: String(val?.from?.id || ''),
+              commenterName: String(val?.from?.username || val?.from?.name || ''),
+              commentText: String(val?.text || ''),
+              omniCfg: cfg,
+              simulate: Boolean(isLocalTest),
+            });
+            if (cOut && !cOut.skipped) processed.push(cOut);
           }
         }
       }
@@ -2054,6 +2081,52 @@ or when adding missing item(s) to an existing unshipped order:
       res.json({ ok: true, config: next });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Failed to save config' });
+    }
+  });
+
+  // Smart Comment AI & Comment-to-DM Dashboard APIs
+  app.get('/api/admin/omnichannel/comments/status', adminAuth, (_req, res) => {
+    try {
+      const config = commentEngine.getCommentConfig();
+      const analytics = commentEngine.getCommentAnalytics();
+      const logs = commentEngine.loadCommentLogs().slice(0, 50);
+      const activeProducts = (getCatalog()?.products || [])
+        .filter((p) => p && !p.archived && p.status !== 'draft' && !p.soldOut)
+        .slice(0, 120)
+        .map((p) => ({ id: p.id, name: p.name, price: Number(p.salePrice || p.price || 0) }));
+      res.json({ ok: true, config, analytics, logs, activeProducts });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Failed to load comment automation status' });
+    }
+  });
+
+  app.put('/api/admin/omnichannel/comments/config', adminAuth, (req, res) => {
+    try {
+      const next = commentEngine.saveCommentConfigPatch(req.body || {});
+      res.json({ ok: true, config: next });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Failed to save comment automation config' });
+    }
+  });
+
+  app.post('/api/admin/omnichannel/comments/simulate', adminAuth, async (req, res) => {
+    try {
+      const cfg = getOmniConfig();
+      const body = req.body || {};
+      const out = await commentEngine.handleIncomingMetaComment({
+        channel: body.channel === 'instagram' ? 'instagram' : 'messenger',
+        postId: String(body.postId || 'sim_post_1'),
+        commentId: `sim_cmt_${Date.now()}`,
+        commenterId: 'sim_user_1',
+        commenterName: String(body.commenterName || 'টেস্ট কাস্টমার'),
+        commentText: String(body.commentText || 'দাম কত?'),
+        postCaptionOverride: String(body.postCaption || ''),
+        omniCfg: cfg,
+        simulate: true,
+      });
+      res.json({ ok: true, result: out, analytics: commentEngine.getCommentAnalytics() });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Comment simulation failed' });
     }
   });
 

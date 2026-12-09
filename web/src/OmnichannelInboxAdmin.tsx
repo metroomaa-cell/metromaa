@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { WhatsAppIcon } from './icons';
 import { useStoreLanguage } from './language';
+import { CommentAutomationPanel } from './CommentAutomationPanel';
 
 type OmniChannel = 'whatsapp' | 'messenger' | 'instagram' | 'telegram' | 'web_chat';
 
@@ -199,7 +200,7 @@ export function OmnichannelInboxAdmin() {
   const [webhooks, setWebhooks] = useState<{ metaUrl: string; telegramUrl: string; verifyToken: string } | null>(null);
   const [channelHealth, setChannelHealth] = useState<any>({});
   const [showSetupModal, setShowSetupModal] = useState(false);
-  const [setupTab, setSetupTab] = useState<'telegram' | 'meta' | 'ai'>('telegram');
+  const [setupTab, setSetupTab] = useState<'telegram' | 'meta' | 'ai' | 'comments'>('telegram');
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupMsg, setSetupMsg] = useState('');
   const [showSimModal, setShowSimModal] = useState(false);
@@ -1435,7 +1436,7 @@ export function OmnichannelInboxAdmin() {
               <button type="button" onClick={() => setShowSetupModal(false)} style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff', width: 32, height: 32, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginBottom: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 16 }}>
               <button
                 type="button"
                 onClick={() => { setSetupTab('telegram'); setSetupMsg(''); }}
@@ -1494,6 +1495,22 @@ export function OmnichannelInboxAdmin() {
                 }}
               >
                 {L('Saika AI & Staff', 'Saika AI ও স্টাফ')}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSetupTab('comments'); setSetupMsg(''); }}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: 10,
+                  border: setupTab === 'comments' ? '1px solid rgba(52,211,153,0.55)' : '1px solid rgba(255,255,255,0.08)',
+                  background: setupTab === 'comments' ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.03)',
+                  color: setupTab === 'comments' ? '#6ee7b7' : '#94a3b8',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                💬 {L('Comment AI', 'কমেন্ট AI')}
               </button>
             </div>
 
@@ -1697,6 +1714,8 @@ export function OmnichannelInboxAdmin() {
                 </button>
               </div>
             )}
+
+            {setupTab === 'comments' && <CommentAutomationPanel />}
 
             {setupMsg && (
               <div style={{ marginTop: 12, padding: '9px 12px', borderRadius: 9, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)', fontSize: 12, color: '#e2e8f0' }}>
