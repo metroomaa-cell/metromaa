@@ -10804,13 +10804,31 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const settings = getSettings() || {};
     const storeName = settings.storeName || brand.name || 'Secrate';
     const catalog = getCatalog();
-    const allProducts = Array.isArray(catalog?.products) ? catalog.products.filter((p) => p && !p.archived && p.status !== 'draft') : [];
+    const baseProducts = Array.isArray(catalog?.products) ? catalog.products.filter((p) => p && !p.archived && p.status !== 'draft') : [];
+    const liveLandings = (getLandings() || []).filter((l) => l && l.status === 'live').slice(0, 18);
+    // Unify live Landing Pages as full products so landing-only stores render product cards & accept orders!
+    const landingAsWebProducts = liveLandings.map((l) => {
+      const pkgs = Array.isArray(l.packages) ? l.packages : [];
+      const firstPkg = pkgs.find((pk) => pk && Number(pk.salePrice ?? pk.price ?? 0) > 0) || pkgs[0] || {};
+      const imgs = [...new Set([l.heroImage, ...pkgs.map((pk) => pk?.image), l.usageImage].map((x) => String(x || '').trim()).filter(Boolean))];
+      return {
+        id: `lp_${String(l.slug || l.id || '').trim()}`,
+        name: String(l.title || l.productTitle || l.slug || 'Offer Product').trim(),
+        slug: String(l.slug || '').trim(),
+        isLanding: true,
+        price: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
+        salePrice: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
+        image: imgs[0] || '',
+        images: imgs,
+        category: 'Landing Offer',
+      };
+    }).filter((lp) => lp.name && !baseProducts.some((cp) => String(cp.slug || '').toLowerCase() === lp.slug.toLowerCase()));
+    const allProducts = [...baseProducts, ...landingAsWebProducts];
     const activeProduct = productSlug
       ? allProducts.find((p) => String(p.slug || '').toLowerCase() === productSlug.toLowerCase() || String(p.id) === productSlug)
       : (productName ? allProducts.find((p) => String(p.name || '').toLowerCase().includes(productName.toLowerCase())) : null);
 
     // Live Landing Pages & Packages context (so AI knows /page/<slug> bundle offers!)
-    const liveLandings = (getLandings() || []).filter((l) => l && l.status === 'live').slice(0, 18);
     const pageSlugMatch = String(pageUrl || '').match(/\/(?:page|lp|offer)\/([a-zA-Z0-9_-]+)/i);
     const activeLanding = pageSlugMatch
       ? liveLandings.find((l) => String(l.slug || '').toLowerCase() === pageSlugMatch[1].toLowerCase()) || null
@@ -10835,7 +10853,8 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const qTokens = String(userText || '').toLowerCase().split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
     const adultProdRe = /(?:কনডম|কন্ডোম|condom|love\s*lock|লাভ\s*লক|পেনিস|penis|sex|intimate|delay\s*spray|timing\s*spray|timing\s*gel|ম্যাজিক\s*কনডম|লিঙ্গ|সিলিকন\s*কনডম|ড্রাগন\s*কনডম)/i;
     const adultQueryRe = /(?:কনডম|কন্ডোম|condom|love\s*lock|লাভ\s*লক|পেনিস|penis|লিঙ্গ|ইঞ্চি|inch|সাইজ|size|delay|timing|টাইমিং|সিলিকন|ড্রাগন|ম্যাজিক|sex|intimate|যৌন|সহবাস)/i;
-    const wantsAdultWeb = adultQueryRe.test(userText);
+    // NEVER demote ANY product when a photo is uploaded so Vision sees 100% of the catalog!
+    const wantsAdultWeb = Boolean(validImageMatch) || adultQueryRe.test(userText);
     const rankedProducts = [...allProducts].sort((a, b) => {
       if (activeProduct && String(a.id) === String(activeProduct.id)) return -1;
       if (activeProduct && String(b.id) === String(activeProduct.id)) return 1;
@@ -10852,7 +10871,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       }
       return sb - sa;
     });
-    const catalogSummary = rankedProducts.slice(0, 90).map((p) => ({
+    const catalogSummary = rankedProducts.slice(0, validImageMatch ? 220 : 120).map((p) => ({
       id: String(p.id),
       n: String(p.name || '').slice(0, 65),
       p: Number(p.salePrice || p.price || 0),
@@ -11244,7 +11263,7 @@ STRICT RULES:
     const aiMsgObj = {
       id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       role: 'ai',
-      text: aiReplyText,
+      text: String(aiReplyText || '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(?:আরোহী\s+)?ভাই\s*\/\s*বোন[,]?\s*/g, '').trim(),
       products: productCards.length ? productCards : undefined,
       order: orderCreatedCard || trackedOrderCard || undefined,
       ts: Date.now()

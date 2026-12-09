@@ -8,6 +8,7 @@ import {
   autoAssignOnlineStaff,
   getCourierProfile,
   getIntegrations,
+  getLandings,
   getOrders,
   getPersistentDataDirectory,
   getSettings,
@@ -332,6 +333,10 @@ function findCustomerOrdersContext(phone, text) {
     status: o.status,
     total: o.total,
     items: (o.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', '),
+    customerName: o.customer?.name || '',
+    customerPhone: o.customer?.phone || '',
+    customerAddress: o.customer?.address || '',
+    customerArea: o.customer?.area || '',
     courier: o.courier?.provider || '',
     consignmentCode: o.courier?.consignmentCode || o.courier?.trackingCode || '',
     trackingUrl: o.courier?.trackingUrl || '',
@@ -355,6 +360,39 @@ function extractSafeJsonReplyString(cleaned, keys = ['replyText', 'reply']) {
     }
   }
   return '';
+}
+
+function sanitizeWaPushName(rawName) {
+  const s = String(rawName || '').trim();
+  if (!s || s.length < 2 || s.length > 32) return '';
+  // Skip non-human nicknames, shop names, emojis, or symbols like "ডাক বাক্স", "Admin", "Store", etc.
+  if (/(?:ডাক\s*বাক্স|বাক্স|স্টোর|শপ|অ্যাডমিন|এডমিন|admin|support|shop|store|official|user|customer|unknown|business|online|mart|bazar|fashion|care|bd\b|[\u{1F300}-\u{1FAFF}])/iu.test(s)) return '';
+  if (/^[\d\W_]+$/.test(s)) return '';
+  return s;
+}
+
+function extractWaQuotedContext(m) {
+  try {
+    const body = m?.message?.ephemeralMessage?.message || m?.message?.viewOnceMessage?.message || m?.message?.viewOnceMessageV2?.message || m?.message || {};
+    const ctxInfo = body?.extendedTextMessage?.contextInfo || body?.imageMessage?.contextInfo || body?.audioMessage?.contextInfo || null;
+    const qm = ctxInfo?.quotedMessage;
+    if (!qm) return '';
+    const qBody = qm.ephemeralMessage?.message || qm.viewOnceMessage?.message || qm.viewOnceMessageV2?.message || qm;
+    const qTxt = (qBody.conversation || qBody.extendedTextMessage?.text || qBody.imageMessage?.caption || qBody.videoMessage?.caption || '').trim();
+    if (qTxt) return qTxt.slice(0, 220);
+    if (qBody.imageMessage) return '[Earlier product photo]';
+    if (qBody.audioMessage) return '[Earlier voice message]';
+    return '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function sanitizeWaReplyText(text) {
+  return String(text || '')
+    .replace(/\*\*([^*]+)\*\*/g, '*$1*')
+    .replace(/(?:আরোহী\s+)?ভাই\s*\/\s*বোন[,]?\s*/g, '')
+    .trim();
 }
 
 const ADULT_INTIMATE_PRODUCT_RE = /(?:কনডম|কন্ডোম|condom|love\s*lock|লাভ\s*লক|পেনিস|penis|sex|intimate|delay\s*spray|timing\s*spray|timing\s*gel|ম্যাজিক\s*কনডম|লিঙ্গ|সিলিকন\s*কনডম|ড্রাগন\s*কনডম)/i;
@@ -711,15 +749,39 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
     if (!Array.isArray(memory.discussedProducts)) memory.discussedProducts = [];
     if (!Array.isArray(memory.sentImageIds)) memory.sentImageIds = [];
 
-    const allActiveCatalog = getActiveVisionCatalog().filter((p) => p && !p.archived && p.status !== 'draft');
+    const catalogActive = getActiveVisionCatalog().filter((p) => p && !p.archived && p.status !== 'draft');
+    const liveWaLandings = (typeof getLandings === 'function' ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 18);
+    const waLandingProducts = liveWaLandings.map((l) => {
+      const pkgs = Array.isArray(l.packages) ? l.packages : [];
+      const firstPkg = pkgs.find((pk) => pk && Number(pk.salePrice ?? pk.price ?? 0) > 0) || pkgs[0] || {};
+      const imgs = [...new Set([l.heroImage, ...pkgs.map((pk) => pk?.image), l.usageImage].map((x) => String(x || '').trim()).filter(Boolean))]
+        .sort((a, b) => (/\.webp(?:\?|$)/i.test(a) ? 1 : 0) - (/\.webp(?:\?|$)/i.test(b) ? 1 : 0));
+      return {
+        id: `lp_${String(l.slug || l.id || '').trim()}`,
+        name: String(l.title || l.productTitle || l.slug || '').trim(),
+        slug: String(l.slug || '').trim(),
+        isLanding: true,
+        price: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
+        salePrice: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
+        image: imgs[0] || '',
+        images: imgs,
+        category: 'Landing Offer',
+        variations: pkgs.map((pk) => ({ name: String(pk.title || pk.name || pk.sku || '').trim(), price: Number(pk.salePrice ?? pk.price ?? 0), salePrice: Number(pk.salePrice ?? pk.price ?? 0) })),
+      };
+    }).filter((lp) => lp.name && !catalogActive.some((cp) => String(cp.slug || '').toLowerCase() === lp.slug.toLowerCase()));
+    const allActiveCatalog = [...catalogActive, ...waLandingProducts];
+
     const rememberedProds = memory.discussedProducts
       .map((rp) => allActiveCatalog.find((p) => String(p.id) === String(rp.id || rp)))
       .filter(Boolean)
       .slice(-4);
     const rememberedIdSet = new Set(rememberedProds.map((p) => String(p.id)));
 
-    const qWords = `${trimmedText} ${rememberedProds.map((p) => p.name).join(' ')}`.toLowerCase().split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
-    const wantsAdultItems = EXPLICIT_ADULT_QUERY_RE.test(trimmedText);
+    const quotedContextText = extractWaQuotedContext(m);
+    const hasMedia = Boolean(audioPart || imageParts.length > 0);
+    const qWords = `${trimmedText} ${quotedContextText} ${rememberedProds.map((p) => p.name).join(' ')}`.toLowerCase().split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
+    // CRITICAL: NEVER demote ANY product when a photo or audio is attached (otherwise Vision misses in-stock products like Love Lock Condom!)
+    const wantsAdultItems = hasMedia || EXPLICIT_ADULT_QUERY_RE.test(`${trimmedText} ${quotedContextText}`);
     const rankedRaw = [...allActiveCatalog].sort((a, b) => {
       const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''}`.toLowerCase();
       const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''}`.toLowerCase();
@@ -728,7 +790,6 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
         if (ha.includes(w)) sa += w.length >= 4 ? 3 : 1;
         if (hb.includes(w)) sb += w.length >= 4 ? 3 : 1;
       }
-      // Never push adult/intimate items to top of general beauty/skincare inquiries unless customer explicitly asked!
       if (!wantsAdultItems) {
         if (ADULT_INTIMATE_PRODUCT_RE.test(ha)) sa -= 20;
         if (ADULT_INTIMATE_PRODUCT_RE.test(hb)) sb -= 20;
@@ -737,9 +798,17 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
     });
     const rankedCatalog = [...rememberedProds, ...rankedRaw.filter((p) => !rememberedIdSet.has(String(p.id)))];
 
-    const hasMedia = Boolean(audioPart || imageParts.length > 0);
+    // Send ALL active products (compact pipe format up to 240 items!) when photo/voice attached so Vision NEVER falsely says "ক্যাটালগে নেই"!
+    const fullCompactCatalogLines = rankedCatalog.slice(0, hasMedia ? 240 : 120).map((p) => {
+      const pr = Number(p.salePrice || p.price || 0);
+      const vars = Array.isArray(p.variations) && p.variations.length > 0
+        ? ` [${p.variations.slice(0, 4).map((v) => `${v.name || v.label || v.title || v.size || ''}:৳${Number(v.salePrice ?? v.price ?? pr)}`).join(',')}]`
+        : '';
+      return `${p.id}|${String(p.name || '').slice(0, 62)}|৳${pr}${p.soldOut ? '|SOLD_OUT' : ''}${vars}`;
+    }).join('\n');
+
     const catalog = rankedCatalog
-      .slice(0, hasMedia ? 35 : 65)
+      .slice(0, 20)
       .map((p) => {
         const kb = productKbMap[String(p.id || '')] || productKbMap[String(p.slug || '')] || null;
         return {
@@ -808,13 +877,16 @@ ${sfTrain.salesRules ? `- Store Sales, Upsell & Combo Training:\n${sfTrain.sales
 ${rememberedProds.length > 0 ? `\nRECENTLY DISCUSSED PRODUCTS IN THIS CHAT:\n${rememberedProds.map((p, i) => `${i + 1}) id="${p.id}", name="${p.name}", price=৳${Number(p.salePrice || p.price || 0)}`).join('\n')}` : ''}
 ${recentModifiableOrder ? `\nRECENT UNSHIPPED ORDER (CAN ADD ITEMS DIRECTLY): Order ID=#${recentModifiableOrder.id}, Status="${recentModifiableOrder.status}", Items="${(recentModifiableOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", Delivery=৳${recentModifiableOrder.delivery || 0}, Total=৳${recentModifiableOrder.total}.` : ''}
 
-LIVE PRODUCT CATALOG (${catalog.length} items):
+FULL COMPACT STORE CATALOG INDEX (${rankedCatalog.length} active products + landing offers — ALWAYS CHECK THIS COMPLETE LIST BEFORE SAYING A PRODUCT IS UNAVAILABLE!):
+${fullCompactCatalogLines}
+
+TOP MATCHING PRODUCT DETAILS & KNOWLEDGE (${catalog.length} items):
 ${JSON.stringify(catalog)}
 
 VERIFIED FAQ KNOWLEDGE BASE (${faqs.length} entries):
 ${JSON.stringify(faqs)}
 
-THIS CUSTOMER'S RECENT ORDERS:
+THIS CUSTOMER'S RECENT ORDERS & SAVED DELIVERY PROFILE (If customer says "তোমার কাছেতো আছেই" / "আগের ঠিকানাতেই দাও", USE the saved customerName & customerAddress from here directly!):
 ${JSON.stringify(ordersCtx)}
 
 RECENT CONVERSATION HISTORY (oldest to newest):
@@ -826,7 +898,7 @@ ${JSON.stringify(memory.lastAiReplies)}
 NEVER repeat the same opening, phrasing, or canned sentence twice! Vary your wording naturally every single time.` : ''}
 
 CAPABILITIES & RULES:
-0. GENDER-NEUTRAL, EXACT NAME & LANGUAGE MATCHING: NEVER guess customer gender! Never call a customer "আপু", "ভাই", or "ভাইয়া" — always use respectful "আপনি". NEVER shorten, alter, or guess a customer's name (e.g. NEVER turn "Saidul" into "সাঈদ") — use their exact name or just "আপনি". If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polite English; otherwise reply in natural Bangladeshi Bengali.
+0. GENDER-NEUTRAL, NO WEIRD NICKNAMES & NO DOUBLE-STAR MARKDOWN: NEVER guess customer gender! Never call a customer "আপু", "ভাই", "ভাইয়া", or "ভাই/বোন" — always use respectful "আপনি". NEVER call a customer by a shop/joke/emoji nickname (only use real human name or just "আপনি"). NEVER use "**bold**" double-asterisks (on WhatsApp use single *bold* or plain text). If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polite English; otherwise reply in natural Bangladeshi Bengali.
 1. Answer product questions (price, availability, recommendations, delivery fee) using ONLY the LIVE PRODUCT CATALOG & FAQ KNOWLEDGE BASE above. Never invent products, fake prices, or fake policies.
 2. PRODUCT PHOTOS (MULTI-PHOTO SUPPORT — UP TO 3): Set "sendProductImageIds": ["id1", "id2"] whenever the customer asks for photos ("ছবি", "২ টার ছবি", "pic", "photo", "দেখান") OR asks about specific IN-STOCK product(s) for the FIRST time. When setting "sendProductImageIds", say you are sending the photo(s) right here — NEVER say "ওয়েবসাইটে গিয়ে ছবি দেখুন"! Leave "sendProductImageIds": [] on greetings, order confirmations, and tracking.
 3. ORDER TRACKING & VERIFIED PENDING ORDER APPROVAL:
@@ -854,11 +926,12 @@ Return STRICT JSON ONLY:
   "orderDraft": null
 }`;
 
+    const cleanPushName = sanitizeWaPushName(pushName);
     const parts = [];
     if (audioPart) parts.push(audioPart);
     for (const ip of imageParts) parts.push(ip);
     parts.push({
-      text: `Customer Name: ${pushName || 'Unknown'}\nCustomer Phone: ${senderClean || senderPhone || 'Unknown'}\nMessage: ${effectiveUserText}`,
+      text: `Customer Name: ${cleanPushName || 'Unknown'}\nCustomer Phone: ${senderClean || senderPhone || 'Unknown'}${quotedContextText ? `\n[Customer is replying to earlier message: "${quotedContextText}"]` : ''}\nMessage: ${effectiveUserText}`,
     });
 
     const aiRes = await callGeminiSmartAgent({ apiKey, apiKeys, systemPrompt, parts, hasMedia });
@@ -1305,7 +1378,7 @@ Return STRICT JSON ONLY:
     }
 
     // 4. Normal Smart AI Reply + Bulletproof Anti-Hallucination Guard + Multi-Photo Sending!
-    let replyText = String(aiRes.replyText || '').trim();
+    let replyText = sanitizeWaReplyText(aiRes.replyText || '');
     if (!replyText) return false;
 
     if (/(?:অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?(?:কনফার্ম|এপ্রুভ|অ্যাপ্রুভ)\s*(?:হয়েছে|করা\s*হয়েছে|করে\s*দেওয়া\s*হলো|হয়ে\s*গেল)|স্ট্যাটাস\s*(?:একটু\s*পরেই\s*)?(?:কনফার্ম|এপ্রুভ)\s*দেখাবে|আপডেট\s*হতে\s*একটু\s*সময়\s*নিতে\s*পারে|order\s+(?:is\s+|has\s+been\s+)?(?:confirmed|approved))/i.test(replyText)) {
@@ -1319,11 +1392,13 @@ Return STRICT JSON ONLY:
 
     // Resolve requested product photos (up to 3) & track discussed products in memory!
     // NEVER send unrelated product photo/link if customer sent a photo of an unavailable product!
-    const waReplyUnavailable = /(?:আমাদের\s*(?:কাছে|ক্যাটালগে|স্টকে)\s*(?:বর্তমানে\s*)?(?:নেই|নাই|পাওয়া\s*যাচ্ছে\s*না|স্টক\s*নেই)|not\s+available|unavailable|currently\s+out\s+of\s+stock)/i.test(replyText);
+    const waReplyUnavailable = /(?:আমাদের\s*(?:কাছে|ক্যাটালগে|স্টকে)\s*(?:বর্তমানে\s*)?(?:নেই|নাই|পাওয়া\s*যাচ্ছে\s*না|স্টক\s*নেই|উপলব্ধ\s*নেই)|not\s+available|unavailable|currently\s+out\s+of\s+stock)/i.test(replyText);
     const waPhotoNotAvail = imageParts.length > 0 && (Boolean(aiRes.photoProductNotAvailable) || waReplyUnavailable);
     const rawImgIds = waPhotoNotAvail ? [] : (Array.isArray(aiRes.sendProductImageIds) ? aiRes.sendProductImageIds : []);
-    const explicitPhotoAsk = /ছবি|pic|photo|image|পিক|ফটো|দেখি|দেখান/i.test(trimmedText);
-    const asksMultiplePhotos = explicitPhotoAsk && /(?:২\s*টা|দুইটা|দুটি|দুটো|দুটির|২\s*টার|সবগুলো|কম্বো|কম্ভো|both|all|2\s*pic|two)/i.test(trimmedText);
+    const waEffectiveIntentText = `${trimmedText} ${aiRes.transcript || ''}`.trim();
+    const waReplyPromisesPhoto = /(?:ছবি(?:টি|গুলো)?\s*(?:এবং\s*বিস্তারিত\s*(?:তথ্য\s*)?)?(?:আমি\s*)?(?:এখনই\s*)?(?:পাঠিয়ে\s*দিচ্ছি|পাঠাচ্ছি|দিচ্ছি)|নিচের\s*ছবিতে|sending\s+(?:the\s+|you\s+)?(?:product\s+)?photo)/i.test(replyText);
+    const explicitPhotoAsk = /ছবি|pic|photo|image|পিক|ফটো|দেখি|দেখান|দেখাও/i.test(waEffectiveIntentText) || waReplyPromisesPhoto;
+    const asksMultiplePhotos = explicitPhotoAsk && /(?:২\s*টা|দুইটা|দুটি|দুটো|দুটির|২\s*টার|সবগুলো|কম্বো|কম্ভো|both|all|2\s*pic|two)/i.test(waEffectiveIntentText);
     const selectedImgProds = [];
     if (!waPhotoNotAvail) {
       for (const rid of rawImgIds.slice(0, 3)) {
@@ -1334,14 +1409,17 @@ Return STRICT JSON ONLY:
         }
       }
       const replyLow = replyText.toLowerCase();
-      for (const p of rankedCatalog.slice(0, 15)) {
+      for (const p of rankedCatalog.slice(0, 25)) {
         const pn = String(p.name || '').toLowerCase();
-        if (pn.length >= 6 && replyLow.includes(pn.slice(0, Math.min(pn.length, 24)))) {
+        if (pn.length >= 4 && replyLow.includes(pn.slice(0, Math.min(pn.length, 20)))) {
           rememberWaProd(p);
-          if (asksMultiplePhotos && selectedImgProds.length < 2 && !selectedImgProds.some((x) => String(x.id) === String(p.id))) {
+          if (((asksMultiplePhotos && selectedImgProds.length < 2) || (waReplyPromisesPhoto && selectedImgProds.length === 0)) && !selectedImgProds.some((x) => String(x.id) === String(p.id))) {
             selectedImgProds.push(p);
           }
         }
+      }
+      if (explicitPhotoAsk && selectedImgProds.length === 0 && rememberedProds.length > 0) {
+        selectedImgProds.push(rememberedProds[rememberedProds.length - 1]);
       }
     }
 
@@ -1357,7 +1435,8 @@ Return STRICT JSON ONLY:
           waImageSources.push(src);
           if (!sentImgIds.includes(String(ip.id))) sentImgIds.push(String(ip.id));
           if (ip.slug && brand.domain && !replyText.includes(ip.slug)) {
-            linksToAdd.push(`🔗 https://${brand.domain}/product/${ip.slug}`);
+            const pathPrefix = ip.isLanding ? 'page' : 'product';
+            linksToAdd.push(`🔗 https://${brand.domain}/${pathPrefix}/${ip.slug}`);
           }
         }
       }
