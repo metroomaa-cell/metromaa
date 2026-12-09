@@ -18,6 +18,7 @@ import { SaikaAiAdmin, type SaikaSection } from './SaikaAiAdmin';
 import { EcomDriveDashboard } from './EcomDriveDashboard';
 import { SmartAdvanceGuardAdmin } from './SmartAdvanceGuardAdmin';
 import { OmnichannelInboxAdmin } from './OmnichannelInboxAdmin';
+import { ContentStudioAdmin } from './ContentStudioAdmin';
 import { BD_GEO } from './bd-geo';
 
 const KEY = 'dot_admin';
@@ -2566,10 +2567,10 @@ export function Admin() {
   const perms = me?.permissions || {};
   const canUseSaika = role === 'owner' || !!me?.canAccessSaika || !!perms.canAccessSaika;
   const allowed = role === 'owner'
-    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'omnichannel_inbox', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings']
+    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'omnichannel_inbox', 'content_studio', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings']
     : role === 'manager'
       ? [
-          'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'web_chat', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings',
+          'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'content_studio', 'web_chat', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings',
           ...(canUseSaika ? ['saika'] : []),
           ...(perms.canViewCampaigns !== false ? ['campaigns'] : []),
           ...(perms.canViewWhatsApp !== false ? ['whatsapp'] : []),
@@ -3383,6 +3384,7 @@ export function Admin() {
             </svg>,
             [
               { id: 'omnichannel_inbox', label: 'Total Message Dashboard' },
+              { id: 'content_studio', label: 'AI Content Studio' },
               { id: 'web_chat', label: 'Website Live Chat', badge: unreadWebChats },
               { id: 'whatsapp', label: 'WhatsApp Automation' },
               { id: 'message_marketing', label: 'Message Marketing' },
@@ -3638,6 +3640,7 @@ export function Admin() {
         {cur === 'reports' && <ReportsAdmin reportType={reportSection} />}
         {cur === 'payment_gateways' && <PaymentGatewaysAdmin />}
         {cur === 'omnichannel_inbox' && <OmnichannelInboxAdmin />}
+        {cur === 'content_studio' && <ContentStudioAdmin />}
         {cur === 'web_chat' && <WebChatInboxAdmin onUnreadChange={setUnreadWebChats} />}
         {cur === 'whatsapp' && <WhatsAppAdmin />}
         {cur === 'message_marketing' && <MessageMarketingAdmin />}

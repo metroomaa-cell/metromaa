@@ -30,6 +30,7 @@ import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, 
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js';
 import { registerOmnichannelRoutes } from './omnichannel_engine.js';
+import { registerContentStudioRoutes } from './content_studio_engine.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -4929,6 +4930,24 @@ registerOmnichannelRoutes(app, {
   isWaAiPausedForChat: (jid, phone) => isAiPausedForChat(jid, phone),
   resolveStoreBrand,
   cleanBDPhone,
+});
+
+// Register AI Content Studio & Regular Auto-Publisher (Posters, High-Demand Videos, 5★ Review Cards & Screenshots)
+registerContentStudioRoutes(app, {
+  adminAuth,
+  getPersistentDataDirectory,
+  uploadsDir: UPLOADS,
+  getIntegrations,
+  saveIntegrations,
+  getSettings,
+  getCatalog,
+  getOrders,
+  getReviews,
+  resolveStoreBrand,
+  getStorefrontChatGeminiKey: () => getStorefrontChatGeminiKey(),
+  getCallCenterGeminiApiKey: () => getCallCenterGeminiApiKey(),
+  getCachedProductKnowledge: (p) => getCachedProductKnowledge(p),
+  addStaffNotification,
 });
 
 async function sendSMS(phone, message) {
