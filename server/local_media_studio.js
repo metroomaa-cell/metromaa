@@ -523,7 +523,7 @@ async function renderReelSlide({ theme, storeName, storeDomain, productName, pri
       <text x="${W / 2}" y="798" text-anchor="middle" font-family="DejaVu Sans, Noto Sans, Arial, sans-serif" font-size="22" font-weight="900" letter-spacing="2" fill="${theme.accent}">WHY CUSTOMERS LOVE IT</text>
       ${items.map((txt, idx) => `
         <rect x="82" y="${834 + idx * 96}" width="${W - 164}" height="74" rx="18" fill="${theme.isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.06)'}" stroke="${theme.border}" stroke-width="1" />
-        <text x="${W / 2}" y="${879 + idx * 96}" text-anchor="middle" font-family="DejaVu Sans, Noto Sans, Arial, sans-serif" font-size="19" font-weight="800" fill="${theme.textPrimary}">✓  ${txt}</text>
+        <text x="${W / 2}" y="${879 + idx * 96}" text-anchor="middle" font-family="DejaVu Sans, Noto Sans, Arial, sans-serif" font-size="19" font-weight="800" fill="${theme.textPrimary}">✓  ${escXml(txt)}</text>
       `).join('')}
     `;
   } else {
