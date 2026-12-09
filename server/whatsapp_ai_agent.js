@@ -9,13 +9,16 @@ import {
   getCourierProfile,
   getIntegrations,
   getOrders,
+  getPersistentDataDirectory,
   getSettings,
   getTelephonySettings,
+  resolveStoreBrand,
   saveIntegrations,
+  updateOrder,
 } from './store.js';
 import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { getActiveVisionCatalog } from './whatsapp_vision_bot.js';
-import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
+import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dir, 'data');
@@ -23,12 +26,40 @@ const PERSISTENT_DIR = process.env.PERSISTENT_DATA_DIR || join(DATA_DIR, 'persis
 const AI_FAQ_FILE = join(PERSISTENT_DIR, 'wa_ai_faq.json');
 const AI_PAUSED_FILE = join(PERSISTENT_DIR, 'wa_ai_paused_chats.json');
 
-// Per-chat conversation memory: key -> { turns: [{ role, text, at }], lastAiReplies: [string], updatedAt }
+// Live Fraud Check & Advance Policy hooks injected from server/index.js
+let injectedFraudCheck = null;
+let injectedEvaluateAdvancePolicy = null;
+export function setWhatsAppVerifierDeps({ fraudCheck = null, evaluateAdvancePolicy = null } = {}) {
+  if (typeof fraudCheck === 'function') injectedFraudCheck = fraudCheck;
+  if (typeof evaluateAdvancePolicy === 'function') injectedEvaluateAdvancePolicy = evaluateAdvancePolicy;
+}
+
+const ORDER_STATUS_BN_MAP = {
+  pending: 'পেন্ডিং (কনফার্মেশনের অপেক্ষায়)',
+  confirmed: 'কনফার্মড',
+  processing: 'প্যাকিং ও প্রসেসিং চলছে',
+  shipped: 'কুরিয়ারে পাঠানো হয়েছে',
+  in_transit: 'ডেলিভারির পথে আছে',
+  delivered: 'ডেলিভারি সম্পন্ন হয়েছে',
+  cancelled: 'বাতিল করা হয়েছে',
+  returned: 'রিটার্ন হয়েছে',
+  awaiting_advance: 'অ্যাডভান্স পেমেন্টের অপেক্ষায়',
+  incomplete: 'অসম্পূর্ণ অর্ডার',
+};
+
+const BN_DIGIT_MAP = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+function toAsciiDigits(str) {
+  return String(str || '').replace(/[০-৯]/g, (d) => BN_DIGIT_MAP[d] || d);
+}
+
+// Per-chat conversation memory: key -> { turns: [{ role, text, at }], lastAiReplies: [string], discussedProducts: [{ id, name }], sentImageIds: [string], updatedAt }
 const chatMemory = new Map();
 // AI pause state per chat (manual staff reply or escalation): key -> { pausedAt, pauseMs, reason }
 const aiPausedChats = new Map();
-// Prevent concurrent AI calls for the exact same customer message burst
+// Prevent concurrent AI calls + non-overwriting merge queue + 2.2s smart message batching buffer!
 const inFlightChats = new Set();
+const pendingWaQueue = new Map();
+const debounceWaBuffers = new Map();
 
 const DEFAULT_AI_CONFIG = {
   enabled: true,
@@ -280,8 +311,9 @@ function findCustomerOrdersContext(phone, text) {
     }
   }
 
-  // Also check any phone number written inside message
-  const msgPhones = String(text || '').match(/01\d{9}/g) || [];
+  // Also check any phone number written inside message (English OR Bengali digits!)
+  const asciiText = toAsciiDigits(text);
+  const msgPhones = asciiText.match(/01\d{9}/g) || [];
   for (const mp of msgPhones) {
     const last10 = mp.slice(-10);
     const byMsgPhone = orders
@@ -307,18 +339,19 @@ function findCustomerOrdersContext(phone, text) {
   }));
 }
 
-async function callGeminiSmartAgent({ apiKey, systemPrompt, parts }) {
+async function callGeminiSmartAgent({ apiKey, systemPrompt, parts, hasMedia = false }) {
   const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+  const timeoutMs = hasMedia ? 20000 : 14000;
   let lastError = null;
 
   for (const model of models) {
     for (const useMinimalThinking of [true, false]) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9500);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const generationConfig = {
-          temperature: 0.55,
+          temperature: 0.45,
           maxOutputTokens: 900,
           responseMimeType: 'application/json',
         };
@@ -368,7 +401,7 @@ async function callGeminiSmartAgent({ apiKey, systemPrompt, parts }) {
             } catch {
               safeReply = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
             }
-            return { confidence: 'high', intent: 'faq', transcript: '', replyText: safeReply.trim(), escalateReason: '', orderDraft: null };
+            return { confidence: 'high', intent: 'faq', transcript: '', replyText: safeReply.trim(), sendProductImageIds: [], approvePendingOrderId: '', updateExistingOrder: null, escalateReason: '', orderDraft: null };
           }
           lastError = `${model}: ${parseErr?.message || parseErr}`;
           break;
@@ -385,11 +418,61 @@ async function callGeminiSmartAgent({ apiKey, systemPrompt, parts }) {
 }
 
 function normalizePhoneBD(raw) {
-  const d = String(raw || '').replace(/\D/g, '');
+  const d = toAsciiDigits(raw).replace(/\D/g, '');
   if (d.startsWith('8801') && d.length === 13) return '0' + d.slice(2);
   if (d.startsWith('01') && d.length === 11) return d;
   if (d.length === 10 && d.startsWith('1')) return '0' + d;
   return '';
+}
+
+function resolveWaProductImageSource(rawUrl, brand) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return null;
+  if (s.startsWith('/uploads/')) {
+    const fileName = s.replace(/^\/uploads\//, '');
+    const candidates = [
+      join(getPersistentDataDirectory(), 'uploads', fileName),
+      join(__dir, '..', 'web', 'dist', 'uploads', fileName),
+      join(__dir, 'data', 'uploads', fileName),
+    ];
+    for (const p of candidates) {
+      if (existsSync(p)) {
+        try { return readFileSync(p); } catch (_) {}
+      }
+    }
+    const domain = String(brand?.domain || '').trim();
+    return domain ? { url: `https://${domain}${s}` } : null;
+  }
+  if (/^https?:\/\//i.test(s)) return { url: s };
+  const domain = String(brand?.domain || '').trim();
+  if (s.startsWith('/') && domain) return { url: `https://${domain}${s}` };
+  return null;
+}
+
+async function sendWaProductPhotos(sock, remoteJid, imageSources = []) {
+  if (!sock || typeof sock.sendMessage !== 'function' || !remoteJid) return 0;
+  let sent = 0;
+  for (const src of imageSources.slice(0, 3)) {
+    if (!src) continue;
+    try {
+      await sock.sendMessage(remoteJid, { image: src });
+      sent++;
+    } catch (err) {
+      console.warn('[Smart WA AI] Product photo send failed:', err?.message || err);
+    }
+  }
+  return sent;
+}
+
+function mergeWaPayloads(prev, next) {
+  if (!prev) return { ...next };
+  const mergedText = [String(prev.rawText || '').trim(), String(next.rawText || '').trim()].filter(Boolean).join('\n');
+  return {
+    ...next,
+    rawText: mergedText,
+    isAudio: Boolean(next.isAudio || prev.isAudio),
+    m: next.isAudio ? next.m : (prev.isAudio ? prev.m : next.m),
+  };
 }
 
 export async function handleSmartWhatsAppAI({
@@ -401,6 +484,7 @@ export async function handleSmartWhatsAppAI({
   pushName = '',
   isAudio = false,
   simulateHumanTypingAndSend,
+  skipDebounce = false,
 }) {
   const waSettings = getWhatsAppSettings();
   const aiConfig = getWaAiConfig();
@@ -432,7 +516,7 @@ export async function handleSmartWhatsAppAI({
   }
 
   const chatKey = remoteJid || senderPhone;
-  if (!chatKey || inFlightChats.has(chatKey)) return false;
+  if (!chatKey) return false;
 
   const trimmedText = String(rawText || '').trim();
   if (!trimmedText && !isAudio) return false;
@@ -440,7 +524,64 @@ export async function handleSmartWhatsAppAI({
   // Ignore simple single-digit confirmation codes (1/2) handled by order confirmation bot
   if (/^[12]$/.test(trimmedText)) return false;
 
+  const incomingPayload = { sock, m, rawText: trimmedText, remoteJid, senderPhone, pushName, isAudio, simulateHumanTypingAndSend };
+
+  // NON-DROPPING MERGE QUEUE: If AI is already thinking for this chat, merge follow-up message instead of dropping it!
+  if (inFlightChats.has(chatKey)) {
+    pendingWaQueue.set(chatKey, mergeWaPayloads(pendingWaQueue.get(chatKey), incomingPayload));
+    return true;
+  }
+
+  // SMART 2.2s MESSAGE-BATCHING DEBOUNCE: Combine rapid split bubbles ("Name" + "Address" + "Phone" or "Photo" + "Question") into ONE reply!
+  if (!skipDebounce) {
+    const existingBuf = debounceWaBuffers.get(chatKey);
+    const mergedPayload = mergeWaPayloads(existingBuf?.payload, incomingPayload);
+    const firstQueuedAt = existingBuf?.firstQueuedAt || Date.now();
+    if (existingBuf?.timer) clearTimeout(existingBuf.timer);
+    const elapsed = Date.now() - firstQueuedAt;
+    const waitMs = Math.max(250, Math.min(2200, 4500 - elapsed));
+    const timer = setTimeout(() => {
+      const ready = debounceWaBuffers.get(chatKey);
+      debounceWaBuffers.delete(chatKey);
+      if (!ready?.payload) return;
+      if (inFlightChats.has(chatKey)) {
+        pendingWaQueue.set(chatKey, mergeWaPayloads(pendingWaQueue.get(chatKey), ready.payload));
+        return;
+      }
+      executeWhatsAppAiLoop(chatKey, ready.payload, apiKey, aiConfig).catch((err) => {
+        console.error('[Smart WA AI Debounce Error]:', err?.message || err);
+      });
+    }, waitMs);
+    debounceWaBuffers.set(chatKey, { payload: mergedPayload, firstQueuedAt, timer });
+    return true;
+  }
+
+  return executeWhatsAppAiLoop(chatKey, incomingPayload, apiKey, aiConfig);
+}
+
+async function executeWhatsAppAiLoop(chatKey, initialPayload, apiKey, aiConfig) {
   inFlightChats.add(chatKey);
+  let handled = false;
+  try {
+    handled = await runSingleWhatsAppAiTurn(chatKey, initialPayload, apiKey, aiConfig);
+    let guardLoops = 0;
+    while (pendingWaQueue.has(chatKey) && guardLoops < 5) {
+      guardLoops++;
+      const nextPayload = pendingWaQueue.get(chatKey);
+      pendingWaQueue.delete(chatKey);
+      if (isAiPausedForChat(nextPayload.remoteJid, nextPayload.senderPhone)) break;
+      handled = await runSingleWhatsAppAiTurn(chatKey, nextPayload, apiKey, aiConfig);
+    }
+  } catch (err) {
+    console.error('[Smart WA AI Error]:', err?.message || err);
+  } finally {
+    inFlightChats.delete(chatKey);
+  }
+  return handled;
+}
+
+async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
+  const { sock, m, rawText: trimmedText, remoteJid, senderPhone, pushName = '', isAudio = false, simulateHumanTypingAndSend } = payload;
   try {
     let audioPart = null;
     let effectiveUserText = trimmedText;
@@ -456,7 +597,7 @@ export async function handleSmartWhatsAppAI({
               data: buffer.toString('base64'),
             },
           };
-          if (!effectiveUserText) effectiveUserText = '[Customer sent a Voice Note audio message]';
+          if (!effectiveUserText) effectiveUserText = 'কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। মনোযোগ দিয়ে শুনে সরাসরি বাংলায় উত্তর দিন।';
         }
       } catch (dlErr) {
         console.warn('[Smart WA AI] Voice note download failed:', dlErr?.message || dlErr);
@@ -465,7 +606,8 @@ export async function handleSmartWhatsAppAI({
     }
 
     const settings = getSettings();
-    const storeName = settings.storeName || 'Secrate';
+    const brand = resolveStoreBrand();
+    const storeName = settings.storeName || brand.name || 'Store';
     const deliveryInside = Number(settings.deliveryInside ?? settings.deliveryInsideDhaka ?? settings.shippingDhaka ?? 80);
     const deliveryOutside = Number(settings.deliveryOutside ?? settings.deliveryOutsideDhaka ?? settings.shippingOutside ?? 130);
 
@@ -476,8 +618,19 @@ export async function handleSmartWhatsAppAI({
       ? sfTrain.faqEntries.slice(0, 30).map((f) => ({ q: f.question, a: f.answer }))
       : [];
 
-    const qWords = String(trimmedText || '').toLowerCase().split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
-    const rankedCatalog = [...getActiveVisionCatalog()].sort((a, b) => {
+    const memory = chatMemory.get(chatKey) || { turns: [], lastAiReplies: [], discussedProducts: [], sentImageIds: [] };
+    if (!Array.isArray(memory.discussedProducts)) memory.discussedProducts = [];
+    if (!Array.isArray(memory.sentImageIds)) memory.sentImageIds = [];
+
+    const allActiveCatalog = getActiveVisionCatalog().filter((p) => p && !p.archived && p.status !== 'draft');
+    const rememberedProds = memory.discussedProducts
+      .map((rp) => allActiveCatalog.find((p) => String(p.id) === String(rp.id || rp)))
+      .filter(Boolean)
+      .slice(-4);
+    const rememberedIdSet = new Set(rememberedProds.map((p) => String(p.id)));
+
+    const qWords = `${trimmedText} ${rememberedProds.map((p) => p.name).join(' ')}`.toLowerCase().split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
+    const rankedRaw = [...allActiveCatalog].sort((a, b) => {
       if (!qWords.length) return 0;
       const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''}`.toLowerCase();
       const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''}`.toLowerCase();
@@ -488,18 +641,21 @@ export async function handleSmartWhatsAppAI({
       }
       return sb - sa;
     });
+    const rankedCatalog = [...rememberedProds, ...rankedRaw.filter((p) => !rememberedIdSet.has(String(p.id)))];
 
     const catalog = rankedCatalog
-      .slice(0, 80)
+      .slice(0, isAudio ? 35 : 65)
       .map((p) => {
         const kb = productKbMap[String(p.id || '')] || productKbMap[String(p.slug || '')] || null;
         return {
           id: p.id,
           name: p.name,
+          slug: p.slug || '',
+          image: p.image || (Array.isArray(p.images) && p.images[0]) || '',
           price: Number(p.salePrice || p.price || 0),
           stock: p.stock ?? null,
           soldOut: p.soldOut === true,
-          variations: Array.isArray(p.variations) ? p.variations.map((v) => ({ name: v.name || v.label || v.title || v.size || '', price: Number(v.price ?? p.price ?? 0), stock: v.stock ?? p.stock ?? null, soldOut: p.soldOut === true || v.soldOut === true })) : [],
+          variations: Array.isArray(p.variations) ? p.variations.map((v) => ({ name: v.name || v.label || v.title || v.size || '', price: Number(v.salePrice ?? v.price ?? p.salePrice ?? p.price ?? 0), stock: v.stock ?? p.stock ?? null, soldOut: p.soldOut === true || v.soldOut === true })) : [],
           deliveryInside: Number(p.customDeliveryInside ?? deliveryInside),
           deliveryOutside: Number(p.customDeliveryOutside ?? deliveryOutside),
           category: p.category || '',
@@ -519,7 +675,25 @@ export async function handleSmartWhatsAppAI({
 
     const faqs = [...getWaAiFaqs().map((f) => ({ q: f.question, a: f.answer })), ...sfFaqs];
     const ordersCtx = aiConfig.orderTrackEnabled ? findCustomerOrdersContext(senderPhone, trimmedText) : [];
-    const memory = chatMemory.get(chatKey) || { turns: [], lastAiReplies: [] };
+    const allOrdersNow = getOrders() || [];
+    const senderClean = normalizePhoneBD(senderPhone) || normalizePhoneBD((toAsciiDigits(trimmedText).match(/01[3-9]\d{8}/) || [])[0] || '');
+    const senderLast10 = senderClean ? senderClean.slice(-10) : '';
+    const recentModifiableOrder = (() => {
+      const explicitId = (trimmedText.match(/\b(DOT-[A-Z0-9]{4,12})\b/i) || [])[1];
+      if (explicitId) {
+        const byId = allOrdersNow.find((o) => String(o.id || '').toUpperCase() === explicitId.toUpperCase());
+        if (byId && ['pending', 'confirmed'].includes(String(byId.status || '').toLowerCase())) return byId;
+      }
+      if (senderLast10.length !== 10) return null;
+      return allOrdersNow
+        .filter((o) => {
+          const st = String(o.status || '').toLowerCase();
+          const ageMs = Date.now() - new Date(o.createdAt || 0).getTime();
+          return (st === 'pending' || st === 'confirmed') && !isNaN(ageMs) && ageMs < 24 * 3600 * 1000 && normalizePhoneBD(o.customer?.phone).endsWith(senderLast10);
+        })
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0] || null;
+    })();
+    const recentPendingOrder = recentModifiableOrder?.status === 'pending' ? recentModifiableOrder : null;
 
     const toneGuide =
       aiConfig.tone === 'professional'
@@ -528,7 +702,7 @@ export async function handleSmartWhatsAppAI({
         ? 'Warm, natural Banglish or easy Bengali matching the customer language.'
         : 'Warm, natural, helpful Bengali (আপনি/আপনার) with friendly emojis — sound like a real Bangladeshi e-commerce human assistant, never robotic.';
 
-    const systemPrompt = `You are the Smart WhatsApp Sales & Support AI Assistant for "${storeName}" (an online store in Bangladesh).
+    const systemPrompt = `You are Saika (সাইকা), the Smart WhatsApp Sales & Support AI Assistant for "${storeName}" (an online store in Bangladesh).
 Tone: ${toneGuide}
 
 LIVE STORE INFO:
@@ -536,8 +710,10 @@ LIVE STORE INFO:
 - Delivery Charge: Inside Dhaka ৳${deliveryInside}, Outside Dhaka ৳${deliveryOutside} (Cash on Delivery available)
 - Extra Store Policy / Info: ${aiConfig.storeInfo || 'Discreet & secure packaging across Bangladesh. 24-48h inside Dhaka, 2-4 days outside Dhaka.'}
 ${sfTrain.salesRules ? `- Store Sales, Upsell & Combo Training:\n${sfTrain.salesRules}` : ''}
+${rememberedProds.length > 0 ? `\nRECENTLY DISCUSSED PRODUCTS IN THIS CHAT:\n${rememberedProds.map((p, i) => `${i + 1}) id="${p.id}", name="${p.name}", price=৳${Number(p.salePrice || p.price || 0)}`).join('\n')}` : ''}
+${recentModifiableOrder ? `\nRECENT UNSHIPPED ORDER (CAN ADD ITEMS DIRECTLY): Order ID=#${recentModifiableOrder.id}, Status="${recentModifiableOrder.status}", Items="${(recentModifiableOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", Delivery=৳${recentModifiableOrder.delivery || 0}, Total=৳${recentModifiableOrder.total}.` : ''}
 
-LIVE PRODUCT CATALOG (${catalog.length} items — includes 12-point verified benefits, usage system, ingredients, timeline, layering & safety when cached):
+LIVE PRODUCT CATALOG (${catalog.length} items):
 ${JSON.stringify(catalog)}
 
 VERIFIED FAQ KNOWLEDGE BASE (${faqs.length} entries):
@@ -555,46 +731,193 @@ ${JSON.stringify(memory.lastAiReplies)}
 NEVER repeat the same opening, phrasing, or canned sentence twice! Vary your wording naturally every single time.` : ''}
 
 CAPABILITIES & RULES:
-0. GENDER-NEUTRAL & LANGUAGE MATCHING: NEVER guess customer gender! Never call a customer "আপু" or "ভাইয়া" unless they explicitly identify themselves — always use polite gender-neutral "আপনি" / "স্যার/ম্যাম". If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polite English; otherwise reply in natural Bangladeshi Bengali.
-1. Answer product questions (price, availability, recommendations, delivery fee) using ONLY the LIVE PRODUCT CATALOG & FAQ KNOWLEDGE BASE above. Never invent products, fake prices, or fake policies. If stock is null/unknown, say stock needs confirmation; do not claim it is available.
-2. If the customer asks about their order or courier tracking, use THIS CUSTOMER'S RECENT ORDERS above. If no order is found for their number, politely ask for their Order ID (e.g. DOT-XXXX) or the phone number used when ordering.
-3. CHAT-TO-ORDER (${aiConfig.chatToOrderEnabled ? 'ENABLED' : 'DISABLED'}):
-   If the customer clearly wants to place a new order AND has provided all required details:
-   (a) Full Name, (b) customer’s WhatsApp number, (c) Full Delivery Address, (d) Exact Product/variation from Catalog, (e) explicit inside/outside Dhaka confirmation,
-   set intent="create_order" and fill orderDraft. An inquiry, product question, or sharing contact/address details is NOT consent to order. Never substitute a different phone number. If order intent or ANY detail is missing or unclear, DO NOT create the order — set intent="collect_order_info" and ask only for confirmation or missing information. Do not infer delivery area from address.
-4. VOICE NOTES: If an audio message is attached, transcribe what the customer said in "transcript" and reply directly to what they asked in the audio.
-5. UNKNOWN / LOW CONFIDENCE / COMPLAINT / REFUND / CUSTOM REQUESTS:
-   If you are NOT 100% sure of the answer from the Catalog, FAQ, or Order data (for example: customer asks for wholesale/reseller rates, custom discount, parcel damaged/wrong item complaint, urgent courier issue, or a question not covered in the catalog/FAQ), DO NOT guess or make up an answer!
-   Set confidence="unknown" and intent="escalate", write a brief "escalateReason" in English/Bengali, and put ONE polite holding message in "replyText" saying a human team member is checking and will reply shortly.
+0. GENDER-NEUTRAL, EXACT NAME & LANGUAGE MATCHING: NEVER guess customer gender! Never call a customer "আপু", "ভাই", or "ভাইয়া" — always use respectful "আপনি". NEVER shorten, alter, or guess a customer's name (e.g. NEVER turn "Saidul" into "সাঈদ") — use their exact name or just "আপনি". If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polite English; otherwise reply in natural Bangladeshi Bengali.
+1. Answer product questions (price, availability, recommendations, delivery fee) using ONLY the LIVE PRODUCT CATALOG & FAQ KNOWLEDGE BASE above. Never invent products, fake prices, or fake policies.
+2. PRODUCT PHOTOS (MULTI-PHOTO SUPPORT — UP TO 3): Set "sendProductImageIds": ["id1", "id2"] whenever the customer asks for photos ("ছবি", "২ টার ছবি", "pic", "photo", "দেখান") OR asks about specific IN-STOCK product(s) for the FIRST time. When setting "sendProductImageIds", say you are sending the photo(s) right here — NEVER say "ওয়েবসাইটে গিয়ে ছবি দেখুন"! Leave "sendProductImageIds": [] on greetings, order confirmations, and tracking.
+3. ORDER TRACKING & VERIFIED PENDING ORDER APPROVAL:
+   - Use THIS CUSTOMER'S RECENT ORDERS above to quote exact status and total.
+   - If the customer asks to approve/confirm an existing pending order ("এপ্রুভ করো", "কনফার্ম করো", "approve"), NEVER claim it is approved or say "সিস্টেমে আপডেট হতে সময় লাগবে"! Set "approvePendingOrderId": "${recentPendingOrder ? recentPendingOrder.id : ''}" so the server runs live Fraud Check & BD Address verification first!
+4. CHAT-TO-ORDER, MULTI-PRODUCT COMBOS & ORDER MODIFICATION (${aiConfig.chatToOrderEnabled ? 'ENABLED' : 'DISABLED'}):
+   - NEW SINGLE OR COMBO ORDER: When the customer wants to order 1 OR MORE products (e.g. "২টাই অর্ডার করবো" / combo) AND you have Name + Phone (WhatsApp number or 11-digit BD number) + Full Delivery Address, set intent="create_order" and fill "orderDraft.items": [{"productId":"...","productName":"...","variationName":"","quantity":1}, ...]. In "replyText", write ONLY "ধন্যবাদ! আপনার অর্ডারটি প্রসেস করছি..." — NEVER claim "অর্ডার কনফার্ম/এপ্রুভ হয়েছে" yourself!
+   - ADD ITEM TO EXISTING UNSHIPPED ORDER: If customer ALREADY has a recent unshipped order (${recentModifiableOrder ? `#${recentModifiableOrder.id}` : 'pending/confirmed'}) and wants to add another product ("আমিতো ২টাই চেয়েছিলাম", "আরেকটা যোগ করো"), set intent="update_order" and fill "updateExistingOrder": {"orderId":"${recentModifiableOrder ? recentModifiableOrder.id : ''}","addItems":[{"productId":"...","productName":"...","quantity":1}]} instead of creating a duplicate order!
+5. VOICE NOTES: If an audio message is attached, transcribe what the customer said in "transcript" and reply directly to what they asked in the audio.
+6. UNKNOWN / COMPLAINT / REFUND / CUSTOM REQUESTS: If NOT 100% sure (wholesale, custom discount, damaged parcel, urgent courier issue), DO NOT guess — set confidence="unknown", intent="escalate", brief "escalateReason", and ONE polite holding message in "replyText".
 
 Return STRICT JSON ONLY:
 {
   "confidence": "high" | "unknown",
-  "intent": "faq" | "product_info" | "order_track" | "collect_order_info" | "create_order" | "escalate",
-  "transcript": "<if audio was sent, short transcript of customer voice note, else empty string>",
-  "replyText": "<your natural, varied Bengali/Banglish reply to send on WhatsApp>",
-  "escalateReason": "<short reason if confidence is unknown, else empty>",
-  "orderDraft": {
-    "name": "",
-    "phone": "",
-    "address": "",
-    "productId": "",
-    "productName": "",
-    "variationName": "",
-    "quantity": 1,
-    "deliveryArea": "inside_dhaka" | "outside_dhaka"
-  }
+  "intent": "faq" | "product_info" | "order_track" | "collect_order_info" | "create_order" | "update_order" | "approve_order" | "escalate",
+  "transcript": "",
+  "replyText": "",
+  "sendProductImageIds": [],
+  "approvePendingOrderId": "",
+  "updateExistingOrder": null,
+  "escalateReason": "",
+  "orderDraft": null
 }`;
 
     const parts = [];
     if (audioPart) parts.push(audioPart);
     parts.push({
-      text: `Customer Name: ${pushName || 'Unknown'}\nCustomer Phone: ${senderPhone || 'Unknown'}\nMessage: ${effectiveUserText}`,
+      text: `Customer Name: ${pushName || 'Unknown'}\nCustomer Phone: ${senderClean || senderPhone || 'Unknown'}\nMessage: ${effectiveUserText}`,
     });
 
-    const aiRes = await callGeminiSmartAgent({ apiKey, systemPrompt, parts });
+    const aiRes = await callGeminiSmartAgent({ apiKey, systemPrompt, parts, hasMedia: Boolean(audioPart) });
     const userDisplayText = aiRes.transcript ? `[Voice: ${aiRes.transcript}]` : effectiveUserText;
+
+    // STALE REPLY GUARD: If customer sent a newer message while AI was thinking (and we haven't created/updated/approved an order), merge & re-run instead of sending an outdated reply!
+    if (pendingWaQueue.has(chatKey) && aiRes.intent !== 'create_order' && aiRes.intent !== 'update_order' && !aiRes.approvePendingOrderId) {
+      pendingWaQueue.set(chatKey, mergeWaPayloads(payload, pendingWaQueue.get(chatKey)));
+      return true;
+    }
+
     recordTurn(chatKey, 'customer', userDisplayText);
+
+    const findCatalogProd = (idOrRef, nameHint = '') => {
+      const idStr = String(idOrRef || '').trim();
+      const nameLow = String(nameHint || '').trim().toLowerCase();
+      if (idStr) {
+        const byId = allActiveCatalog.find((p) => String(p.id) === idStr);
+        if (byId) return byId;
+        const byIdName = rankedCatalog.find((p) => String(p.name || '').toLowerCase().includes(idStr.toLowerCase()));
+        if (byIdName) return byIdName;
+      }
+      if (nameLow) {
+        const exact = allActiveCatalog.find((p) => String(p.name || '').toLowerCase() === nameLow);
+        if (exact) return exact;
+        const partial = allActiveCatalog.find((p) => {
+          const pn = String(p.name || '').toLowerCase();
+          return pn.includes(nameLow) || nameLow.includes(pn) || (nameLow.length >= 6 && pn.includes(nameLow.slice(0, 14)));
+        });
+        if (partial) return partial;
+      }
+      return null;
+    };
+
+    const rememberWaProd = (prod) => {
+      if (!prod?.id) return;
+      const curMem = chatMemory.get(chatKey) || memory;
+      const prev = Array.isArray(curMem.discussedProducts) ? curMem.discussedProducts : [];
+      curMem.discussedProducts = [...prev.filter((x) => String(x.id) !== String(prod.id)), { id: String(prod.id), name: String(prod.name || '') }].slice(-4);
+      chatMemory.set(chatKey, curMem);
+    };
+
+    const formatWaItemsBn = (items) => items.length === 1
+      ? `📦 পণ্য: ${items[0].name} ×${items[0].qty || 1}`
+      : `📦 পণ্যসমূহ (${items.length}টি):\n${items.map((it) => `  • ${it.name} ×${it.qty || 1} (৳${Number(it.subtotal ?? (Number(it.price || 0) * Number(it.qty || 1)))})`).join('\n')}`;
+
+    const resolveWaItems = (rawItems, fallbackId, fallbackName, fallbackVar, fallbackQty, isComboIntent = false) => {
+      const merged = new Map();
+      const addOne = (prod, varName, qVal) => {
+        if (!prod) return;
+        const qty = Math.max(1, Math.min(20, parseInt(qVal, 10) || 1));
+        const vars = Array.isArray(prod.variations) ? prod.variations : [];
+        const vLow = String(varName || '').trim().toLowerCase();
+        const selVar = vLow ? vars.find((v) => String(v.name || v.label || v.title || '').trim().toLowerCase() === vLow) : null;
+        const unitPrice = Number(selVar?.salePrice ?? selVar?.price ?? prod.salePrice ?? prod.price ?? 0);
+        if (!Number.isFinite(unitPrice) || unitPrice <= 0) return;
+        const key = `${prod.id}::${selVar ? (selVar.name || selVar.label) : ''}`;
+        const dispName = selVar ? `${prod.name} (${selVar.name || selVar.label})` : prod.name;
+        if (merged.has(key)) {
+          const ex = merged.get(key);
+          ex.qty = Math.min(20, ex.qty + qty);
+          ex.subtotal = ex.qty * ex.price;
+        } else {
+          merged.set(key, {
+            id: prod.id,
+            name: dispName,
+            price: unitPrice,
+            qty,
+            subtotal: unitPrice * qty,
+            image: prod.image || (Array.isArray(prod.images) && prod.images[0]) || '',
+          });
+        }
+        rememberWaProd(prod);
+      };
+      if (Array.isArray(rawItems) && rawItems.length > 0) {
+        for (const it of rawItems) {
+          if (!it || typeof it !== 'object') continue;
+          const p = findCatalogProd(it.productId || it.id, it.productName || it.name);
+          if (p) addOne(p, it.variationName, it.quantity ?? it.qty);
+        }
+      }
+      if (merged.size === 0 && (fallbackId || fallbackName)) {
+        const p = findCatalogProd(fallbackId, fallbackName);
+        if (p) addOne(p, fallbackVar, fallbackQty);
+      }
+      if (isComboIntent && merged.size < 2 && rememberedProds.length >= 2) {
+        for (const rp of rememberedProds.slice(-2)) {
+          const keyPrefix = `${rp.id}::`;
+          if (![...merged.keys()].some((k) => k.startsWith(keyPrefix))) addOne(rp, '', 1);
+        }
+      }
+      return Array.from(merged.values());
+    };
+
+    const runWaFraudCheckFn = async (ph) => {
+      if (typeof injectedFraudCheck === 'function') {
+        return injectedFraudCheck(ph, null, { forceRefresh: false, providerTimeoutMs: 5000 });
+      }
+      const cached = getCourierProfile(ph);
+      if (!cached) return { ok: true, total: 0, delivered: 0, cancelled: 0, rate: null };
+      return { ok: true, cached: true, total: cached.totalOrders || 0, delivered: cached.delivered || 0, cancelled: cached.cancelled || 0, rate: cached.successRate };
+    };
+
+    const mergeIntoWaExistingOrder = async (targetOrd, addItemsList) => {
+      if (!targetOrd || !Array.isArray(addItemsList) || addItemsList.length === 0) return null;
+      const existingItems = Array.isArray(targetOrd.items) ? targetOrd.items.map((it) => {
+        const q = Math.max(1, parseInt(it.qty, 10) || 1);
+        const pr = Math.max(0, Number(it.price || 0));
+        return { ...it, qty: q, price: pr, subtotal: Number(it.subtotal ?? (pr * q)) };
+      }) : [];
+      let addedCount = 0;
+      for (const ni of addItemsList) {
+        if (!existingItems.some((ex) => String(ex.id) === String(ni.id))) {
+          existingItems.push(ni);
+          addedCount++;
+        }
+      }
+      if (addedCount === 0) return { alreadyPresent: true, order: targetOrd };
+      const newItemsTotal = existingItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 1)), 0);
+      const delFee = Number(targetOrd.delivery || 0);
+      const disc = Number(targetOrd.discount || 0);
+      const newTotal = Math.max(0, newItemsTotal + delFee - disc);
+      const aaCfg = getAutoApproveConfig(ig);
+      let nextStatus = targetOrd.status || 'pending';
+      let downgradedForLimit = false;
+      if (nextStatus === 'confirmed' && aaCfg.maxAutoApproveTotal > 0 && newTotal > aaCfg.maxAutoApproveTotal) {
+        nextStatus = 'pending';
+        downgradedForLimit = true;
+      }
+      const nowIso = new Date().toISOString();
+      const prevHist = Array.isArray(targetOrd.history) ? targetOrd.history : [];
+      const saved = updateOrder(targetOrd.id, {
+        status: nextStatus,
+        items: existingItems,
+        itemsTotal: newItemsTotal,
+        total: newTotal,
+        history: [...prevHist, {
+          status: nextStatus,
+          at: nowIso,
+          by: 'Saika AI Order Update (WhatsApp)',
+          note: `Added ${addedCount} item(s) via WhatsApp → Total ৳${newTotal}`,
+        }],
+      });
+      if (!saved) return null;
+      try {
+        addStaffNotification({
+          type: 'order_updated',
+          toUsername: 'all',
+          fromUsername: 'whatsapp_ai',
+          fromName: 'Saika AI (WHATSAPP)',
+          phone: saved.customer?.phone || senderClean || '',
+          customerName: saved.customer?.name || pushName || 'Customer',
+          orderId: saved.id,
+          message: `✏️ [WhatsApp Order Updated] #${saved.id} (${existingItems.map((i) => `${i.name} ×${i.qty}`).join(' + ')}, Total ৳${newTotal})`,
+        });
+      } catch (_) {}
+      return { alreadyPresent: false, order: saved, downgradedForLimit };
+    };
 
     // Handle Unknown / Escalation -> Notify Dashboard + Pause AI for this chat
     if (aiRes.confidence === 'unknown' || aiRes.intent === 'escalate') {
@@ -610,7 +933,7 @@ Return STRICT JSON ONLY:
             toUsername: 'all',
             fromUsername: 'whatsapp_ai',
             fromName: 'WhatsApp Smart AI',
-            phone: senderPhone || remoteJid.split('@')[0],
+            phone: senderClean || senderPhone || remoteJid.split('@')[0],
             remoteJid,
             customerName: pushName || senderPhone || 'Customer',
             customerQuestion: userDisplayText,
@@ -627,253 +950,329 @@ Return STRICT JSON ONLY:
       return true;
     }
 
-    // Handle Chat-to-Order Creation
+    // 1. Existing Unshipped Order Modification (Add missing combo item(s) directly to pending/confirmed order!)
+    if ((aiRes.intent === 'update_order' || aiRes.updateExistingOrder) && aiRes.updateExistingOrder) {
+      const uo = aiRes.updateExistingOrder;
+      const targetId = String(uo.orderId || recentModifiableOrder?.id || '').trim();
+      const targetOrd = allOrdersNow.find((o) => String(o.id || '').toUpperCase() === targetId.toUpperCase()) || recentModifiableOrder;
+      const ordLast10 = normalizePhoneBD(targetOrd?.customer?.phone || '').slice(-10);
+      const canModify = Boolean(
+        targetOrd
+        && ['pending', 'confirmed'].includes(String(targetOrd.status || '').toLowerCase())
+        && ((senderLast10 && senderLast10 === ordLast10) || (recentModifiableOrder && recentModifiableOrder.id === targetOrd.id))
+      );
+      if (canModify) {
+        const itemsToAdd = resolveWaItems(uo.addItems || uo.items, uo.productId, uo.productName, uo.variationName, uo.quantity ?? uo.qty, true);
+        const mergedRes = await mergeIntoWaExistingOrder(targetOrd, itemsToAdd);
+        if (mergedRes?.order) {
+          const upd = mergedRes.order;
+          const stBn = ORDER_STATUS_BN_MAP[String(upd.status || '').toLowerCase()] || upd.status;
+          const updReply = mergedRes.alreadyPresent
+            ? `আপনার অর্ডার #${upd.id}-এ এই পণ্যগুলো ইতিমধ্যেই যুক্ত আছে (মোট বিল ৳${upd.total}, স্ট্যাটাস: ${stBn})।`
+            : `✅ ধন্যবাদ! আপনার অর্ডার #${upd.id} সফলভাবে আপডেট করা হয়েছে।\n${formatWaItemsBn(upd.items || [])}\n💰 নতুন মোট বিল: ৳${upd.total} (একটাই ডেলিভারি চার্জ ৳${upd.delivery || 0} সহ, স্ট্যাটাস: ${stBn})${mergedRes.downgradedForLimit ? '\nℹ️ মোট বিল অটো-এপ্রুভ লিমিটের বেশি হওয়ায় আমাদের টিম যাচাই করে কনফার্ম করবেন।' : ''}`;
+          await simulateHumanTypingAndSend(remoteJid, updReply);
+          recordTurn(chatKey, 'assistant', updReply);
+          return true;
+        }
+      }
+    }
+
+    // 2. Verified Pending Order Approval (Live Fraud Check + BD Geo before EVER approving!)
+    const waAsksApprove = /(?:এপ্রুভ|অ্যাপ্রুভ|approve|কনফার্ম\s*কর|confirm\s*(?:it|my\s*order|order))/i.test(trimmedText);
+    const targetApproveId = String(aiRes.approvePendingOrderId || (waAsksApprove && recentPendingOrder ? recentPendingOrder.id : '')).trim();
+    if (targetApproveId && aiRes.intent !== 'create_order') {
+      const pendingOrd = allOrdersNow.find((o) => String(o.id || '').toUpperCase() === targetApproveId.toUpperCase());
+      const ordLast10 = normalizePhoneBD(pendingOrd?.customer?.phone || '').slice(-10);
+      const ownsOrder = Boolean(pendingOrd && ((senderLast10 && senderLast10 === ordLast10) || (recentPendingOrder && recentPendingOrder.id === pendingOrd.id)));
+      if (pendingOrd && ownsOrder) {
+        if (String(pendingOrd.status || '').toLowerCase() !== 'pending') {
+          const stBn = ORDER_STATUS_BN_MAP[String(pendingOrd.status || '').toLowerCase()] || pendingOrd.status;
+          const alreadyMsg = `আপনার অর্ডার #${pendingOrd.id} বর্তমানে "${stBn}" অবস্থায় রয়েছে (মোট বিল ৳${pendingOrd.total})।`;
+          await simulateHumanTypingAndSend(remoteJid, alreadyMsg);
+          recordTurn(chatKey, 'assistant', alreadyMsg);
+          return true;
+        }
+        const verPend = await verifyChatOrderWithFraudAndGeo({
+          phone: normalizePhoneBD(pendingOrd.customer?.phone || senderClean),
+          address: String(pendingOrd.customer?.address || ''),
+          hintedArea: pendingOrd.customer?.area || '',
+          total: Number(pendingOrd.total || 0),
+          deliveryFee: Number(pendingOrd.delivery || 0),
+          settings,
+          integrations: ig,
+          fraudCheck: runWaFraudCheckFn,
+          evaluateAdvancePolicy: injectedEvaluateAdvancePolicy,
+        });
+        if (verPend.ok && verPend.status === 'confirmed') {
+          const nowIso = new Date().toISOString();
+          const prevHist = Array.isArray(pendingOrd.history) ? pendingOrd.history : [];
+          updateOrder(pendingOrd.id, {
+            status: 'confirmed',
+            customer: {
+              ...pendingOrd.customer,
+              address: verPend.geo?.normalizedAddress || pendingOrd.customer?.address,
+              district: verPend.geo?.district || pendingOrd.customer?.district || '',
+              thana: verPend.geo?.thana || pendingOrd.customer?.thana || '',
+              area: verPend.geo?.area || pendingOrd.customer?.area || '',
+            },
+            saikaVerification: verPend.verificationRecord,
+            history: [...prevHist, {
+              status: 'confirmed',
+              at: nowIso,
+              by: 'Saika AI Verified Approval (WhatsApp)',
+              note: verPend.verificationRecord?.reasonBn || 'Verified via live fraud & geo check',
+            }],
+          });
+          try {
+            addStaffNotification({
+              type: 'order_confirmed',
+              toUsername: 'all',
+              fromUsername: 'whatsapp_ai',
+              fromName: 'Saika AI (WHATSAPP)',
+              phone: pendingOrd.customer?.phone || '',
+              customerName: pendingOrd.customer?.name || pushName || 'Customer',
+              orderId: pendingOrd.id,
+              message: `✅ [WhatsApp Verified Approval] #${pendingOrd.id} (৳${pendingOrd.total}) · ${verPend.verificationRecord?.reasonBn || ''}`,
+            });
+          } catch (_) {}
+          const okMsg = `✅ যাচাই সম্পন্ন! আপনার অর্ডার #${pendingOrd.id} (মোট বিল ৳${pendingOrd.total}) সফলভাবে কনফার্ম (Approved) করা হয়েছে। খুব শীঘ্রই কুরিয়ারে পাঠানো হবে!`;
+          await simulateHumanTypingAndSend(remoteJid, okMsg);
+          recordTurn(chatKey, 'assistant', okMsg);
+          return true;
+        }
+        const honestWhy = !verPend.ok
+          ? (verPend.messageBn || 'ঠিকানা যাচাই প্রয়োজন।')
+          : (verPend.advPolicy?.required
+            ? `কনফার্ম করার জন্য ৳${verPend.advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।`
+            : 'আমাদের ভেরিফিকেশন টিম অর্ডারটি যাচাই করে খুব শীঘ্রই কনফার্ম করবেন।');
+        const pendMsg = `ধন্যবাদ! আপনার অর্ডার #${pendingOrd.id} (মোট বিল ৳${pendingOrd.total}) বর্তমানে এখনো "পেন্ডিং" অবস্থায় আছে। ${honestWhy}`;
+        await simulateHumanTypingAndSend(remoteJid, pendMsg);
+        recordTurn(chatKey, 'assistant', pendMsg);
+        return true;
+      }
+    }
+
+    // 3. Handle Chat-to-Order Creation (Single OR Multi-Product Combo + Live Parallel FraudCheck + Smart Auto-Merge!)
     if (aiRes.intent === 'create_order' && aiConfig.chatToOrderEnabled && aiRes.orderDraft) {
       const d = aiRes.orderDraft;
-      const validPhone = normalizePhoneBD(senderPhone);
-      const normalizedProductName = String(d.productName || '').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
-      const matchedById = catalog.find((p) => d.productId && String(p.id) === String(d.productId)) || null;
-      const matchedByName = normalizedProductName
-        ? catalog.find((p) => String(p.name || '').trim().toLocaleLowerCase().replace(/\s+/g, ' ') === normalizedProductName) || null
-        : null;
-      const matchedProduct = matchedById && matchedByName && matchedById.id !== matchedByName.id
-        ? null
-        : matchedById || matchedByName;
+      const validPhone = normalizePhoneBD(d.phone) || senderClean || normalizePhoneBD(senderPhone);
+      const cleanName = String(d.name || pushName || '').trim();
+      const cleanAddr = String(d.address || '').trim();
 
-      if (!matchedProduct) {
+      if (!validPhone || !cleanName || !cleanAddr) {
+        const missing = [];
+        if (!cleanName) missing.push('আপনার নাম');
+        if (!validPhone) missing.push('সঠিক ১১ ডিজিটের ফোন নম্বর (01...)');
+        if (!cleanAddr) missing.push('সম্পূর্ণ ডেলিভারি ঠিকানা (এলাকা, থানা ও জেলা)');
+        const detailsReply = `অর্ডারটি কনফার্ম করতে অনুগ্রহ করে ${missing.join(', ')} লিখে দিন।`;
+        await simulateHumanTypingAndSend(remoteJid, detailsReply);
+        recordTurn(chatKey, 'assistant', detailsReply);
+        return true;
+      }
+
+      const comboCtx = `${userDisplayText} ${(memory.turns || []).slice(-6).map((t) => t.text || '').join(' ')}`;
+      const isComboIntent = /(?:২\s*টা|২টাই|দুইটা|দুটি|দুটো|কম্বো|কম্ভো|একসাথে|both|combo)/i.test(comboCtx);
+      const resolvedItems = resolveWaItems(d.items, d.productId, d.productName, d.variationName, d.quantity ?? d.qty, isComboIntent);
+      if (resolvedItems.length === 0) {
         const clarification = 'দুঃখিত, কোন পণ্যটি অর্ডার করতে চান তা নিশ্চিত হতে পারিনি। পণ্যের সঠিক নামটি আবার লিখবেন?';
         await simulateHumanTypingAndSend(remoteJid, clarification);
         recordTurn(chatKey, 'assistant', clarification);
         return true;
       }
 
-      if (!validPhone || !String(d.name || '').trim() || !String(d.address || '').trim()) {
-        const missing = [];
-        if (!String(d.name || '').trim()) missing.push('আপনার নাম');
-        if (!validPhone) missing.push('যোগাযোগের ফোন নম্বর');
-        if (!String(d.address || '').trim()) missing.push('সম্পূর্ণ ডেলিভারি ঠিকানা');
-        const detailsReply = `অর্ডারটি তৈরি করতে ${missing.join(', ')} প্রয়োজন। ${missing.length === 1 ? 'তথ্যটি' : 'তথ্যগুলো'} পাঠালে আমি অর্ডারের অনুরোধটি নথিভুক্ত করতে পারব।`;
-        await simulateHumanTypingAndSend(remoteJid, detailsReply);
-        recordTurn(chatKey, 'assistant', detailsReply);
-        return true;
-      }
-
-      const customerMessages = [...(memory.turns || []).filter((turn) => turn.role === 'customer').map((turn) => turn.text), userDisplayText].join(' ');
-      const normalizeDraftText = (value) => String(value || '').normalize('NFKC').toLocaleLowerCase().replace(/[.,;:#-]/g, ' ').replace(/\s+/g, ' ').trim();
-      const normalizedCustomerMessages = normalizeDraftText(customerMessages);
-      const priorAssistantText = [...(memory.turns || [])].reverse().find((turn) => turn.role === 'assistant')?.text || '';
-      const explicitContextualYes = /^(?:হ্যাঁ|জি|জ্বি|ঠিক আছে|yes|okay|ok)[.!\s।]*$/i.test(userDisplayText.trim()) && /অর্ডার করতে চান|অর্ডার.*নিশ্চিত/i.test(priorAssistantText);
-      const explicitOrderIntent = explicitContextualYes || /অর্ডার\s*(?:করতে|দিতে|করব|করবো|দিচ্ছি|নিশ্চিত|দেন|দিন)|(?:কিনতে|নিতে)\s*চাই|(?:নেব|নিব)(?:ো)?|কিনব|(?:এটা|এটি|এইটা|এই পণ্য)\s*(?:নেব|নিব|কিনব)(?:ো)?|buy\s+now|place\s+(?:an?\s+)?order|i\s+want\s+to\s+(?:buy|order)|i(?:'ll| will)\s+take\s+it/i.test(customerMessages);
-      const deniesOrderIntent = /অর্ডার\s*(?:করব\s*না|করবো\s*না|দেব\s*না|দিতে\s*চাই\s*না)|কিনব\s*না|(?:নেব|নিব)(?:ো)?\s*না|do\s+not\s+(?:order|buy)|don['’]?t\s+(?:order|buy)|not\s+ordering/i.test(customerMessages);
-      if (!explicitOrderIntent || deniesOrderIntent) {
-        const confirmIntent = 'আপনি কি এই পণ্যটি অর্ডার করতে চান? নিশ্চিত করলে অর্ডারের অনুরোধটি তৈরি করব।';
-        await simulateHumanTypingAndSend(remoteJid, confirmIntent);
-        recordTurn(chatKey, 'assistant', confirmIntent);
-        return true;
-      }
-      const normalizedDraftName = normalizeDraftText(d.name);
-      const normalizedDraftAddress = normalizeDraftText(d.address);
-      if (!normalizedDraftName || !normalizedCustomerMessages.includes(normalizedDraftName)) {
-        const confirmName = 'আমি আপনার নাম "' + String(d.name || '').trim() + '" লিখেছি—ঠিক আছে?';
-        await simulateHumanTypingAndSend(remoteJid, confirmName);
-        recordTurn(chatKey, 'assistant', confirmName);
-        return true;
-      }
-      if (!normalizedDraftAddress || !normalizedCustomerMessages.includes(normalizedDraftAddress)) {
-        const confirmAddress = 'ঠিকানাটি পুরোটা আবার লিখে পাঠাবেন? আমি যেন ভুল না করি।';
-        await simulateHumanTypingAndSend(remoteJid, confirmAddress);
-        recordTurn(chatKey, 'assistant', confirmAddress);
-        return true;
-      }
       // Auto-fix & verify Bangladesh 64-district address (handles Bengali, Banglish & typos!)
-      const waGeo = normalizeBDAddress(d.address, d.deliveryArea);
+      const waGeo = normalizeBDAddress(cleanAddr, d.deliveryArea);
       if (!waGeo.isAddressComplete) {
         await simulateHumanTypingAndSend(remoteJid, waGeo.missingAddressReasonBn);
         recordTurn(chatKey, 'assistant', waGeo.missingAddressReasonBn);
         return true;
       }
-      const areaSignals = [...userDisplayText.matchAll(/ঢাকার\s*(ভিতরে|ভেতরে|মধ্যে|বাইরে)|\b(inside|within|outside)\s+dhaka\b/gi)];
-      const lastAreaSignal = areaSignals[areaSignals.length - 1]?.[0] || '';
-      const explicitArea = lastAreaSignal
-        ? (/বাইরে|outside/i.test(lastAreaSignal) ? 'outside_dhaka' : 'inside_dhaka')
-        : (waGeo.district ? (waGeo.area === 'inside' ? 'inside_dhaka' : 'outside_dhaka') : (d.deliveryArea === 'inside_dhaka' || d.deliveryArea === 'outside_dhaka' ? d.deliveryArea : ''));
-      if (!explicitArea) {
-        const areaReply = 'ডেলিভারি চার্জ ঠিক রাখতে নিশ্চিত করবেন—আপনার ঠিকানাটি ঢাকার ভেতরে, নাকি ঢাকার বাইরে?';
-        await simulateHumanTypingAndSend(remoteJid, areaReply);
-        recordTurn(chatKey, 'assistant', areaReply);
-        return true;
+      const isDhaka = waGeo.area === 'inside';
+      const deliveryFee = isDhaka ? deliveryInside : deliveryOutside;
+      const itemsTotal = resolvedItems.reduce((s, it) => s + it.subtotal, 0);
+      const total = itemsTotal + deliveryFee;
+
+      // Unified Fraud Detector Guard + Smart Combo Auto-Merge into recent unshipped order!
+      const fd = settings.fraudDetector || {};
+      if (fd.enabled !== false) {
+        const nowMs = Date.now();
+        const cooldownMs = (Number(fd.cooldownHours) || 24) * 3600 * 1000;
+        const dayMs = 24 * 3600 * 1000;
+        const maxPerDay = Number(fd.maxOrdersPerDay) || 1;
+        const maxSameProd = Number(fd.sameProductLimit) || 1;
+        const recent = allOrdersNow.filter((o) => {
+          if (['cancelled', 'incomplete', 'awaiting_advance'].includes(o.status)) return false;
+          const t = new Date(o.createdAt).getTime();
+          return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs) && normalizePhoneBD(o.customer?.phone) === validPhone;
+        });
+        const dayCount = recent.filter((o) => (nowMs - new Date(o.createdAt).getTime()) < dayMs).length;
+        const existingOrd = recent[0];
+
+        // Smart Auto-Merge if customer has an unshipped order (<12h) and wants to add a NEW product!
+        if (existingOrd && ['pending', 'confirmed'].includes(String(existingOrd.status || '').toLowerCase()) && (nowMs - new Date(existingOrd.createdAt).getTime()) < 12 * 3600 * 1000 && dayCount >= maxPerDay) {
+          const exIds = new Set((existingOrd.items || []).map((it) => String(it.id)));
+          const missingItems = resolvedItems.filter((it) => !exIds.has(String(it.id)));
+          if (missingItems.length > 0) {
+            const mergedRes = await mergeIntoWaExistingOrder(existingOrd, missingItems);
+            if (mergedRes?.order && !mergedRes.alreadyPresent) {
+              const upd = mergedRes.order;
+              const stBn = ORDER_STATUS_BN_MAP[String(upd.status || '').toLowerCase()] || upd.status;
+              const mergeMsg = `✅ ধন্যবাদ ${cleanName}! আলাদা অর্ডার না করে আপনার আগের অর্ডার #${upd.id}-এই বাকি পণ্যটি যুক্ত করে দেওয়া হয়েছে (একটাই ডেলিভারি চার্জ)।\n${formatWaItemsBn(upd.items || [])}\n💰 নতুন মোট বিল: ৳${upd.total} (ডেলিভারি ৳${upd.delivery || 0} সহ, স্ট্যাটাস: ${stBn})${mergedRes.downgradedForLimit ? '\nℹ️ মোট বিল অটো-এপ্রুভ লিমিটের বেশি হওয়ায় আমাদের টিম যাচাই করে কনফার্ম করবেন।' : ''}`;
+              await simulateHumanTypingAndSend(remoteJid, mergeMsg);
+              recordTurn(chatKey, 'assistant', mergeMsg);
+              return true;
+            }
+          }
+        }
+
+        const sameCount = recent.filter((o) => (o.items || []).some((it) => resolvedItems.some((ri) => String(ri.id) === String(it.id)))).length;
+        const exStBn = existingOrd ? (ORDER_STATUS_BN_MAP[String(existingOrd.status || '').toLowerCase()] || existingOrd.status) : '';
+        const existingRef = existingOrd?.id ? ` (আগের অর্ডার: #${existingOrd.id} — স্ট্যাটাস: ${exStBn})` : '';
+        const cleanNotice = (rawMsg, fallbackBn) => String(rawMsg || fallbackBn)
+          .replace(/আপনার\s*ডিভাইস\s*থেকে/g, 'আপনার নম্বর থেকে')
+          .replace(/from\s+this\s+device/gi, 'from your number');
+        if (sameCount >= maxSameProd) {
+          const blocked = `${cleanNotice(fd.sameProductNoticeBn, 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।')}${existingRef}`;
+          await simulateHumanTypingAndSend(remoteJid, blocked);
+          recordTurn(chatKey, 'assistant', blocked);
+          return true;
+        }
+        if (dayCount >= maxPerDay) {
+          const blocked = `${cleanNotice(fd.maxOrdersNoticeBn, 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।')}${existingRef}`;
+          await simulateHumanTypingAndSend(remoteJid, blocked);
+          recordTurn(chatKey, 'assistant', blocked);
+          return true;
+        }
       }
 
-      const normalizedCatalogName = normalizeDraftText(matchedProduct.name);
-      const catalogTokens = normalizedCatalogName.split(' ').filter((w) => w.length >= 4);
-      const fuzzyProductMatched = normalizedCatalogName
-        && (normalizedCustomerMessages.includes(normalizedCatalogName)
-          || catalogTokens.filter((tk) => normalizedCustomerMessages.includes(tk)).length >= Math.min(2, catalogTokens.length));
-      if (!fuzzyProductMatched) {
-        const repeatProduct = 'পণ্যের সঠিক নামটি নিশ্চিত করবেন? আমি "' + matchedProduct.name + '" বুঝেছি—এটাই কি নিতে চান?';
-        await simulateHumanTypingAndSend(remoteJid, repeatProduct);
-        recordTurn(chatKey, 'assistant', repeatProduct);
-        return true;
-      }
-
-      {
-        const requestedQty = Number(d.quantity ?? 1);
-        if (!Number.isInteger(requestedQty) || requestedQty < 1 || requestedQty > 20) {
-          const qtyReply = 'দুঃখিত, এক অর্ডারে ১ থেকে ২০টি পর্যন্ত নেওয়া যাচ্ছে। কতটি নিতে চান জানাবেন?';
-          await simulateHumanTypingAndSend(remoteJid, qtyReply);
-          recordTurn(chatKey, 'assistant', qtyReply);
-          return true;
-        }
-        const qty = requestedQty;
-        const variations = Array.isArray(matchedProduct.variations) ? matchedProduct.variations : [];
-        const variationName = String(d.variationName || '').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
-        const matchingVariations = variationName
-          ? variations.filter((v) => String(v.name || '').trim().toLocaleLowerCase().replace(/\s+/g, ' ') === variationName)
-          : [];
-        if (variations.length > 0 && matchingVariations.length !== 1) {
-          const choices = variations.map((v) => v.name).filter(Boolean).join(', ');
-          const optionReply = `কোন অপশনটি চান নিশ্চিত করবেন? পাওয়া যাচ্ছে: ${choices || 'বিভিন্ন অপশন'}।`;
-          await simulateHumanTypingAndSend(remoteJid, optionReply);
-          recordTurn(chatKey, 'assistant', optionReply);
-          return true;
-        }
-        const selectedVariation = matchingVariations[0] || null;
-        if (selectedVariation) {
-          const variationText = normalizeDraftText(selectedVariation.name);
-          if (!variationText || !normalizedCustomerMessages.includes(variationText)) {
-            const repeatVariation = 'আপনি "' + selectedVariation.name + '" অপশনটি বুঝিয়েছেন—ঠিক তো? নিশ্চিত করবেন?';
-            await simulateHumanTypingAndSend(remoteJid, repeatVariation);
-            recordTurn(chatKey, 'assistant', repeatVariation);
-            return true;
-          }
-        }
-        const stockValue = selectedVariation?.stock ?? matchedProduct.stock;
-        const stockText = String(stockValue ?? '').trim();
-        const parsedStock = typeof stockValue === 'number' ? stockValue : (/^\d+$/.test(stockText) ? Number(stockText) : null);
-        const stock = Number.isFinite(parsedStock) && parsedStock >= 0 ? parsedStock : null;
-        if (matchedProduct.soldOut === true || selectedVariation?.soldOut === true || /out of stock|sold out|স্টক নেই|শেষ/i.test(String(stockValue || '')) || (Number.isFinite(stock) && stock < qty)) {
-          const unavailable = 'দুঃখিত, এই মুহূর্তে পণ্যটির পর্যাপ্ত স্টক নেই। চাইলে আমাদের টিমের সঙ্গে যোগাযোগ করে স্টকের আপডেট জেনে নিতে পারেন।';
-          await simulateHumanTypingAndSend(remoteJid, unavailable);
-          recordTurn(chatKey, 'assistant', unavailable);
-          return true;
-        }
-        const unitPrice = Number(selectedVariation?.price ?? matchedProduct.price);
-        if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
-          const invalidPrice = 'দুঃখিত, পণ্যের বর্তমান মূল্য নিশ্চিত করা যাচ্ছে না। অর্ডারটি তৈরি করিনি; আমাদের টিম যাচাই করে জানাবে।';
-          await simulateHumanTypingAndSend(remoteJid, invalidPrice);
-          recordTurn(chatKey, 'assistant', invalidPrice);
-          return true;
-        }
-        const isDhaka = explicitArea === 'inside_dhaka';
-        const rawDeliveryFee = isDhaka
-          ? (matchedProduct.deliveryInside ?? deliveryInside)
-          : (matchedProduct.deliveryOutside ?? deliveryOutside);
-        const deliveryFee = rawDeliveryFee == null || rawDeliveryFee === '' ? NaN : Number(rawDeliveryFee);
-        if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
-          const invalidDelivery = 'দুঃখিত, ডেলিভারি চার্জ নিশ্চিত করা যাচ্ছে না। অর্ডারটি তৈরি করিনি; আমাদের টিম যাচাই করে জানাবে।';
-          await simulateHumanTypingAndSend(remoteJid, invalidDelivery);
-          recordTurn(chatKey, 'assistant', invalidDelivery);
-          return true;
-        }
-        const subtotal = unitPrice * qty;
-        const total = subtotal + deliveryFee;
-
-        // Unified Fraud Detector Guard for WhatsApp Chat-to-Order
-        const fd = settings.fraudDetector || {};
-        if (fd.enabled !== false) {
-          const nowMs = Date.now();
-          const cooldownMs = (Number(fd.cooldownHours) || 24) * 3600 * 1000;
-          const dayMs = 24 * 3600 * 1000;
-          const maxPerDay = Number(fd.maxOrdersPerDay) || 1;
-          const maxSameProd = Number(fd.sameProductLimit) || 1;
-          const allOrd = getOrders() || [];
-          const recent = allOrd.filter((o) => {
-            if (['cancelled', 'incomplete', 'awaiting_advance'].includes(o.status)) return false;
-            const t = new Date(o.createdAt).getTime();
-            return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs) && normalizePhoneBD(o.customer?.phone) === validPhone;
-          });
-          const dayCount = recent.filter((o) => (nowMs - new Date(o.createdAt).getTime()) < dayMs).length;
-          const sameCount = recent.filter((o) => (o.items || []).some((it) => String(it.id) === String(matchedProduct.id))).length;
-          const existingRef = recent[0]?.id ? ` (আগের অর্ডার: #${recent[0].id})` : '';
-          if (sameCount >= maxSameProd) {
-            const blocked = `${fd.sameProductNoticeBn || 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।'}${existingRef}`;
-            await simulateHumanTypingAndSend(remoteJid, blocked);
-            recordTurn(chatKey, 'assistant', blocked);
-            return true;
-          }
-          if (dayCount >= maxPerDay) {
-            const blocked = `${fd.maxOrdersNoticeBn || 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।'}${existingRef}`;
-            await simulateHumanTypingAndSend(remoteJid, blocked);
-            recordTurn(chatKey, 'assistant', blocked);
-            return true;
-          }
-        }
-
-        const waVer = await verifyChatOrderWithFraudAndGeo({
+      const waVer = await verifyChatOrderWithFraudAndGeo({
+        phone: validPhone,
+        address: cleanAddr,
+        hintedArea: waGeo.area,
+        total,
+        deliveryFee,
+        settings,
+        integrations: ig,
+        fraudCheck: runWaFraudCheckFn,
+        evaluateAdvancePolicy: injectedEvaluateAdvancePolicy,
+      });
+      const advPolicy = waVer.advPolicy || { required: false, advanceAmount: 0 };
+      const waStatus = waVer.status || 'pending';
+      const assignedStaff = autoAssignOnlineStaff('whatsapp_ai');
+      const nowIso = new Date().toISOString();
+      const created = addOrder({
+        customer: {
+          name: cleanName,
           phone: validPhone,
-          address: String(d.address).trim(),
-          hintedArea: explicitArea,
-          total,
-          deliveryFee,
-          settings,
-          integrations: ig,
-          fraudCheck: async (ph) => getCourierProfile(ph),
-        });
-        const waStatus = waVer.status || 'pending';
-        const assignedStaff = autoAssignOnlineStaff('whatsapp_ai');
-        const created = addOrder({
-          customer: {
-            name: String(d.name).trim(),
-            phone: validPhone,
-            address: waGeo.normalizedAddress || String(d.address).trim(),
-            rawAddress: String(d.address).trim(),
-            area: isDhaka ? 'inside' : 'outside',
-            district: waGeo.district || (isDhaka ? 'Dhaka' : ''),
-            thana: waGeo.thana || '',
-            note: `Created via WhatsApp Smart AI · ${waVer.verificationRecord?.reasonBn || ''}`,
-          },
-          items: [
-            {
-              id: matchedProduct.id,
-              name: selectedVariation ? `${matchedProduct.name} (${selectedVariation.name})` : matchedProduct.name,
-              price: unitPrice,
-              qty,
-              subtotal,
-            },
-          ],
-          itemsTotal: subtotal,
-          delivery: deliveryFee,
-          discount: 0,
-          total,
-          payment: 'cash_on_delivery',
+          address: waGeo.normalizedAddress || cleanAddr,
+          rawAddress: cleanAddr,
+          area: waGeo.area,
+          district: waGeo.district || (isDhaka ? 'Dhaka' : ''),
+          thana: waGeo.thana || '',
+          note: `Created via WhatsApp Smart AI · ${waVer.verificationRecord?.reasonBn || ''}`,
+        },
+        items: resolvedItems,
+        itemsTotal,
+        delivery: deliveryFee,
+        discount: 0,
+        total,
+        payment: waVer.payment || 'cash_on_delivery',
+        advanceRequired: Boolean(advPolicy?.required),
+        advanceAmount: Number(advPolicy?.advanceAmount || 0),
+        status: waStatus,
+        source: 'whatsapp_ai',
+        saikaVerification: waVer.verificationRecord,
+        assignedTo: assignedStaff?.username || '',
+        history: [{
           status: waStatus,
-          source: 'whatsapp_ai',
-          saikaVerification: waVer.verificationRecord,
-          assignedTo: assignedStaff?.username || '',
-        });
+          at: nowIso,
+          by: waStatus === 'confirmed' ? 'Saika AI Auto-Approved (WhatsApp)' : 'Saika AI (WhatsApp)',
+          note: waVer.verificationRecord?.reasonBn || '',
+        }],
+      });
 
-        const displayProduct = selectedVariation ? `${matchedProduct.name} (${selectedVariation.name})` : matchedProduct.name;
-        const statusLine = waStatus === 'confirmed'
-          ? '✅ আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে!'
-          : 'অর্ডারটি গ্রহণ করা হয়েছে — আমাদের টিম দ্রুত যাচাই করে নিশ্চিত করবে।';
-        const orderConfirmReply = `ধন্যবাদ ${d.name}! ${statusLine}\n\n🆔 অর্ডার আইডি: #${created.id}\n📦 পণ্য: ${displayProduct} x${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${waGeo.normalizedAddress || d.address}`;
-        await simulateHumanTypingAndSend(remoteJid, orderConfirmReply);
-        recordTurn(chatKey, 'assistant', orderConfirmReply);
-        return true;
+      const addrDisplay = waGeo.normalizedAddress || cleanAddr;
+      let orderConfirmReply = '';
+      if (advPolicy?.required) {
+        orderConfirmReply = `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ)\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।\n📍 ঠিকানা: ${addrDisplay}`;
+      } else if (waStatus === 'confirmed') {
+        orderConfirmReply = `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+      } else {
+        orderConfirmReply = `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+      }
+      await simulateHumanTypingAndSend(remoteJid, orderConfirmReply);
+      recordTurn(chatKey, 'assistant', orderConfirmReply);
+      return true;
+    }
+
+    // 4. Normal Smart AI Reply + Bulletproof Anti-Hallucination Guard + Multi-Photo Sending!
+    let replyText = String(aiRes.replyText || '').trim();
+    if (!replyText) return false;
+
+    if (/(?:অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?(?:কনফার্ম|এপ্রুভ|অ্যাপ্রুভ)\s*(?:হয়েছে|করা\s*হয়েছে|করে\s*দেওয়া\s*হলো|হয়ে\s*গেল)|স্ট্যাটাস\s*(?:একটু\s*পরেই\s*)?(?:কনফার্ম|এপ্রুভ)\s*দেখাবে|আপডেট\s*হতে\s*একটু\s*সময়\s*নিতে\s*পারে|order\s+(?:is\s+|has\s+been\s+)?(?:confirmed|approved))/i.test(replyText)) {
+      if (recentModifiableOrder) {
+        const stBn = ORDER_STATUS_BN_MAP[String(recentModifiableOrder.status || '').toLowerCase()] || recentModifiableOrder.status;
+        replyText = `আপনার অর্ডার #${recentModifiableOrder.id} (মোট বিল ৳${recentModifiableOrder.total}) বর্তমানে "${stBn}" অবস্থায় রয়েছে। আমাদের টিম যাচাই করে শীঘ্রই আপডেট জানাবেন।`;
+      } else {
+        replyText = 'অর্ডারটি কনফার্ম করার জন্য অনুগ্রহ করে আপনার পূর্ণ নাম, সঠিক ১১ ডিজিটের মোবাইল নম্বর (01...), সম্পূর্ণ ঠিকানা এবং প্রোডাক্টের নাম জানিয়ে দিন!';
       }
     }
 
-    // Normal smart AI reply
-    const replyText = String(aiRes.replyText || '').trim();
-    if (!replyText) return false;
+    // Resolve requested product photos (up to 3) & track discussed products in memory!
+    const rawImgIds = Array.isArray(aiRes.sendProductImageIds) ? aiRes.sendProductImageIds : [];
+    const explicitPhotoAsk = /ছবি|pic|photo|image|পিক|ফটো|দেখি|দেখান/i.test(trimmedText);
+    const asksMultiplePhotos = explicitPhotoAsk && /(?:২\s*টা|দুইটা|দুটি|দুটো|দুটির|২\s*টার|সবগুলো|কম্বো|কম্ভো|both|all|2\s*pic|two)/i.test(trimmedText);
+    const selectedImgProds = [];
+    for (const rid of rawImgIds.slice(0, 3)) {
+      const fp = findCatalogProd(rid, rid);
+      if (fp && !selectedImgProds.some((x) => String(x.id) === String(fp.id))) {
+        selectedImgProds.push(fp);
+        rememberWaProd(fp);
+      }
+    }
+    const replyLow = replyText.toLowerCase();
+    for (const p of rankedCatalog.slice(0, 15)) {
+      const pn = String(p.name || '').toLowerCase();
+      if (pn.length >= 6 && replyLow.includes(pn.slice(0, Math.min(pn.length, 24)))) {
+        rememberWaProd(p);
+        if (asksMultiplePhotos && selectedImgProds.length < 2 && !selectedImgProds.some((x) => String(x.id) === String(p.id))) {
+          selectedImgProds.push(p);
+        }
+      }
+    }
+
+    const curMem = chatMemory.get(chatKey) || memory;
+    const sentImgIds = Array.isArray(curMem.sentImageIds) ? curMem.sentImageIds : [];
+    const waImageSources = [];
+    const linksToAdd = [];
+    for (const ip of selectedImgProds.slice(0, 3)) {
+      if (explicitPhotoAsk || !sentImgIds.includes(String(ip.id))) {
+        const rawImg = ip.image || (Array.isArray(ip.images) && ip.images[0]) || '';
+        const src = resolveWaProductImageSource(rawImg, brand);
+        if (src) {
+          waImageSources.push(src);
+          if (!sentImgIds.includes(String(ip.id))) sentImgIds.push(String(ip.id));
+          if (ip.slug && brand.domain && !replyText.includes(ip.slug)) {
+            linksToAdd.push(`🔗 https://${brand.domain}/product/${ip.slug}`);
+          }
+        }
+      }
+    }
+    curMem.sentImageIds = sentImgIds.slice(-20);
+    chatMemory.set(chatKey, curMem);
+
+    if (linksToAdd.length > 0) {
+      replyText = `${replyText}\n${linksToAdd.join('\n')}`.trim();
+    }
 
     await simulateHumanTypingAndSend(remoteJid, replyText);
+    if (waImageSources.length > 0) {
+      await sendWaProductPhotos(sock, remoteJid, waImageSources);
+    }
     recordTurn(chatKey, 'assistant', replyText);
     return true;
   } catch (err) {
     console.error('[Smart WA AI Error]:', err?.message || err);
     return false;
-  } finally {
-    inFlightChats.delete(chatKey);
   }
 }

@@ -6,7 +6,7 @@ import { getWhatsAppSettings, saveWhatsAppSettings, formatWhatsAppMessage, regis
 import { handleWhatsAppAutoOrderFlow } from './whatsapp_order_bot.js';
 import { handleWhatsAppVisionOrInquiryFlow, isWhatsAppImageMessage, recentCustomerPhotos, recentProductInquiries } from './whatsapp_vision_bot.js';
 import { getWaAiConfig, handleSmartWhatsAppAI, isWhatsAppAudioMessage, isAiPausedForChat, pauseAiForChat } from './whatsapp_ai_agent.js';
-import { getPersistentDataDirectory, getOrders, saveOrders, updateOrder, upsertWaChatContact, getWaChatContacts, getWaMessages, pruneWhatsAppInboxMedia, syncWhatsAppSessionContacts, appendWaMessage, appendWaMessages, updateWaMessageDeliveryStatus, updateWaMessageMedia, normalizeWhatsAppInboxLidAliases } from './store.js';
+import { getPersistentDataDirectory, getOrders, saveOrders, updateOrder, resolveStoreBrand, getSettings, upsertWaChatContact, getWaChatContacts, getWaMessages, pruneWhatsAppInboxMedia, syncWhatsAppSessionContacts, appendWaMessage, appendWaMessages, updateWaMessageDeliveryStatus, updateWaMessageMedia, normalizeWhatsAppInboxLidAliases } from './store.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -730,7 +730,8 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
   const cleanReplyText = (rawText || '').trim().toLowerCase();
   if (['stop', 'unsubscribe', 'থামুন', 'বন্ধ', 'মেসেজ দিয়েন না', 'আর মেসেজ দিয়েন না', 'বন্ধ করুন'].includes(cleanReplyText)) {
     markPhoneOptedOut(phone || remoteJid.split('@')[0]);
-    await simulateHumanTypingAndSend(remoteJid, 'আপনার অনুরোধ অনুযায়ী Secrate থেকে স্বয়ংক্রিয় আপডেট পাঠানো বন্ধ করা হয়েছে। যেকোনো প্রয়োজনে আমাদের জানাতে পারেন। ধন্যবাদ! 🌸');
+    const brandName = getSettings()?.storeName || resolveStoreBrand().name || 'Store';
+    await simulateHumanTypingAndSend(remoteJid, `আপনার অনুরোধ অনুযায়ী ${brandName} থেকে স্বয়ংক্রিয় আপডেট পাঠানো বন্ধ করা হয়েছে। যেকোনো প্রয়োজনে আমাদের জানাতে পারেন। ধন্যবাদ! 🌸`);
     return;
   }
 
@@ -911,7 +912,8 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
         console.log(`[WhatsApp Bot] Order #${orderId} reactivated via Win-Back Free Delivery!`);
         return;
       }
-      const cancelledNotice = `প্রিয় ${customerName}, আপনার #${orderId} নম্বর অর্ডারটি বাতিল করা আছে। আপনি চাইলে আমাদের ওয়েবসাইটে নতুন করে অর্ডার করতে পারেন: https://secrate.shop`;
+      const storeDom = resolveStoreBrand().domain || 'secrate.shop';
+      const cancelledNotice = `প্রিয় ${customerName}, আপনার #${orderId} নম্বর অর্ডারটি বাতিল করা আছে। আপনি চাইলে আমাদের ওয়েবসাইটে নতুন করে অর্ডার করতে পারেন: https://${storeDom}`;
       try { await safeSendMessage(remoteJid, { text: cancelledNotice }); } catch (_) {}
       return;
     }

@@ -26,7 +26,7 @@ try { dns.setDefaultResultOrder('ipv4first'); } catch {}
 import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit, getPaymentSmsLogs, addPaymentSmsLog, markPaymentSmsMatched } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
 import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber } from './whatsapp_baileys.js';
-import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, pauseAiForChat, resumeAiForChat, isAiPausedForChat } from './whatsapp_ai_agent.js';
+import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, pauseAiForChat, resumeAiForChat, isAiPausedForChat, setWhatsAppVerifierDeps } from './whatsapp_ai_agent.js';
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js';
 import { registerOmnichannelRoutes } from './omnichannel_engine.js';
@@ -4890,6 +4890,12 @@ registerMailRoutes(app, {
   getCustomers,
   getOrders,
   uploadsDir: UPLOADS,
+});
+
+// Wire Live Parallel Fraud Check & Advance Policy into WhatsApp Smart AI Agent
+setWhatsAppVerifierDeps({
+  fraudCheck: (phone, customCfg, opts) => fraudCheck(phone, customCfg, opts),
+  evaluateAdvancePolicy: (args) => evaluateAdvancePolicy(args),
 });
 
 // Register Unified Omnichannel Message Dashboard (Messenger, Instagram, Telegram, WhatsApp, Web Chat)

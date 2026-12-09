@@ -1,5 +1,5 @@
 import { recentProductInquiries, recentCustomerPhotos, getActiveVisionCatalog } from './whatsapp_vision_bot.js';
-import { getCatalog, getSettings, addOrder, getOrders, saveOrders, getCustomerByPhone, saveCustomer } from './store.js';
+import { getCatalog, getSettings, addOrder, getOrders, saveOrders, getCustomerByPhone, saveCustomer, resolveStoreBrand } from './store.js';
 import { randomUUID } from 'node:crypto';
 
 // In-flight drafts for conversational orders: remoteJid -> Draft
@@ -51,8 +51,8 @@ export function matchProductFromText(text) {
     if (found) return { product: found, confidence: 1.0, exact: true };
   }
 
-  // 2. Direct Website URL matching
-  const urlMatch = text.match(/(?:secrate\.shop|dot\.metromaa\.com)\/p(?:roduct)?\/([a-zA-Z0-9_-]+)/i);
+  // 2. Direct Website URL matching (all isolated store domains)
+  const urlMatch = text.match(/(?:secrate\.shop|metrroma\.com|timingboost\.xyz|dot\.metromaa\.com)\/p(?:roduct)?\/([a-zA-Z0-9_-]+)/i);
   if (urlMatch && urlMatch[1]) {
     const slug = urlMatch[1].trim();
     const found = catalog.find((p) => p.slug === slug || p.id === slug);
@@ -217,9 +217,11 @@ export async function handleWhatsAppAutoOrderFlow({ m, rawText, remoteJid, sende
   if (!rawText || !remoteJid) return false;
 
   const settings = getSettings();
-  const storeName = settings.storeName || 'SECRATE';
-  const delInside = Number(settings.deliveryInside ?? 60);
-  const delOutside = Number(settings.deliveryOutside ?? 120);
+  const brand = resolveStoreBrand();
+  const storeName = settings.storeName || brand.name || 'Store';
+  const storeDomain = brand.domain || 'secrate.shop';
+  const delInside = Number(settings.deliveryInside ?? settings.deliveryInsideDhaka ?? 80);
+  const delOutside = Number(settings.deliveryOutside ?? settings.deliveryOutsideDhaka ?? 130);
 
   // -------------------------------------------------------------
   // Step A: Check if this user already has an active pending draft
@@ -310,7 +312,7 @@ export async function handleWhatsAppAutoOrderFlow({ m, rawText, remoteJid, sende
 📍 ডেলিভারি ঠিকানা: ${existingDraft.address}
 ${phoneDisplay}
 
-🚚 লাইভ ট্র্যাকিং লিংক: https://secrate.shop/track?id=${orderId}
+🚚 লাইভ ট্র্যাকিং লিংক: https://${storeDomain}/track?id=${orderId}
 
 আমাদের টিম দ্রুত পার্সেল প্রস্তুত করে সম্পূর্ণ গোপনীয় ও সুরক্ষিত প্যাকেজিংয়ে কুরিয়ারে হস্তান্তর করবে। ${storeName}-এর সাথে থাকার জন্য ধন্যবাদ! 🌸`;
 
@@ -450,7 +452,7 @@ ${phoneDisplay}
   });
 
   if (recentOrdersFromPhone.length >= 2) {
-    const limitMsg = `সম্মানিত Sir/Mam! 🌸\nআপনার এই নম্বর থেকে গত ২৪ ঘণ্টায় ইতোমধ্যে ${recentOrdersFromPhone.length}টি অর্ডার প্রক্রিয়াধীন রয়েছে।\n\nভুয়া বা অনিচ্ছাকৃত ডুপ্লিকেট অর্ডার প্রতিরোধে একই নম্বর থেকে দিনে সর্বোচ্চ ২টি অর্ডার সীমাবদ্ধ রাখা হয়েছে।\nপূর্বের অর্ডার ট্র্যাক করতে: https://secrate.shop/track\nবিশেষ প্রয়োজনে আমাদের হটলাইনে যোগাযোগ করার অনুরোধ রইল। ধন্যবাদ! 💖\n— ${storeName}`;
+    const limitMsg = `সম্মানিত Sir/Mam! 🌸\nআপনার এই নম্বর থেকে গত ২৪ ঘণ্টায় ইতোমধ্যে ${recentOrdersFromPhone.length}টি অর্ডার প্রক্রিয়াধীন রয়েছে।\n\nভুয়া বা অনিচ্ছাকৃত ডুপ্লিকেট অর্ডার প্রতিরোধে একই নম্বর থেকে দিনে সর্বোচ্চ ২টি অর্ডার সীমাবদ্ধ রাখা হয়েছে।\nপূর্বের অর্ডার ট্র্যাক করতে: https://${storeDomain}/track\nবিশেষ প্রয়োজনে আমাদের হটলাইনে যোগাযোগ করার অনুরোধ রইল। ধন্যবাদ! 💖\n— ${storeName}`;
     await simulateHumanTypingAndSend(remoteJid, limitMsg, customerPhone, null, 'wa_order_rate_limit');
     return true;
   }

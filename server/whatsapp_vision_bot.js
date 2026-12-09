@@ -1,5 +1,5 @@
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
-import { getCatalog, getSettings, getOrders, getLandings, getIntegrations, getTelephonySettings } from './store.js';
+import { getCatalog, getSettings, getOrders, getLandings, getIntegrations, getTelephonySettings, resolveStoreBrand } from './store.js';
 import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { inFlightOrderDrafts, matchProductFromText } from './whatsapp_order_bot.js';
 
@@ -70,7 +70,8 @@ function formatProductReply(product, { storeName, delInside, delOutside, lead = 
   const optionText = variations.length
     ? `\nOptions: ${variations.map((v) => `${v.name || v.label || v.title || 'Option'}${v.price != null && Number.isFinite(Number(v.price)) && Number(v.price) > 0 ? ` — ৳${Number(v.price)}` : ''}${v.soldOut === true || Number(v.stock) === 0 ? ' (out of stock)' : ''}`).join(', ')}`
     : '';
-  const link = `https://secrate.shop/product/${product?.slug || product?.id}`;
+  const storeDomain = resolveStoreBrand().domain || 'secrate.shop';
+  const link = `https://${storeDomain}/product/${product?.slug || product?.id}`;
   const priceText = product?.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0 ? `৳${Number(product.price)}` : 'Price needs confirmation';
   return `${lead ? `${lead}\n` : ''}${product.name}\nPrice: ${priceText}\nAvailability: ${getProductStockText(product)}${optionText}${description ? `\nDetails: ${description}` : ''}\nDelivery: Inside Dhaka ৳${delInside}; outside Dhaka ৳${delOutside}\nProduct page: ${link}\n\nWould you like help with this item?\n— ${storeName}`;
 }
@@ -84,7 +85,8 @@ function getCatalogForAudience(catalog, audience) {
 
 function formatCatalogListReply(products, { audience, storeName, delInside, delOutside }) {
   if (!products.length) return `আমি catalog-এ ${audience === 'women' ? 'women’s' : 'men’s'} বিভাগে নির্ভরযোগ্য পণ্য খুঁজে পাইনি। পণ্যের নাম বা ছবি পাঠালে আমি মিলিয়ে দেখব।\n— ${storeName}`;
-  const rows = products.slice(0, 6).map((p) => `• ${p.name} — ${p.price != null && Number.isFinite(Number(p.price)) && Number(p.price) > 0 ? `৳${Number(p.price)}` : 'Price needs confirmation'} · ${getProductStockText(p)}\n  https://secrate.shop/product/${p.slug || p.id}`).join('\n');
+  const storeDomain = resolveStoreBrand().domain || 'secrate.shop';
+  const rows = products.slice(0, 6).map((p) => `• ${p.name} — ${p.price != null && Number.isFinite(Number(p.price)) && Number(p.price) > 0 ? `৳${Number(p.price)}` : 'Price needs confirmation'} · ${getProductStockText(p)}\n  https://${storeDomain}/product/${p.slug || p.id}`).join('\n');
   return `Catalog-এ পাওয়া ${audience === 'women' ? 'women’s' : 'men’s'} items:\n${rows}\n\nDelivery: Inside Dhaka ৳${delInside}; outside Dhaka ৳${delOutside}. Stock status may need confirmation when the catalog has no stock count.\n— ${storeName}`;
 }
 
@@ -119,7 +121,9 @@ async function callGeminiVisionMatcher({ imageBuffer, mimeType = 'image/jpeg', a
     variations: Array.isArray(p.variations) ? p.variations.map((v) => ({ name: v.name || v.label || v.title || '', price: v.price ?? p.price, stock: v.stock ?? null, soldOut: v.soldOut === true })) : [],
   }));
 
-  const systemPrompt = `You are a strict, precision product identifier for SECRATE, an authorized luxury health, personal care, and wellness store in Bangladesh.
+  const activeBrand = resolveStoreBrand();
+  const activeStoreName = getSettings()?.storeName || activeBrand.name || 'Store';
+  const systemPrompt = `You are a strict, precision product identifier for ${activeStoreName}, an authorized online store in Bangladesh.
 A customer sent an image (photo or screenshot) of a product via WhatsApp asking if it is available in our store.
 
 Here is our complete store catalog (${catalogSummary.length} products):
@@ -158,7 +162,7 @@ STRICT MATCHING RULES:
   for (const model of models) {
     for (const useMinimalThinking of [true, false]) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9500);
+      const timer = setTimeout(() => controller.abort(), 18000);
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const generationConfig = {
@@ -324,7 +328,8 @@ export function formatOrderTrackingMessage(order, storeName = 'SECRATE') {
       trackingUrl = `https://steadfast.com.bd/track/${encodeURIComponent(consignment)}`;
     }
   }
-  const storeTrackingUrl = `https://secrate.shop/track?id=${encodeURIComponent(orderId)}`;
+  const storeDomain = resolveStoreBrand().domain || 'secrate.shop';
+  const storeTrackingUrl = `https://${storeDomain}/track?id=${encodeURIComponent(orderId)}`;
   if (!trackingUrl) trackingUrl = storeTrackingUrl;
 
   // Status: SHIPPED (অন ট্রানজিট / কুরিয়ারে আছে)
@@ -789,11 +794,12 @@ ${list}
       // 3B. If the photo was analyzed and confirmed NOT in catalog
       if (recentPhoto.notInCatalog) {
         const detected = recentPhoto.detectedProduct ? ` (${recentPhoto.detectedProduct})` : '';
-        const notFoundMsg = `সম্মানিত Sir/Mam! 🌸
+        const storeDom = resolveStoreBrand().domain || 'secrate.shop';
+        const notFoundMsg = `সম্মানিত গ্রাহক! 🌸
 আপনার পাঠানো ছবিটি আমরা সতর্কতার সাথে যাচাই করেছি${detected}। দুঃখজনকভাবে এই নির্দিষ্ট প্রোডাক্টটি বর্তমানে আমাদের স্টকে নেই। ❌
 
 আমাদের স্টকে প্রিমিয়াম ও ১০০% অরিজিনাল কালেকশনের আরও চমৎকার পণ্য রয়েছে!
-👉 দেখতে ভিজিট করুন: https://secrate.shop
+👉 দেখতে ভিজিট করুন: https://${storeDom}
 
 আপনি কি ধরণের সুবিধা বা পণ্য খুঁজছেন তা জানালে আমরা সেরা অপশন সাজেস্ট করতে পারি! ✨
 — ${storeName}`;
