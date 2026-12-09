@@ -270,14 +270,32 @@ export function registerOmnichannelRoutes(app, deps) {
 
   function safeParseReplyJson(rawText) {
     const cleaned = String(rawText || '').replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    const emptyOut = {
+      reply: '',
+      sendProductImageIds: [],
+      photoProductNotAvailable: false,
+      approvePendingOrderId: '',
+      updateExistingOrder: null,
+      createOrder: null,
+    };
     try {
       const parsed = JSON.parse(cleaned);
       if (parsed && typeof parsed === 'object') {
+        const rawImgIds = [];
+        if (Array.isArray(parsed.sendProductImageIds)) {
+          for (const x of parsed.sendProductImageIds) {
+            const s = String(x || '').trim();
+            if (s && !rawImgIds.includes(s)) rawImgIds.push(s);
+          }
+        }
+        const singleImg = String(parsed.sendProductImageId || '').trim();
+        if (singleImg && !rawImgIds.includes(singleImg)) rawImgIds.push(singleImg);
         return {
           reply: String(parsed.reply || parsed.replyText || '').trim(),
-          sendProductImageId: String(parsed.sendProductImageId || '').trim(),
+          sendProductImageIds: rawImgIds.slice(0, 3),
           photoProductNotAvailable: Boolean(parsed.photoProductNotAvailable),
           approvePendingOrderId: String(parsed.approvePendingOrderId || '').trim(),
+          updateExistingOrder: parsed.updateExistingOrder && typeof parsed.updateExistingOrder === 'object' ? parsed.updateExistingOrder : null,
           createOrder: parsed.createOrder && typeof parsed.createOrder === 'object' ? parsed.createOrder : null,
         };
       }
@@ -291,13 +309,13 @@ export function registerOmnichannelRoutes(app, deps) {
         } catch {
           extracted = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
         }
-        return { reply: extracted.trim(), sendProductImageId: '', photoProductNotAvailable: false, approvePendingOrderId: '', createOrder: null };
+        return { ...emptyOut, reply: extracted.trim() };
       }
       if (!cleaned.startsWith('{') && !cleaned.startsWith('[')) {
-        return { reply: cleaned, sendProductImageId: '', photoProductNotAvailable: false, approvePendingOrderId: '', createOrder: null };
+        return { ...emptyOut, reply: cleaned };
       }
     }
-    return { reply: '', sendProductImageId: '', photoProductNotAvailable: false, approvePendingOrderId: '', createOrder: null };
+    return emptyOut;
   }
 
   function getInboxPath() {
@@ -468,10 +486,15 @@ export function registerOmnichannelRoutes(app, deps) {
     }
   }
 
-  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', cfg, businessConnectionId = '' }) {
+  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], cfg, businessConnectionId = '' }) {
     const cleanText = String(text || '').trim();
-    const cleanImg = String(imageUrl || '').trim();
-    if (!cleanText && !cleanImg) return { ok: false, error: 'Empty message' };
+    const cleanImgs = [];
+    for (const u of [...(Array.isArray(imageUrls) ? imageUrls : []), imageUrl]) {
+      const s = String(u || '').trim();
+      if (s && !cleanImgs.includes(s)) cleanImgs.push(s);
+    }
+    const finalImgs = cleanImgs.slice(0, 3);
+    if (!cleanText && finalImgs.length === 0) return { ok: false, error: 'Empty message' };
 
     // Simulated test threads always succeed cleanly locally
     if (String(externalUserId || '').startsWith('sim_')) {
@@ -483,25 +506,48 @@ export function registerOmnichannelRoutes(app, deps) {
       if (!token) return { ok: false, error: 'Telegram Bot Token সেট করা নেই' };
       try {
         const bizExtra = businessConnectionId ? { business_connection_id: businessConnectionId } : {};
-        if (cleanImg) {
+        if (finalImgs.length > 0) {
+          let firstMsgId = '';
+          let firstOk = false;
           const r = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: externalUserId, photo: cleanImg, caption: cleanText.slice(0, 1000), ...bizExtra }),
+            body: JSON.stringify({ chat_id: externalUserId, photo: finalImgs[0], caption: cleanText.slice(0, 1000), ...bizExtra }),
           });
           const j = await r.json().catch(() => ({}));
-          if (r.ok && j.ok) return { ok: true, externalMsgId: String(j.result?.message_id || '') };
-          // If Telegram rejects a webp/remote URL on sendPhoto, fall back gracefully to sendMessage with photo link so reply is NEVER lost!
-          if (cleanText) {
-            const fallbackTxt = `${cleanText}\n\n🖼️ ${cleanImg}`.slice(0, 4000);
+          if (r.ok && j.ok) {
+            firstOk = true;
+            firstMsgId = String(j.result?.message_id || '');
+          } else if (cleanText) {
+            // If Telegram rejects a webp/remote URL on sendPhoto, fall back gracefully to sendMessage with photo link so reply is NEVER lost!
+            const fallbackTxt = `${cleanText}\n\n🖼️ ${finalImgs[0]}`.slice(0, 4000);
             const rFb = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ chat_id: externalUserId, text: fallbackTxt, ...bizExtra }),
             });
             const jFb = await rFb.json().catch(() => ({}));
-            if (rFb.ok && jFb.ok) return { ok: true, externalMsgId: String(jFb.result?.message_id || '') };
+            if (rFb.ok && jFb.ok) {
+              firstOk = true;
+              firstMsgId = String(jFb.result?.message_id || '');
+            }
           }
+          // Send any additional combo product photos cleanly right after the first!
+          for (const extraImg of finalImgs.slice(1)) {
+            try {
+              const rEx = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ chat_id: externalUserId, photo: extraImg, ...bizExtra }),
+              });
+              const jEx = await rEx.json().catch(() => ({}));
+              if (rEx.ok && jEx.ok && jEx.result?.message_id) {
+                firstOk = true;
+                firstMsgId = String(jEx.result.message_id);
+              }
+            } catch (_) {}
+          }
+          if (firstOk) return { ok: true, externalMsgId: firstMsgId };
           return { ok: false, error: j.description || `Telegram HTTP ${r.status}` };
         }
         const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -546,7 +592,8 @@ export function registerOmnichannelRoutes(app, deps) {
           lastMsgId = jTxt.message_id || lastMsgId;
           markBotSentMetaMid(jTxt.message_id);
         }
-        if (cleanImg) {
+        // Send up to 3 product photos in sequence (for combo / multi-product photo requests!)
+        for (const imgU of finalImgs) {
           try {
             const rImg = await fetch(endpoint, {
               method: 'POST',
@@ -554,18 +601,18 @@ export function registerOmnichannelRoutes(app, deps) {
               body: JSON.stringify({
                 recipient: { id: externalUserId },
                 messaging_type: 'RESPONSE',
-                message: { attachment: { type: 'image', payload: { url: cleanImg, is_reusable: false } } },
+                message: { attachment: { type: 'image', payload: { url: imgU, is_reusable: false } } },
               }),
             });
             const jImg = await rImg.json().catch(() => ({}));
             if (rImg.ok && jImg.message_id) {
               lastMsgId = jImg.message_id;
               markBotSentMetaMid(jImg.message_id);
-            } else if (!cleanText) {
+            } else if (!cleanText && finalImgs.length === 1) {
               return { ok: false, error: jImg?.error?.message || `Meta HTTP ${rImg.status}` };
             }
           } catch (imgErr) {
-            if (!cleanText) return { ok: false, error: imgErr?.message || 'Meta image send error' };
+            if (!cleanText && finalImgs.length === 1) return { ok: false, error: imgErr?.message || 'Meta image send error' };
           }
         }
         return { ok: true, externalMsgId: lastMsgId };
@@ -590,32 +637,62 @@ export function registerOmnichannelRoutes(app, deps) {
     // If customer just sent an unavailable photo < 5 min ago, do NOT wrongly suggest an older unrelated product!
     const recentUnavailablePhotoMs = thread.lastPhotoUnavailableAt ? (Date.now() - new Date(thread.lastPhotoUnavailableAt).getTime()) : Infinity;
     const recentUnavailablePhotoActive = Number.isFinite(recentUnavailablePhotoMs) && recentUnavailablePhotoMs >= 0 && recentUnavailablePhotoMs < 5 * 60 * 1000;
-    const lastDiscussedProd = (thread.lastDiscussedProductId && !recentUnavailablePhotoActive)
-      ? allActiveProducts.find((p) => String(p.id) === String(thread.lastDiscussedProductId)) || null
-      : null;
+
+    // Multi-product memory (up to 4 recently discussed products so combo orders & multi-photo requests NEVER drop a 2nd product!)
+    const rememberedProdIds = [];
+    if (!recentUnavailablePhotoActive) {
+      if (Array.isArray(thread.lastDiscussedProducts)) {
+        for (const rp of thread.lastDiscussedProducts) {
+          const rid = String(rp?.id || rp || '').trim();
+          if (rid && !rememberedProdIds.includes(rid)) rememberedProdIds.push(rid);
+        }
+      }
+      if (thread.lastDiscussedProductId && !rememberedProdIds.includes(String(thread.lastDiscussedProductId))) {
+        rememberedProdIds.push(String(thread.lastDiscussedProductId));
+      }
+    }
+    const lastDiscussedProds = rememberedProdIds
+      .map((rid) => allActiveProducts.find((p) => String(p.id) === rid))
+      .filter(Boolean)
+      .slice(-4);
+    const lastDiscussedProd = lastDiscussedProds[lastDiscussedProds.length - 1] || null;
     const recentContextText = [
-      lastDiscussedProd ? lastDiscussedProd.name : '',
-      ...(thread.messages || []).slice(-8).map((m) => m.text || ''),
+      ...lastDiscussedProds.map((p) => p.name),
+      ...(thread.messages || []).slice(-10).map((m) => m.text || ''),
     ].filter(Boolean).join(' ');
     const rankedRaw = rankActiveProductsForQuery(allActiveProducts, `${userText} ${recentContextText}`);
-    const rankedProducts = lastDiscussedProd
-      ? [lastDiscussedProd, ...rankedRaw.filter((p) => String(p.id) !== String(lastDiscussedProd.id))]
+    const discussedIdSet = new Set(lastDiscussedProds.map((p) => String(p.id)));
+    const rankedProducts = lastDiscussedProds.length > 0
+      ? [...lastDiscussedProds, ...rankedRaw.filter((p) => !discussedIdSet.has(String(p.id)))]
       : rankedRaw;
     const landings = (getLandings ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 12);
 
-    // Check Order Tracking by explicit Order ID or customer phone
+    // Check Order Tracking & Recent Modifiable Order by explicit Order ID or customer phone
     let trackedOrder = null;
     const allOrders = getOrders ? (getOrders() || []) : [];
     const orderIdMatch = String(userText || '').match(/\b(DOT-[A-Z0-9]{4,12})\b/i);
-    const asksOrderOrApprove = /অর্ডার|পার্সেল|ডেলিভারি|কুরিয়ার|ট্র্যাক|কবে\s*পাব|কোথায়|কনফার্ম|এপ্রুভ|অ্যাপ্রুভ|পেন্ডিং|রিসিভ|order|parcel|track|status|delivery|confirm|approve|pending|receive/i.test(userText);
-    if (orderIdMatch) {
-      trackedOrder = allOrders.find((o) => String(o.id || '').toUpperCase() === orderIdMatch[1].toUpperCase()) || null;
-    } else if (thread.customerPhone && asksOrderOrApprove) {
+    const asksOrderOrApprove = /অর্ডার|পার্সেল|ডেলিভারি|কুরিয়ার|ট্র্যাক|কবে\s*পাব|কোথায়|কনফার্ম|এপ্রুভ|অ্যাপ্রুভ|পেন্ডিং|রিসিভ|যোগ|অ্যাড|এড|২\s*টা|দুইটা|দুটি|কম্বো|কম্ভো|জ্বি|জি|হ্যাঁ|হ্যা|order|parcel|track|status|delivery|confirm|approve|pending|receive|add|both|combo/i.test(userText);
+    let recentModifiableOrder = null;
+    if (thread.customerPhone) {
       const last10 = cleanBDPhone(thread.customerPhone).slice(-10);
       if (last10.length === 10) {
-        trackedOrder = allOrders
+        const custSorted = allOrders
           .filter((o) => cleanBDPhone(o.customer?.phone).endsWith(last10))
-          .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0] || null;
+          .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+        recentModifiableOrder = custSorted.find((o) => {
+          const st = String(o.status || '').toLowerCase();
+          const ageMs = Date.now() - new Date(o.createdAt || 0).getTime();
+          return (st === 'pending' || st === 'confirmed') && !isNaN(ageMs) && ageMs < 24 * 3600 * 1000;
+        }) || null;
+        if (!orderIdMatch && asksOrderOrApprove) {
+          trackedOrder = custSorted[0] || null;
+        }
+      }
+    }
+    if (orderIdMatch) {
+      trackedOrder = allOrders.find((o) => String(o.id || '').toUpperCase() === orderIdMatch[1].toUpperCase()) || null;
+      if (trackedOrder && ['pending', 'confirmed'].includes(String(trackedOrder.status || '').toLowerCase())) {
+        recentModifiableOrder = trackedOrder;
       }
     }
     const trackedStatusBn = trackedOrder
@@ -623,8 +700,8 @@ export function registerOmnichannelRoutes(app, deps) {
       : '';
 
     // Deterministic 100% accurate Order Tracking response when customer sends an explicit Order ID (DOT-XXXX) or asks for tracking
-    // (Skip early tracking return if customer is explicitly asking to approve/confirm a pending order!)
-    const wantsPendingApproval = /(?:এপ্রুভ|অ্যাপ্রুভ|approve|কনফার্ম\s*কর|confirm\s*(?:it|my\s*order|order))/i.test(userText);
+    // (Skip early tracking return if customer is asking to approve/confirm OR add/modify items on an order!)
+    const wantsPendingApproval = /(?:এপ্রুভ|অ্যাপ্রুভ|approve|কনফার্ম\s*কর|confirm\s*(?:it|my\s*order|order)|যোগ|অ্যাড|এড\s*কর|add\s+)/i.test(userText);
     if (trackedOrder && !wantsPendingApproval && (orderIdMatch || /স্ট্যাটাস|অবস্থা|কোথায়|কবে\s*পাব|ট্র্যাক|বিল\s*কত|status|track|where\s*is\s*my\s*order/i.test(userText))) {
       const itemsStr = (trackedOrder.items || []).map((i) => `${i.name} ×${i.qty || 1}`).join(', ') || 'Store Item';
       const courierName = trackedOrder.courier?.provider || '';
@@ -696,9 +773,10 @@ export function registerOmnichannelRoutes(app, deps) {
 Channel: ${thread.channel.toUpperCase()} (TEXT CHAT ONLY — there are NO clickable buttons or product cards!)
 Customer: ${thread.customerName || 'Customer'}${thread.customerPhone ? ` | Phone: ${thread.customerPhone}` : ''}
 Delivery: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). 100% Cash on Delivery across Bangladesh.
-${lastDiscussedProd ? `LAST DISCUSSED PRODUCT IN THIS CHAT: id="${lastDiscussedProd.id}", name="${lastDiscussedProd.name}", price=৳${Number(lastDiscussedProd.salePrice || lastDiscussedProd.price || 0)}. (Use this product automatically if customer gives Name+Phone+Address to order without repeating the product name!)` : ''}
+${lastDiscussedProds.length > 0 ? `RECENTLY DISCUSSED PRODUCTS IN THIS CHAT:\n${lastDiscussedProds.map((p, i) => `${i + 1}) id="${p.id}", name="${p.name}", price=৳${Number(p.salePrice || p.price || 0)}`).join('\n')}\n(If customer wants BOTH / multiple discussed products together, include ALL of them in "createOrder.items" or "sendProductImageIds"!)` : ''}
 ${recentUnavailablePhotoActive ? `RECENT PHOTO CONTEXT: Less than 5 minutes ago, the customer sent a photo of a product that is NOT available in our catalog (${thread.lastPhotoUnavailableSummary || 'unavailable item'}). If they ask "এই প্রডাক্ট টা কি আছে?" or follow up about that photo, confirm politely that the photo's product is NOT in stock — NEVER pretend an unrelated catalog product is the one from their photo!` : ''}
 ${trackedOrder ? `MATCHED LIVE ORDER TO REPORT EXACTLY: Order ID=#${trackedOrder.id}, Status="${trackedStatusBn}" (raw: ${trackedOrder.status}), Items="${(trackedOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", TOTAL_PAYABLE_INCLUDING_DELIVERY=৳${trackedOrder.total} (Delivery=৳${trackedOrder.delivery || 0}), Courier="${trackedOrder.courier?.provider || 'কুরিয়ার অ্যাসাইন হয়নি'}". IMPORTANT: Quote ONLY TOTAL_PAYABLE_INCLUDING_DELIVERY (৳${trackedOrder.total}) and exact Status "${trackedStatusBn}"!` : ''}
+${recentModifiableOrder ? `RECENT UNSHIPPED ORDER (CAN ADD ITEMS DIRECTLY): Order ID=#${recentModifiableOrder.id}, Status="${recentModifiableOrder.status}", Current Items="${(recentModifiableOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", Delivery=৳${recentModifiableOrder.delivery || 0}, Total=৳${recentModifiableOrder.total}. If customer says they also wanted another product / both products / add item to this order, use "updateExistingOrder" to ADD the missing item(s) directly into #${recentModifiableOrder.id} (NEVER create a duplicate order!).` : ''}
 Active Products (format: id|name|price):
 ${catalogLines}
 ${landingLines ? `\nSpecial Offers:\n${landingLines}` : ''}
@@ -709,16 +787,19 @@ STRICT RULES:
 1. LANGUAGE: ${preferEnglish ? 'Customer wrote English — reply concisely in polite English.' : 'Reply in warm, concise Bangladeshi Bengali (বাংলা), 2-3 short lines max.'}
 2. GENDER-NEUTRAL & EXACT NAME: NEVER assume gender! Do NOT call any customer "আপু", "ভাই", or "ভাইয়া". Always use respectful "আপনি". NEVER shorten, alter, or guess a customer's name (e.g. NEVER turn "Saidul" into "সাঈদ" or invent nicknames) — either use their exact name or simply address them as "আপনি"!
 3. CHANNEL-AWARE: On ${thread.channel.toUpperCase()}, NEVER say "প্রোডাক্টটি সিলেক্ট করুন" or "নিচের বাটনে ক্লিক করুন" — there are no UI buttons!
-4. PRODUCT PHOTOS (STRICT — NO SPAM): Set "sendProductImageId" ONLY when the customer explicitly asks for a photo ("ছবি", "pic", "photo", "দেখান") OR asks about one specific IN-STOCK product for the FIRST time. Leave "sendProductImageId": "" on greetings, general recommendations, unavailable photo products, order confirmations, order tracking, and when the photo was already sent!
-5. VOICE / PHOTO INPUT (STRICT HONESTY): ${incomingImageUrl ? 'A photo IS attached to THIS message — inspect it carefully! If the exact product in the photo IS in Active Products above, quote its exact price. If it is NOT in Active Products, politely say it is not available, set "photoProductNotAvailable": true, and ALWAYS leave "sendProductImageId": "" (NEVER attach an unrelated product photo!).' : 'NO photo is attached to THIS message — NEVER pretend or claim you inspected a photo in this turn!'} If a voice note is attached, listen carefully and answer directly.
-6. ORDER CREATION & PENDING ORDER APPROVAL (CRITICAL — ZERO HALLUCINATION):
-   - NEW ORDER: When customer wants to order AND you have Name + 11-digit BD phone (01... or ০১...) + Full Delivery Address + Product, fill "createOrder" immediately (ASCII digits in "phone"). In "reply", write ONLY "ধন্যবাদ! আপনার অর্ডারটি প্রসেস করছি..." — NEVER claim "অর্ডার কনফার্ম/এপ্রুভ হয়েছে" yourself!
-   - EXISTING PENDING ORDER APPROVAL: If the customer asks to approve/confirm an existing pending order (e.g. "এপ্রুভ করো", "কনফার্ম করো", "approve"), NEVER claim it is approved or say "সিস্টেমে আপডেট হতে সময় লাগবে"! Instead set "approvePendingOrderId": "${trackedOrder?.status === 'pending' ? trackedOrder.id : ''}" so the server runs live Fraud Check & BD Address verification first!
+4. PRODUCT PHOTOS (MULTI-PHOTO SUPPORT — NO SPAM): Set "sendProductImageIds": ["id1", "id2"] (up to 3 IDs!) whenever the customer asks for photos ("ছবি", "২ টার ছবি", "pic", "photo", "দেখান") OR asks about specific IN-STOCK product(s) for the FIRST time. When setting "sendProductImageIds", say you are sending the photo(s) right here — NEVER tell them "ছবি দেখতে ওয়েবসাইটে ভিজিট করুন"! Leave "sendProductImageIds": [] on greetings, unavailable photo products, order confirmations, order tracking, and when the photo was already sent!
+5. VOICE / PHOTO INPUT (STRICT HONESTY): ${incomingImageUrl ? 'A photo IS attached to THIS message — inspect it carefully! If the exact product in the photo IS in Active Products above, quote its exact price. If it is NOT in Active Products, politely say it is not available, set "photoProductNotAvailable": true, and ALWAYS leave "sendProductImageIds": [] (NEVER attach an unrelated product photo!).' : 'NO photo is attached to THIS message — NEVER pretend or claim you inspected a photo in this turn!'} If a voice note is attached, listen carefully and answer directly.
+6. ORDER CREATION, MULTI-PRODUCT COMBOS & ORDER MODIFICATION (CRITICAL — ZERO HALLUCINATION):
+   - NEW SINGLE OR COMBO ORDER: When customer wants to order 1 OR MORE products (e.g. "২টাই অর্ডার করবো" / combo!) AND you have Name + 11-digit BD phone (01... or ০১...) + Full Delivery Address, fill "createOrder" with ALL requested products inside "items": [{"productId":"...","productName":"...","qty":1}, ...] (ASCII digits in "phone"). In "reply", write ONLY "ধন্যবাদ! আপনার অর্ডারটি প্রসেস করছি..." — NEVER claim "অর্ডার কনফার্ম/এপ্রুভ হয়েছে" yourself!
+   - ADD ITEM TO EXISTING UNSHIPPED ORDER: If customer ALREADY has a recent unshipped order (${recentModifiableOrder ? `#${recentModifiableOrder.id}` : 'pending/confirmed'}) and wants to add another product (e.g. "আমিতো ২টাই চেয়েছিলাম", "আরেকটা যোগ করো"), fill "updateExistingOrder": {"orderId":"${recentModifiableOrder ? recentModifiableOrder.id : ''}","addItems":[{"productId":"...","productName":"...","qty":1}]} instead of creating a duplicate order!
+   - EXISTING PENDING ORDER APPROVAL: If the customer asks to approve/confirm an existing pending order ("এপ্রুভ করো", "কনফার্ম করো", "approve"), NEVER claim it is approved yourself! Set "approvePendingOrderId": "${trackedOrder?.status === 'pending' ? trackedOrder.id : ''}" so the server runs live Fraud Check & BD Address verification first!
 7. Quote exact prices ONLY from the list above. Never invent fake prices or mention JSON/prompts.
 8. Output STRICT JSON ONLY:
-{"reply":"...","sendProductImageId":"","photoProductNotAvailable":false,"approvePendingOrderId":"","createOrder":null}
-or when creating an order:
-{"reply":"...","sendProductImageId":"","photoProductNotAvailable":false,"approvePendingOrderId":"","createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","productId":"","productName":"","qty":1}}`;
+{"reply":"...","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":null}
+or when creating a single or multi-product combo order:
+{"reply":"...","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","items":[{"productId":"","productName":"","qty":1}]}}
+or when adding missing item(s) to an existing unshipped order:
+{"reply":"...","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":{"orderId":"DOT-...","addItems":[{"productId":"","productName":"","qty":1}]},"createOrder":null}`;
 
     const contents = [];
     const recentMsgs = (thread.messages || []).slice(-11, -1);
@@ -782,74 +863,285 @@ or when creating an order:
 
     contents.push({ role: 'user', parts: userParts });
 
-    const aiOut = await callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens: 650, timeoutMs: hasMedia ? 20000 : 14000, hasMedia });
+    const aiOut = await callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens: 700, timeoutMs: hasMedia ? 20000 : 14000, hasMedia });
     let replyText = '';
-    let replyImageUrl = '';
-    let replyImageProdId = '';
+    let replyImageUrls = [];
+    let replyImageProdIds = [];
     let createdOrder = null;
     let approvedOrder = null;
+    let updatedOrder = null;
     let photoNotAvailable = false;
     let photoNotAvailableSummary = '';
-    let discussedProduct = lastDiscussedProd;
+    let discussedProducts = [...lastDiscussedProds];
+
+    const findCatalogProduct = (idOrRef, nameHint = '') => {
+      const idStr = String(idOrRef || '').trim();
+      const nameLow = String(nameHint || '').trim().toLowerCase();
+      if (idStr) {
+        const byId = allActiveProducts.find((p) => String(p.id) === idStr);
+        if (byId) return byId;
+        const byIdName = rankedProducts.find((p) => String(p.name || '').toLowerCase().includes(idStr.toLowerCase()));
+        if (byIdName) return byIdName;
+      }
+      if (nameLow) {
+        const exact = allActiveProducts.find((p) => String(p.name || '').toLowerCase() === nameLow);
+        if (exact) return exact;
+        const partial = allActiveProducts.find((p) => {
+          const pn = String(p.name || '').toLowerCase();
+          return pn.includes(nameLow) || nameLow.includes(pn) || (nameLow.length >= 6 && pn.includes(nameLow.slice(0, 14)));
+        });
+        if (partial) return partial;
+        const words = nameLow.split(/[\s\-_+,/()]+/).filter((w) => w.length >= 3);
+        if (words.length > 0) {
+          let best = null;
+          let bestScore = 0;
+          for (const p of allActiveProducts) {
+            const hay = `${p.name || ''} ${p.slug || ''} ${p.brand || ''}`.toLowerCase();
+            let sc = 0;
+            for (const w of words) if (hay.includes(w)) sc++;
+            if (sc > bestScore) { bestScore = sc; best = p; }
+          }
+          if (best && bestScore >= Math.min(2, words.length)) return best;
+        }
+      }
+      return null;
+    };
+
+    const rememberProduct = (prod) => {
+      if (!prod?.id) return;
+      discussedProducts = [...discussedProducts.filter((p) => String(p.id) !== String(prod.id)), prod].slice(-4);
+    };
+
+    const resolveOrderItemsList = (rawItems, fallbackProdId, fallbackProdName, fallbackQty, isComboIntent = false) => {
+      const mergedMap = new Map();
+      const addResolved = (prod, qtyVal) => {
+        if (!prod) return;
+        const q = Math.max(1, Math.min(10, parseInt(qtyVal, 10) || 1));
+        const key = String(prod.id);
+        const unitPrice = Number(prod.salePrice || prod.price || 0);
+        if (mergedMap.has(key)) {
+          const ex = mergedMap.get(key);
+          ex.qty = Math.min(10, ex.qty + q);
+          ex.subtotal = ex.qty * ex.price;
+        } else {
+          mergedMap.set(key, {
+            id: prod.id,
+            name: prod.name,
+            qty: q,
+            price: unitPrice,
+            subtotal: unitPrice * q,
+            image: (Array.isArray(prod.images) && prod.images[0]) || prod.image || '',
+          });
+        }
+        rememberProduct(prod);
+      };
+
+      if (Array.isArray(rawItems) && rawItems.length > 0) {
+        for (const it of rawItems) {
+          if (!it || typeof it !== 'object') continue;
+          const p = findCatalogProduct(it.productId || it.id, it.productName || it.name);
+          if (p) addResolved(p, it.qty);
+        }
+      }
+      if (mergedMap.size === 0 && (fallbackProdId || fallbackProdName)) {
+        const p = findCatalogProduct(fallbackProdId, fallbackProdName);
+        if (p) addResolved(p, fallbackQty);
+      }
+      // If customer explicitly asked for combo/both products and model only supplied 1 item, include all recently discussed products!
+      if (isComboIntent && mergedMap.size < 2 && lastDiscussedProds.length >= 2) {
+        for (const dp of lastDiscussedProds.slice(-2)) {
+          if (!mergedMap.has(String(dp.id))) addResolved(dp, 1);
+        }
+      }
+      if (mergedMap.size === 0) {
+        if (lastDiscussedProd) addResolved(lastDiscussedProd, fallbackQty || 1);
+        else if (rankedProducts[0]) addResolved(rankedProducts[0], fallbackQty || 1);
+      }
+      return Array.from(mergedMap.values());
+    };
+
+    const formatItemsReceiptBn = (items) => items.length === 1
+      ? `📦 পণ্য: ${items[0].name} ×${items[0].qty || 1}`
+      : `📦 পণ্যসমূহ (${items.length}টি):\n${items.map((it) => `  • ${it.name} ×${it.qty || 1} (৳${Number(it.subtotal ?? (Number(it.price || 0) * Number(it.qty || 1)))})`).join('\n')}`;
+
+    const formatItemsReceiptEn = (items) => items.length === 1
+      ? `📦 Product: ${items[0].name} ×${items[0].qty || 1}`
+      : `📦 Products (${items.length}):\n${items.map((it) => `  • ${it.name} ×${it.qty || 1} (৳${Number(it.subtotal ?? (Number(it.price || 0) * Number(it.qty || 1)))})`).join('\n')}`;
+
+    const applyMergeIntoExistingOrder = async (targetOrd, addItemsList) => {
+      if (!targetOrd || !Array.isArray(addItemsList) || addItemsList.length === 0 || typeof updateOrder !== 'function') return null;
+      const existingItems = Array.isArray(targetOrd.items) ? targetOrd.items.map((it) => {
+        const q = Math.max(1, parseInt(it.qty, 10) || 1);
+        const pr = Math.max(0, Number(it.price || 0));
+        return { ...it, qty: q, price: pr, subtotal: Number(it.subtotal ?? (pr * q)) };
+      }) : [];
+      let addedCount = 0;
+      for (const newIt of addItemsList) {
+        const alreadyIdx = existingItems.findIndex((ex) => String(ex.id) === String(newIt.id));
+        if (alreadyIdx === -1) {
+          existingItems.push(newIt);
+          addedCount++;
+        }
+      }
+      if (addedCount === 0) return { alreadyPresent: true, order: targetOrd };
+
+      const newItemsTotal = existingItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 1)), 0);
+      const delFee = Number(targetOrd.delivery || 0);
+      const disc = Number(targetOrd.discount || 0);
+      const newTotal = Math.max(0, newItemsTotal + delFee - disc);
+      const aaCfg = getAutoApproveConfig(getIntegrations ? (getIntegrations() || {}) : {});
+      let nextStatus = targetOrd.status || 'pending';
+      let downgradedForLimit = false;
+      if (nextStatus === 'confirmed' && aaCfg.maxAutoApproveTotal > 0 && newTotal > aaCfg.maxAutoApproveTotal) {
+        nextStatus = 'pending';
+        downgradedForLimit = true;
+      }
+      const nowIso = new Date().toISOString();
+      const prevHist = Array.isArray(targetOrd.history) ? targetOrd.history : [];
+      const saved = updateOrder(targetOrd.id, {
+        status: nextStatus,
+        items: existingItems,
+        itemsTotal: newItemsTotal,
+        total: newTotal,
+        history: [...prevHist, {
+          status: nextStatus,
+          at: nowIso,
+          by: `Saika AI Order Update (${thread.channel})`,
+          note: `Added ${addedCount} item(s) via chat → Total ৳${newTotal}${downgradedForLimit ? ' (exceeds auto-approve limit, moved to pending review)' : ''}`,
+        }],
+      });
+      if (!saved) return null;
+      try {
+        addStaffNotification({
+          type: 'order_updated',
+          toUsername: 'all',
+          fromUsername: 'ai-agent',
+          fromName: `Saika AI (${thread.channel.toUpperCase()})`,
+          phone: saved.customer?.phone || thread.customerPhone || '',
+          customerName: saved.customer?.name || thread.customerName,
+          orderId: saved.id,
+          message: `✏️ [Chat Order Updated] #${saved.id} (${existingItems.map((i) => `${i.name} ×${i.qty}`).join(' + ')}, Total ৳${newTotal})`,
+        });
+      } catch (_) {}
+      return { alreadyPresent: false, order: saved, downgradedForLimit };
+    };
 
     if (aiOut.ok && aiOut.rawText) {
       const parsed = safeParseReplyJson(aiOut.rawText);
       replyText = parsed.reply;
 
-      // Detect if customer sent a photo of an UNAVAILABLE product — NEVER attach random product photo/link or poison lastDiscussedProduct!
+      // Detect if customer sent a photo of an UNAVAILABLE product — NEVER attach random product photo/link or poison discussedProducts!
       const replyIndicatesUnavailable = /(?:আমাদের\s*(?:কাছে|ক্যাটালগে|স্টকে)\s*(?:বর্তমানে\s*)?(?:নেই|নাই|পাওয়া\s*যাচ্ছে\s*না|স্টক\s*নেই)|not\s+available|unavailable|don't\s+(?:carry|have|stock)|currently\s+out\s+of\s+stock)/i.test(replyText);
       if (incomingImageUrl && (parsed.photoProductNotAvailable || replyIndicatesUnavailable)) {
         photoNotAvailable = true;
         photoNotAvailableSummary = replyText.slice(0, 120);
-        discussedProduct = null;
+        discussedProducts = [];
       }
 
-      // Detect product mentioned in AI reply or requested image to persist in thread memory!
+      // Detect products mentioned in AI reply or requested images (up to 3 for combo/multi-photo!)
       const alreadySentImgs = Array.isArray(thread.sentProductImageIds) ? thread.sentProductImageIds : [];
       const explicitPhotoAsk = /ছবি|pic|photo|image|পিক|ফটো|দেখি|দেখান/i.test(cleanUserTurnText);
+      const asksMultiplePhotos = explicitPhotoAsk && /(?:২\s*টা|দুইটা|দুটি|দুটো|দুটির|২\s*টার|সবগুলো|কম্বো|কম্ভো|both|all|2\s*pic|two)/i.test(cleanUserTurnText);
       const isSimpleGreeting = /^(?:আসসালামু\s*আলাইকুম|সালাম|হাই|হ্যালো|হেলো|কেমন\s*আছেন|hi|hello|hey|salam|👍)[!?.।\s]*$/i.test(cleanUserTurnText);
       const isOrderIntentOnly = /অর্ডার\s*(?:করতে\s*চাই|করতে\s*চাচ্ছি|করবো|করব|দিতে\s*চাই)/i.test(cleanUserTurnText) && !explicitPhotoAsk;
 
-      let imgProd = null;
+      const selectedImgProds = [];
+      const pushImgProd = (p) => {
+        if (!p?.id || selectedImgProds.some((x) => String(x.id) === String(p.id))) return;
+        selectedImgProds.push(p);
+        rememberProduct(p);
+      };
+
       if (!photoNotAvailable) {
-        if (parsed.sendProductImageId) {
-          imgProd = allActiveProducts.find((p) => String(p.id) === String(parsed.sendProductImageId))
-            || rankedProducts.find((p) => String(p.name || '').toLowerCase().includes(String(parsed.sendProductImageId).toLowerCase()))
-            || null;
-        } else if (explicitPhotoAsk && rankedProducts[0]) {
-          imgProd = rankedProducts[0];
+        for (const reqId of (parsed.sendProductImageIds || [])) {
+          const found = findCatalogProduct(reqId, reqId);
+          if (found) pushImgProd(found);
         }
-        if (imgProd) discussedProduct = imgProd;
-        else if (replyText && !replyIndicatesUnavailable) {
-          const mentionedInReply = allActiveProducts.find((p) => {
+        // Track all catalog products explicitly mentioned in AI's reply (so combo discussions remember ALL products!)
+        if (replyText && !replyIndicatesUnavailable) {
+          const replyLow = replyText.toLowerCase();
+          for (const p of rankedProducts.slice(0, 15)) {
             const pn = String(p.name || '').toLowerCase();
-            return pn.length >= 6 && replyText.toLowerCase().includes(pn.slice(0, Math.min(pn.length, 22)));
-          });
-          if (mentionedInReply) discussedProduct = mentionedInReply;
+            const firstTwoWords = pn.split(/\s+/).filter((w) => w.length >= 3).slice(0, 2).join(' ');
+            if ((pn.length >= 6 && replyLow.includes(pn.slice(0, Math.min(pn.length, 20)))) || (firstTwoWords.length >= 8 && replyLow.includes(firstTwoWords))) {
+              rememberProduct(p);
+              // If customer asked for multiple photos ("২ টার ছবি") and Gemini only returned 1 ID, include the other mentioned product too!
+              if (asksMultiplePhotos && selectedImgProds.length < 3) {
+                pushImgProd(p);
+              }
+            }
+          }
+        }
+        if (explicitPhotoAsk && selectedImgProds.length === 0) {
+          if (asksMultiplePhotos && discussedProducts.length >= 2) {
+            for (const dp of discussedProducts.slice(-3)) pushImgProd(dp);
+          } else if (rankedProducts[0]) {
+            pushImgProd(rankedProducts[0]);
+          }
         }
       }
 
-      // Strict anti-spam image guard: NEVER send image on unavailable photo, greeting, tracking, order-only ask, or duplicate already-sent product!
-      if (imgProd && !photoNotAvailable && !trackedOrder && !isSimpleGreeting && !isOrderIntentOnly && !parsed.createOrder) {
-        const alreadySentThis = alreadySentImgs.includes(String(imgProd.id));
-        if (explicitPhotoAsk || !alreadySentThis) {
-          const rawImg = imgProd.image || (Array.isArray(imgProd.images) && imgProd.images[0]) || '';
-          const resolvedImg = resolvePublicImageUrl(rawImg, brand);
-          if (resolvedImg) {
-            replyImageUrl = resolvedImg;
-            replyImageProdId = String(imgProd.id);
-            if (imgProd.slug && brand.domain && !replyText.includes('/product/')) {
-              replyText = `${replyText}\n🔗 https://${brand.domain}/product/${imgProd.slug}`.trim();
+      // Strict anti-spam multi-image guard (supports up to 3 photos in one turn for combos!)
+      if (selectedImgProds.length > 0 && !photoNotAvailable && !trackedOrder && !isSimpleGreeting && !isOrderIntentOnly && !parsed.createOrder && !parsed.updateExistingOrder) {
+        const linksToAppend = [];
+        for (const ip of selectedImgProds.slice(0, 3)) {
+          const alreadySentThis = alreadySentImgs.includes(String(ip.id));
+          if (explicitPhotoAsk || !alreadySentThis) {
+            const rawImg = ip.image || (Array.isArray(ip.images) && ip.images[0]) || '';
+            const resolvedImg = resolvePublicImageUrl(rawImg, brand);
+            if (resolvedImg && !replyImageUrls.includes(resolvedImg)) {
+              replyImageUrls.push(resolvedImg);
+              replyImageProdIds.push(String(ip.id));
+              if (ip.slug && brand.domain && !replyText.includes(ip.slug)) {
+                linksToAppend.push(`🔗 https://${brand.domain}/product/${ip.slug}`);
+              }
+            }
+          }
+        }
+        if (linksToAppend.length > 0) {
+          replyText = `${replyText}\n${linksToAppend.join('\n')}`.trim();
+        }
+      }
+
+      // 1. Existing Unshipped Order Modification (Add missing combo item(s) directly to pending/confirmed order!)
+      let orderAttemptBlocked = false;
+      if (parsed.updateExistingOrder && typeof updateOrder === 'function') {
+        const uo = parsed.updateExistingOrder;
+        const targetId = String(uo.orderId || recentModifiableOrder?.id || '').trim();
+        const targetOrd = allOrders.find((o) => String(o.id || '').toUpperCase() === targetId.toUpperCase()) || recentModifiableOrder;
+        const threadPhone10 = cleanBDPhone(thread.customerPhone || '').slice(-10);
+        const ordPhone10 = cleanBDPhone(targetOrd?.customer?.phone || '').slice(-10);
+        const canModify = Boolean(
+          targetOrd
+          && ['pending', 'confirmed'].includes(String(targetOrd.status || '').toLowerCase())
+          && ((threadPhone10 && threadPhone10 === ordPhone10) || (recentModifiableOrder && recentModifiableOrder.id === targetOrd.id))
+        );
+        if (canModify) {
+          const itemsToAdd = resolveOrderItemsList(uo.addItems || uo.items, uo.productId, uo.productName, uo.qty, true);
+          const mergedRes = await applyMergeIntoExistingOrder(targetOrd, itemsToAdd);
+          if (mergedRes?.order) {
+            updatedOrder = mergedRes.order;
+            replyImageUrls = [];
+            replyImageProdIds = [];
+            const updItems = updatedOrder.items || [];
+            const stBn = ORDER_STATUS_BN_MAP[String(updatedOrder.status || '').toLowerCase()] || updatedOrder.status;
+            if (mergedRes.alreadyPresent) {
+              replyText = preferEnglish
+                ? `Your order #${updatedOrder.id} already includes these product(s) (Total ৳${updatedOrder.total}, Status: ${updatedOrder.status}).`
+                : `আপনার অর্ডার #${updatedOrder.id}-এ এই পণ্যগুলো ইতিমধ্যেই যুক্ত আছে (মোট বিল ৳${updatedOrder.total}, স্ট্যাটাস: ${stBn})।`;
+            } else {
+              replyText = preferEnglish
+                ? `✅ Your order #${updatedOrder.id} has been updated!\n${formatItemsReceiptEn(updItems)}\n💰 New Total: ৳${updatedOrder.total} (incl. ৳${updatedOrder.delivery || 0} delivery — Status: ${updatedOrder.status})`
+                : `✅ ধন্যবাদ! আপনার অর্ডার #${updatedOrder.id} সফলভাবে আপডেট করা হয়েছে।\n${formatItemsReceiptBn(updItems)}\n💰 নতুন মোট বিল: ৳${updatedOrder.total} (একটাই ডেলিভারি চার্জ ৳${updatedOrder.delivery || 0} সহ, স্ট্যাটাস: ${stBn})${mergedRes.downgradedForLimit ? '\nℹ️ মোট বিল অটো-এপ্রুভ লিমিটের বেশি হওয়ায় আমাদের টিম যাচাই করে কনফার্ম করবেন।' : ''}`;
             }
           }
         }
       }
 
-      // Verified Pending Order Approval (Real Fraud Check + BD Geo before EVER approving an existing pending order!)
-      let orderAttemptBlocked = false;
+      // 2. Verified Pending Order Approval (Real Fraud Check + BD Geo before EVER approving an existing pending order!)
       const customerAsksApprove = /(?:এপ্রুভ|অ্যাপ্রুভ|approve|কনফার্ম\s*কর|confirm\s*(?:it|my\s*order|order))/i.test(cleanUserTurnText);
       const targetPendingId = parsed.approvePendingOrderId || (customerAsksApprove && trackedOrder?.status === 'pending' ? trackedOrder.id : '');
-      if (targetPendingId && !parsed.createOrder && typeof updateOrder === 'function') {
+      if (!updatedOrder && targetPendingId && !parsed.createOrder && typeof updateOrder === 'function') {
         const pendingOrd = allOrders.find((o) => String(o.id || '').toUpperCase() === String(targetPendingId).toUpperCase());
         const threadPhone10 = cleanBDPhone(thread.customerPhone || '').slice(-10);
         const ordPhone10 = cleanBDPhone(pendingOrd?.customer?.phone || '').slice(-10);
@@ -857,7 +1149,8 @@ or when creating an order:
         if (pendingOrd && belongsToCustomer) {
           if (String(pendingOrd.status || '').toLowerCase() !== 'pending') {
             const stBn = ORDER_STATUS_BN_MAP[String(pendingOrd.status || '').toLowerCase()] || pendingOrd.status;
-            replyImageUrl = '';
+            replyImageUrls = [];
+            replyImageProdIds = [];
             replyText = preferEnglish
               ? `Your order #${pendingOrd.id} is already "${pendingOrd.status}" (Total ৳${pendingOrd.total}).`
               : `আপনার অর্ডার #${pendingOrd.id} বর্তমানে "${stBn}" অবস্থায় রয়েছে (মোট বিল ৳${pendingOrd.total})।`;
@@ -893,7 +1186,8 @@ or when creating an order:
                   note: verPending.verificationRecord?.reasonBn || 'Verified via live fraud & geo check',
                 }],
               });
-              replyImageUrl = '';
+              replyImageUrls = [];
+              replyImageProdIds = [];
               replyText = preferEnglish
                 ? `✅ Verified! Your order #${pendingOrd.id} (Total ৳${pendingOrd.total}) has now been officially confirmed (Approved) and will be dispatched shortly.`
                 : `✅ যাচাই সম্পন্ন! আপনার অর্ডার #${pendingOrd.id} (মোট বিল ৳${pendingOrd.total}) সফলভাবে কনফার্ম (Approved) করা হয়েছে। খুব শীঘ্রই কুরিয়ারে পাঠানো হবে!`;
@@ -912,7 +1206,8 @@ or when creating an order:
             } else {
               // Did NOT meet auto-approval criteria — NEVER lie! Honestly explain real status!
               orderAttemptBlocked = true;
-              replyImageUrl = '';
+              replyImageUrls = [];
+              replyImageProdIds = [];
               const honestReasonBn = !verPending.ok
                 ? (verPending.messageBn || 'ঠিকানা যাচাই প্রয়োজন')
                 : (verPending.advPolicy?.required
@@ -926,8 +1221,8 @@ or when creating an order:
         }
       }
 
-      // Safe Chat-to-Order Creation (with Bengali-digit phone + Fake Phone + Fraud Detector + Advance Policy + Zero Hallucination!)
-      if (!approvedOrder && parsed.createOrder && typeof addOrder === 'function') {
+      // 3. Safe Chat-to-Order Creation (Single OR Multi-Product Combo + Auto-Merge into recent unshipped order if adding a new product!)
+      if (!approvedOrder && !updatedOrder && parsed.createOrder && typeof addOrder === 'function') {
         const co = parsed.createOrder;
         const cleanCoPhone = cleanBDPhone(toAsciiDigits(co.phone || thread.customerPhone || extractPhoneFromText(userText) || ''));
         const cleanAddr = String(co.address || '').trim();
@@ -936,42 +1231,40 @@ or when creating an order:
 
         if (!/^01[3-9]\d{8}$/.test(cleanCoPhone) || fakeCheck?.fake) {
           orderAttemptBlocked = true;
-          replyImageUrl = '';
+          replyImageUrls = [];
+          replyImageProdIds = [];
           replyText = preferEnglish
             ? 'Please share a valid 11-digit Bangladesh mobile number (starting with 01...) so I can confirm your order!'
             : 'অর্ডারটি কনফার্ম করতে অনুগ্রহ করে একটি সঠিক ১১ ডিজিটের মোবাইল নম্বর (01...) লিখে দিন!';
         } else if (cleanAddr.length < 4) {
           orderAttemptBlocked = true;
-          replyImageUrl = '';
+          replyImageUrls = [];
+          replyImageProdIds = [];
           replyText = preferEnglish
             ? 'Please share your full delivery address (Area, Thana & District) so I can confirm your order!'
             : 'অর্ডারটি কনফার্ম করতে অনুগ্রহ করে আপনার সম্পূর্ণ ডেলিভারি ঠিকানা (এলাকা, থানা ও জেলা) লিখে দিন!';
         } else {
-          const coNameLow = String(co.productName || '').trim().toLowerCase();
-          const chosenProd = allActiveProducts.find((p) => String(p.id) === String(co.productId))
-            || (coNameLow ? allActiveProducts.find((p) => String(p.name || '').toLowerCase().includes(coNameLow) || coNameLow.includes(String(p.name || '').toLowerCase())) : null)
-            || lastDiscussedProd
-            || rankedProducts[0];
-          if (chosenProd) {
-            discussedProduct = chosenProd;
-            const qty = Math.max(1, Math.min(10, parseInt(co.qty, 10) || 1));
-            const unitPrice = Number(chosenProd.salePrice || chosenProd.price || 0);
-
+          const comboHistoryStr = `${cleanUserTurnText} ${(thread.messages || []).slice(-6).map((m) => m.text || '').join(' ')}`;
+          const isComboIntent = /(?:২\s*টা|২টাই|দুইটা|দুটি|দুটো|কম্বো|কম্ভো|একসাথে|both|combo)/i.test(comboHistoryStr);
+          const resolvedItems = resolveOrderItemsList(co.items, co.productId, co.productName, co.qty, isComboIntent);
+          if (resolvedItems.length > 0) {
             // Step A: BD 64-District & 500+ Thana Auto-Fix + Completeness Verification
             const geoPreview = normalizeBDAddress(cleanAddr, co.area);
             if (!geoPreview.isAddressComplete) {
               orderAttemptBlocked = true;
-              replyImageUrl = '';
+              replyImageUrls = [];
+              replyImageProdIds = [];
               replyText = preferEnglish ? geoPreview.missingAddressReasonEn : geoPreview.missingAddressReasonBn;
             } else {
               const area = geoPreview.area;
               const delivery = area === 'inside' ? delIn : delOut;
-              const itemsTotal = unitPrice * qty;
+              const itemsTotal = resolvedItems.reduce((s, it) => s + it.subtotal, 0);
               const total = itemsTotal + delivery;
 
-              // Step B: Fraud Detector guard (phone + same-product cooldown)
+              // Step B: Fraud Detector guard (with Smart Auto-Merge into recent unshipped order if customer is adding a missing product!)
               const fd = settings.fraudDetector || {};
               let fraudBlockedMsg = '';
+              let autoMergedIntoExisting = false;
               if (fd.enabled !== false) {
                 const nowMs = Date.now();
                 const cooldownMs = (Number(fd.cooldownHours) || 24) * 3600 * 1000;
@@ -984,25 +1277,49 @@ or when creating an order:
                   return !isNaN(t) && (nowMs - t) < Math.max(cooldownMs, dayMs) && cleanBDPhone(o.customer?.phone) === cleanCoPhone;
                 });
                 const dayCount = recent.filter((o) => (nowMs - new Date(o.createdAt).getTime()) < dayMs).length;
-                const sameCount = recent.filter((o) => (o.items || []).some((it) => String(it.id) === String(chosenProd.id))).length;
                 const existingOrd = recent[0];
-                const existingStBn = existingOrd ? (ORDER_STATUS_BN_MAP[String(existingOrd.status || '').toLowerCase()] || existingOrd.status) : '';
-                const existingRef = existingOrd?.id ? ` (আগের অর্ডার: #${existingOrd.id} — স্ট্যাটাস: ${existingStBn})` : '';
-                const cleanChatNotice = (rawMsg, fallbackBn) => String(rawMsg || fallbackBn)
-                  .replace(/আপনার\s*ডিভাইস\s*থেকে/g, 'আপনার নম্বর থেকে')
-                  .replace(/from\s+this\s+device/gi, 'from your number');
-                if (sameCount >= maxSameProd) {
-                  fraudBlockedMsg = `${cleanChatNotice(fd.sameProductNoticeBn, 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।')}${existingRef}`;
-                } else if (dayCount >= maxPerDay) {
-                  fraudBlockedMsg = `${cleanChatNotice(fd.maxOrdersNoticeBn, 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।')}${existingRef}`;
+
+                // SMART COMBO RECOVERY: If customer already has a recent unshipped order (pending/confirmed <12h) and requested new item(s) not yet in it, merge directly into that order instead of blocking!
+                if (existingOrd && ['pending', 'confirmed'].includes(String(existingOrd.status || '').toLowerCase()) && (nowMs - new Date(existingOrd.createdAt).getTime()) < 12 * 3600 * 1000 && typeof updateOrder === 'function') {
+                  const exIds = new Set((existingOrd.items || []).map((it) => String(it.id)));
+                  const missingItems = resolvedItems.filter((it) => !exIds.has(String(it.id)));
+                  if (missingItems.length > 0 && dayCount >= maxPerDay) {
+                    const mergedRes = await applyMergeIntoExistingOrder(existingOrd, missingItems);
+                    if (mergedRes?.order && !mergedRes.alreadyPresent) {
+                      updatedOrder = mergedRes.order;
+                      autoMergedIntoExisting = true;
+                      replyImageUrls = [];
+                      replyImageProdIds = [];
+                      const updItems = updatedOrder.items || [];
+                      const stBn = ORDER_STATUS_BN_MAP[String(updatedOrder.status || '').toLowerCase()] || updatedOrder.status;
+                      replyText = preferEnglish
+                        ? `✅ Added to your existing order #${updatedOrder.id} (no extra delivery charge!)\n${formatItemsReceiptEn(updItems)}\n💰 New Total: ৳${updatedOrder.total} (incl. ৳${updatedOrder.delivery || 0} delivery — Status: ${updatedOrder.status})`
+                        : `✅ ধন্যবাদ ${cleanName}! আলাদা অর্ডার না করে আপনার আগের অর্ডার #${updatedOrder.id}-এই বাকি পণ্যটি যুক্ত করে দেওয়া হয়েছে (একটাই ডেলিভারি চার্জ)।\n${formatItemsReceiptBn(updItems)}\n💰 নতুন মোট বিল: ৳${updatedOrder.total} (ডেলিভারি ৳${updatedOrder.delivery || 0} সহ, স্ট্যাটাস: ${stBn})${mergedRes.downgradedForLimit ? '\nℹ️ মোট বিল অটো-এপ্রুভ লিমিটের বেশি হওয়ায় আমাদের টিম যাচাই করে কনফার্ম করবেন।' : ''}`;
+                    }
+                  }
+                }
+
+                if (!autoMergedIntoExisting) {
+                  const sameCount = recent.filter((o) => (o.items || []).some((it) => resolvedItems.some((ri) => String(ri.id) === String(it.id)))).length;
+                  const existingStBn = existingOrd ? (ORDER_STATUS_BN_MAP[String(existingOrd.status || '').toLowerCase()] || existingOrd.status) : '';
+                  const existingRef = existingOrd?.id ? ` (আগের অর্ডার: #${existingOrd.id} — স্ট্যাটাস: ${existingStBn})` : '';
+                  const cleanChatNotice = (rawMsg, fallbackBn) => String(rawMsg || fallbackBn)
+                    .replace(/আপনার\s*ডিভাইস\s*থেকে/g, 'আপনার নম্বর থেকে')
+                    .replace(/from\s+this\s+device/gi, 'from your number');
+                  if (sameCount >= maxSameProd) {
+                    fraudBlockedMsg = `${cleanChatNotice(fd.sameProductNoticeBn, 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।')}${existingRef}`;
+                  } else if (dayCount >= maxPerDay) {
+                    fraudBlockedMsg = `${cleanChatNotice(fd.maxOrdersNoticeBn, 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।')}${existingRef}`;
+                  }
                 }
               }
 
-              if (fraudBlockedMsg) {
+              if (!autoMergedIntoExisting && fraudBlockedMsg) {
                 orderAttemptBlocked = true;
-                replyImageUrl = '';
+                replyImageUrls = [];
+                replyImageProdIds = [];
                 replyText = fraudBlockedMsg;
-              } else {
+              } else if (!autoMergedIntoExisting) {
                 // Step C: Live Courier Fraud Check + Trust Score Auto-Approve Decision!
                 const ver = await verifyChatOrderWithFraudAndGeo({
                   phone: cleanCoPhone,
@@ -1037,14 +1354,7 @@ or when creating an order:
                     thana: finalGeo.thana || '',
                     note: `Created via Saika AI (${thread.channel.toUpperCase()}) · ${ver.verificationRecord?.reasonBn || ''}`,
                   },
-                  items: [{
-                    id: chosenProd.id,
-                    name: chosenProd.name,
-                    qty,
-                    price: unitPrice,
-                    subtotal: itemsTotal,
-                    image: (Array.isArray(chosenProd.images) && chosenProd.images[0]) || chosenProd.image || '',
-                  }],
+                  items: resolvedItems,
                   itemsTotal,
                   delivery,
                   discount: 0,
@@ -1061,21 +1371,23 @@ or when creating an order:
                 });
                 thread.customerPhone = cleanCoPhone;
                 if (cleanName && cleanName !== 'Customer') thread.customerName = cleanName;
-                replyImageUrl = '';
+                replyImageUrls = [];
+                replyImageProdIds = [];
                 const isAutoApproved = finalStatus === 'confirmed';
                 const addrDisplay = finalGeo.normalizedAddress || cleanAddr;
+                const itemsSummaryShort = resolvedItems.map((i) => `${i.name} ×${i.qty}`).join(' + ');
                 if (advPolicy?.required) {
                   replyText = preferEnglish
-                    ? `⚠️ Thank you ${cleanName}! Your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total}) has been placed. An advance of ৳${advPolicy.advanceAmount} is required to confirm dispatch.\n📍 Address: ${addrDisplay}`
-                    : `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ)\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।\n📍 ঠিকানা: ${addrDisplay}`;
+                    ? `⚠️ Thank you ${cleanName}! Your order #${newOrderId} has been placed.\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total: ৳${total} (Advance ৳${advPolicy.advanceAmount} required)\n📍 Address: ${addrDisplay}`
+                    : `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ)\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।\n📍 ঠিকানা: ${addrDisplay}`;
                 } else if (isAutoApproved) {
                   replyText = preferEnglish
-                    ? `✅ Thank you ${cleanName}! Your order is verified & confirmed.\n🧾 Order ID: #${newOrderId}\n📦 Product: ${chosenProd.name} ×${qty}\n💰 Total Payable: ৳${total} (incl. ৳${delivery} delivery — Cash on Delivery)\n📍 Address: ${addrDisplay}`
-                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+                    ? `✅ Thank you ${cleanName}! Your order is verified & confirmed.\n🧾 Order ID: #${newOrderId}\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total Payable: ৳${total} (incl. ৳${delivery} delivery — Cash on Delivery)\n📍 Address: ${addrDisplay}`
+                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
                 } else {
                   replyText = preferEnglish
-                    ? `✅ Thank you ${cleanName}! We received your order #${newOrderId} (${chosenProd.name} ×${qty}, Total ৳${total} COD). Our team will review & dispatch shortly!\n📍 Address: ${addrDisplay}`
-                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।\n🧾 অর্ডার আইডি: #${newOrderId}\n📦 পণ্য: ${chosenProd.name} ×${qty}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+                    ? `✅ Thank you ${cleanName}! We received your order #${newOrderId} (Total ৳${total} COD).\n${formatItemsReceiptEn(resolvedItems)}\nOur team will review & dispatch shortly!\n📍 Address: ${addrDisplay}`
+                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
                 }
                 try {
                   addStaffNotification({
@@ -1086,14 +1398,14 @@ or when creating an order:
                     phone: cleanCoPhone,
                     customerName: cleanName,
                     orderId: newOrderId,
-                    message: `${isAutoApproved ? '✅ [Auto-Approved]' : (ver.isHighRisk ? '🔴 [High-Risk Hold]' : '🛍️ [Pending Review]')} [${thread.channel.toUpperCase()}] #${newOrderId} (${chosenProd.name} ×${qty}, ৳${total}) · ${ver.verificationRecord?.reasonBn || ''}`,
+                    message: `${isAutoApproved ? '✅ [Auto-Approved]' : (ver.isHighRisk ? '🔴 [High-Risk Hold]' : '🛍️ [Pending Review]')} [${thread.channel.toUpperCase()}] #${newOrderId} (${itemsSummaryShort}, ৳${total}) · ${ver.verificationRecord?.reasonBn || ''}`,
                   });
                 } catch (_) {}
               }
             }
           }
         }
-      } else if (!createdOrder && !approvedOrder && !orderAttemptBlocked && /(?:অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?(?:কনফার্ম|এপ্রুভ|অ্যাপ্রুভ)\s*(?:হয়েছে|করা\s*হয়েছে|করে\s*দেওয়া\s*হলো|হয়ে\s*গেল)|স্ট্যাটাস\s*(?:একটু\s*পরেই\s*)?(?:কনফার্ম|এপ্রুভ)\s*দেখাবে|আপডেট\s*হতে\s*একটু\s*সময়\s*নিতে\s*পারে|order\s+(?:is\s+|has\s+been\s+)?(?:confirmed|approved))/i.test(replyText)) {
+      } else if (!createdOrder && !approvedOrder && !updatedOrder && !orderAttemptBlocked && /(?:অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?(?:কনফার্ম|এপ্রুভ|অ্যাপ্রুভ)\s*(?:হয়েছে|করা\s*হয়েছে|করে\s*দেওয়া\s*হলো|হয়ে\s*গেল)|স্ট্যাটাস\s*(?:একটু\s*পরেই\s*)?(?:কনফার্ম|এপ্রুভ)\s*দেখাবে|আপডেট\s*হতে\s*একটু\s*সময়\s*নিতে\s*পারে|order\s+(?:is\s+|has\s+been\s+)?(?:confirmed|approved))/i.test(replyText)) {
         // Bulletproof Anti-Hallucination Guard: NEVER let AI falsely claim an order is confirmed/approved or updating in Admin Panel!
         if (trackedOrder) {
           replyText = preferEnglish
@@ -1127,13 +1439,17 @@ or when creating an order:
 
     return {
       reply: replyText.slice(0, 1500),
-      imageUrl: replyImageUrl,
-      imageProdId: replyImageProdId,
+      imageUrl: replyImageUrls[0] || '',
+      imageUrls: replyImageUrls,
+      imageProdId: replyImageProdIds[0] || '',
+      imageProdIds: replyImageProdIds,
       createdOrder,
       approvedOrder,
+      updatedOrder,
       photoNotAvailable,
       photoNotAvailableSummary,
-      discussedProduct,
+      discussedProduct: discussedProducts[discussedProducts.length - 1] || null,
+      discussedProducts,
     };
   }
 
@@ -1297,27 +1613,31 @@ or when creating an order:
           turnAudio
         );
         // STALE REPLY GUARD: If customer sent a newer message (e.g. phone number or photo caption) while AI was thinking,
-        // and this turn did NOT create/approve an order, skip sending the outdated reply and immediately merge with the newer message!
-        if (pendingOmniThreads.has(threadId) && !aiResult?.createdOrder && !aiResult?.approvedOrder) {
+        // and this turn did NOT create/approve/update an order, skip sending the outdated reply and immediately merge with the newer message!
+        if (pendingOmniThreads.has(threadId) && !aiResult?.createdOrder && !aiResult?.approvedOrder && !aiResult?.updatedOrder) {
           const queued = pendingOmniThreads.get(threadId);
           pendingOmniThreads.set(threadId, mergePendingPayload({ text: turnText, imageUrl: turnImg, audioUrl: turnAudio, businessConnectionId: turnBizId }, queued));
           return null;
         }
 
         const replyText = typeof aiResult === 'string' ? aiResult : String(aiResult?.reply || '').trim();
-        const replyImageUrl = typeof aiResult === 'object' ? String(aiResult?.imageUrl || '').trim() : '';
+        const replyImageUrls = Array.isArray(aiResult?.imageUrls) && aiResult.imageUrls.length > 0
+          ? aiResult.imageUrls
+          : (typeof aiResult === 'object' && aiResult?.imageUrl ? [String(aiResult.imageUrl).trim()] : []);
+        const replyImageUrl = replyImageUrls[0] || '';
         const sendRes = await sendChannelOutbound({
           channel,
           externalUserId: curThread.externalUserId,
           text: replyText,
           imageUrl: replyImageUrl,
+          imageUrls: replyImageUrls,
           cfg,
           businessConnectionId: curThread.businessConnectionId || turnBizId || '',
         });
         const freshStore = loadOmniStore();
         const freshThread = freshStore.threads.find((t) => t.id === threadId);
         let savedObj = null;
-        if (freshThread && (replyText || replyImageUrl)) {
+        if (freshThread && (replyText || replyImageUrls.length > 0)) {
           const aiAt = new Date().toISOString();
           savedObj = {
             id: `oma_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1327,6 +1647,7 @@ or when creating an order:
             senderName: 'Saika AI',
             text: replyText,
             imageUrl: replyImageUrl,
+            imageUrls: replyImageUrls,
             delivered: Boolean(sendRes.ok),
             deliveryError: sendRes.ok ? '' : (sendRes.error || ''),
             at: aiAt,
@@ -1336,19 +1657,31 @@ or when creating an order:
           if (aiResult?.photoNotAvailable) {
             freshThread.lastDiscussedProductId = '';
             freshThread.lastDiscussedProductName = '';
+            freshThread.lastDiscussedProducts = [];
             freshThread.lastPhotoUnavailableAt = aiAt;
             freshThread.lastPhotoUnavailableSummary = String(aiResult.photoNotAvailableSummary || '').slice(0, 140);
+          } else if (Array.isArray(aiResult?.discussedProducts) && aiResult.discussedProducts.length > 0) {
+            const latestP = aiResult.discussedProducts[aiResult.discussedProducts.length - 1];
+            freshThread.lastDiscussedProductId = String(latestP.id);
+            freshThread.lastDiscussedProductName = String(latestP.name || '');
+            freshThread.lastDiscussedProducts = aiResult.discussedProducts.slice(-4).map((p) => ({ id: String(p.id), name: String(p.name || '') }));
+            freshThread.lastPhotoUnavailableAt = '';
+            freshThread.lastPhotoUnavailableSummary = '';
           } else if (aiResult?.discussedProduct?.id) {
             freshThread.lastDiscussedProductId = String(aiResult.discussedProduct.id);
             freshThread.lastDiscussedProductName = String(aiResult.discussedProduct.name || '');
             freshThread.lastPhotoUnavailableAt = '';
             freshThread.lastPhotoUnavailableSummary = '';
           }
-          if (aiResult?.imageProdId) {
-            const prevImgs = Array.isArray(freshThread.sentProductImageIds) ? freshThread.sentProductImageIds : [];
-            if (!prevImgs.includes(aiResult.imageProdId)) {
-              freshThread.sentProductImageIds = [...prevImgs.slice(-19), aiResult.imageProdId];
+          const sentIds = Array.isArray(aiResult?.imageProdIds) && aiResult.imageProdIds.length > 0
+            ? aiResult.imageProdIds
+            : (aiResult?.imageProdId ? [aiResult.imageProdId] : []);
+          if (sentIds.length > 0) {
+            const prevImgs = Array.isArray(freshThread.sentProductImageIds) ? [...freshThread.sentProductImageIds] : [];
+            for (const sid of sentIds) {
+              if (!prevImgs.includes(sid)) prevImgs.push(sid);
             }
+            freshThread.sentProductImageIds = prevImgs.slice(-20);
           }
           freshThread.lastMessage = replyText || '📷 Photo';
           freshThread.lastMessageAt = aiAt;
