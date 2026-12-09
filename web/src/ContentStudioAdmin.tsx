@@ -18,6 +18,7 @@ interface StudioConfig {
   imageModel: string;
   videoModel: string;
   aspectRatio: string;
+  visualEngine?: 'free_studio' | 'gemini_ai';
   defaultStylePreset: string;
   brandWatermarkEnabled: boolean;
   showPriceBadge: boolean;
@@ -190,11 +191,12 @@ export const ContentStudioAdmin: React.FC = () => {
     imageModel: 'gemini-3.1-flash-lite-image',
     videoModel: 'gemini-omni-1.2-flash',
     aspectRatio: '4:5',
+    visualEngine: 'free_studio',
     defaultStylePreset: 'luxury_marble',
     brandWatermarkEnabled: true,
-    showPriceBadge: false,
+    showPriceBadge: true,
     separateGeminiApiKey: '',
-    dailyQuotaCap: 8,
+    dailyQuotaCap: 12,
     excludedProductIds: [],
     priorityVideoProductIds: [],
     publishFacebook: true,
@@ -628,13 +630,15 @@ export const ContentStudioAdmin: React.FC = () => {
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 10 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <span style={{
-                padding: '5px 11px', borderRadius: 99, fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6,
-                background: geminiConnected ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.14)',
-                border: `1px solid ${geminiConnected ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)'}`,
-                color: geminiConnected ? '#34d399' : '#fbbf24',
+                padding: '5px 11px', borderRadius: 99, fontSize: 11, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 6,
+                background: cfg.visualEngine !== 'gemini_ai' ? 'rgba(16,185,129,0.14)' : 'rgba(168,85,247,0.16)',
+                border: `1px solid ${cfg.visualEngine !== 'gemini_ai' ? 'rgba(16,185,129,0.4)' : 'rgba(168,85,247,0.45)'}`,
+                color: cfg.visualEngine !== 'gemini_ai' ? '#34d399' : '#e9d5ff',
               }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: geminiConnected ? '#10b981' : '#f59e0b', animation: geminiConnected ? 'csPulse 2s infinite' : 'none' }} />
-                {geminiConnected ? 'Gemini AI Live' : 'Gemini Key Needed'}
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: cfg.visualEngine !== 'gemini_ai' ? '#10b981' : '#a855f7', animation: 'csPulse 2s infinite' }} />
+                {cfg.visualEngine !== 'gemini_ai'
+                  ? L('৳0 Free Luxury Studio', '৳০ ফ্রি লাক্সারি স্টুডিও')
+                  : (geminiConnected ? 'Paid Gemini AI' : 'Gemini Key Needed')}
               </span>
 
               <span style={{
@@ -1913,8 +1917,30 @@ export const ContentStudioAdmin: React.FC = () => {
           {/* Column 2: Branding, AI Models & Quota Shield */}
           <div style={{ ...surfaceGlass, padding: 22 }}>
             <h3 style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 900, color: '#c084fc' }}>
-              🎨 {L('Branding, AI Studio Models & API Safety', 'ব্র্যান্ডিং, AI মডেল ও API নিরাপত্তা')}
+              🎨 {L('Visual Engine, Branding & API Safety', 'ভিজুয়াল ইঞ্জিন, ব্র্যান্ডিং ও নিরাপত্তা')}
             </h3>
+
+            {/* Visual Engine Selector: ৳0 Free Luxury Studio vs Paid Gemini AI */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
+              {([
+                ['free_studio', '💎', L('৳0 Free Luxury Studio', '৳০ ফ্রি লাক্সারি স্টুডিও'), L('Unlimited HD posters, combos & FFmpeg video reels on your VPS — ৳0 cost + Free Gemini Bengali captions!', 'নিজস্ব সার্ভারে আনলিমিটেড HD পোস্টার, কম্বো ও ভিডিও রিল — একদম ৳০ খরচ + ফ্রি বাংলা ক্যাপশন!')],
+                ['gemini_ai', '✨', L('Paid Gemini AI Studio', 'পেইড Gemini AI স্টুডিও'), L('Uses Paid Tier Google Gemini Image & Video API (requires Billing on AI Studio).', 'Google AI Studio-র পেইড (Billing চালু) Gemini API দিয়ে ছবি ও ভিডিও বানাবে।')],
+              ] as const).map(([vKey, ic, title, desc]) => (
+                <button
+                  type="button"
+                  key={vKey}
+                  onClick={() => setCfg({ ...cfg, visualEngine: vKey })}
+                  style={{
+                    padding: 12, borderRadius: 12, textAlign: 'left', cursor: 'pointer',
+                    background: (cfg.visualEngine || 'free_studio') === vKey ? 'rgba(16,185,129,0.14)' : 'rgba(255,255,255,0.03)',
+                    border: (cfg.visualEngine || 'free_studio') === vKey ? '1.5px solid rgba(52,211,153,0.55)' : '1px solid rgba(255,255,255,0.08)',
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, fontWeight: 800, color: (cfg.visualEngine || 'free_studio') === vKey ? '#34d399' : '#e2e8f0' }}>{ic} {title}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3, lineHeight: 1.4 }}>{desc}</div>
+                </button>
+              ))}
+            </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
               <div>

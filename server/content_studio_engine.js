@@ -2,6 +2,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from '
 import { dirname, join } from 'path';
 import { randomUUID } from 'crypto';
 import { GoogleGenAI } from '@google/genai';
+import {
+  renderLuxuryPoster,
+  renderComboPoster,
+  renderReviewCard,
+  renderCinematicReelMp4,
+} from './local_media_studio.js';
 
 const STYLE_PRESETS = [
   {
@@ -204,11 +210,12 @@ export function registerContentStudioRoutes(app, deps) {
         : 'gemini-3.1-flash-lite-image',
       videoModel: 'gemini-omni-1.2-flash',
       aspectRatio: ['4:5', '1:1', '9:16'].includes(raw.aspectRatio) ? raw.aspectRatio : '4:5',
+      visualEngine: raw.visualEngine === 'gemini_ai' ? 'gemini_ai' : 'free_studio',
       defaultStylePreset: STYLE_PRESETS.some((s) => s.id === raw.defaultStylePreset) ? raw.defaultStylePreset : 'luxury_marble',
       brandWatermarkEnabled: raw.brandWatermarkEnabled !== false,
-      showPriceBadge: Boolean(raw.showPriceBadge),
+      showPriceBadge: raw.showPriceBadge !== false,
       separateGeminiApiKey: String(raw.separateGeminiApiKey || '').trim(),
-      dailyQuotaCap: Math.max(1, Math.min(20, Number(raw.dailyQuotaCap ?? 8) || 8)),
+      dailyQuotaCap: Math.max(1, Math.min(30, Number(raw.dailyQuotaCap ?? 12) || 12)),
       excludedProductIds: Array.isArray(raw.excludedProductIds) ? [...new Set(raw.excludedProductIds.map((x) => String(x).trim()).filter(Boolean))] : [],
       priorityVideoProductIds: Array.isArray(raw.priorityVideoProductIds) ? [...new Set(raw.priorityVideoProductIds.map((x) => String(x).trim()).filter(Boolean))] : [],
       publishFacebook: raw.publishFacebook !== false,
@@ -239,13 +246,16 @@ export function registerContentStudioRoutes(app, deps) {
       ...(typeof patch.aspectRatio === 'string' && ['4:5', '1:1', '9:16'].includes(patch.aspectRatio)
         ? { aspectRatio: patch.aspectRatio }
         : {}),
+      ...(patch.visualEngine === 'free_studio' || patch.visualEngine === 'gemini_ai'
+        ? { visualEngine: patch.visualEngine }
+        : {}),
       ...(typeof patch.defaultStylePreset === 'string' && STYLE_PRESETS.some((s) => s.id === patch.defaultStylePreset)
         ? { defaultStylePreset: patch.defaultStylePreset }
         : {}),
       ...(typeof patch.brandWatermarkEnabled === 'boolean' ? { brandWatermarkEnabled: patch.brandWatermarkEnabled } : {}),
       ...(typeof patch.showPriceBadge === 'boolean' ? { showPriceBadge: patch.showPriceBadge } : {}),
       ...(typeof patch.separateGeminiApiKey === 'string' ? { separateGeminiApiKey: patch.separateGeminiApiKey.trim() } : {}),
-      ...(patch.dailyQuotaCap !== undefined ? { dailyQuotaCap: Math.max(1, Math.min(20, Number(patch.dailyQuotaCap) || 8)) } : {}),
+      ...(patch.dailyQuotaCap !== undefined ? { dailyQuotaCap: Math.max(1, Math.min(30, Number(patch.dailyQuotaCap) || 12)) } : {}),
       ...(Array.isArray(patch.excludedProductIds)
         ? { excludedProductIds: [...new Set(patch.excludedProductIds.map((x) => String(x).trim()).filter(Boolean))] }
         : {}),
@@ -643,7 +653,83 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     return `✨ ${prodLabel} — ১০০% অরিজিনাল কোয়ালিটি এখন ${storeName}-এ!\n\n✅ প্রিমিয়াম অথেনটিক প্রোডাক্ট\n✅ সারাদেশে ১০০% ক্যাশ অন ডেলিভারি\n✅ ঢাকার ভেতরে ৳${delIn} ও ঢাকার বাইরে ৳${delOut}\n\n📩 অর্ডার করতে কমেন্টে 'PP' লিখুন অথবা সরাসরি ইনবক্স করুন!\n🔗 ${prodLink}`;
   }
 
-  async function generateVisualAsset({ apiKey, cfg, storeName, type, fullProduct, comboProducts = [], comboOfferNote = '', angle, chosenReview, refImgs = [] }) {
+  async function generateVisualAsset({ apiKey, cfg, storeName, storeDomain = '', type, fullProduct, comboProducts = [], comboOfferNote = '', angle, chosenReview, refImgs = [], stylePresetId = '' }) {
+    // 100% FREE UNLIMITED LOCAL LUXURY STUDIO ENGINE (sharp + ffmpeg — ৳0 cost, zero API limits!)
+    if (cfg.visualEngine !== 'gemini_ai') {
+      const refBuffers = refImgs.map((r) => (r?.base64 ? Buffer.from(r.base64, 'base64') : null));
+      const themeId = stylePresetId && STYLE_PRESETS.some((s) => s.id === stylePresetId)
+        ? stylePresetId
+        : (STYLE_PRESETS.some((s) => s.id === angle?.id) ? angle.id : (cfg.defaultStylePreset || 'luxury_marble'));
+
+      if (type === 'video') {
+        const mp4Buf = await renderCinematicReelMp4({
+          themeId,
+          angleId: angle?.id || 'cinematic_reveal',
+          storeName,
+          storeDomain,
+          productName: fullProduct?.name || 'Signature Product',
+          price: Number(fullProduct?.salePrice || fullProduct?.price || 0),
+          originalPrice: Number(fullProduct?.originalPrice || fullProduct?.regularPrice || fullProduct?.price || 0),
+          refImageBuffers: refBuffers.filter(Boolean),
+        });
+        const saved = saveGeneratedMediaBuffer(mp4Buf, 'mp4');
+        return { mediaUrl: saved.relativeUrl, mediaType: 'video', modelUsed: 'free-studio-reel-ffmpeg' };
+      }
+
+      if (type === 'combo_poster' && comboProducts.length >= 2) {
+        const jpgBuf = await renderComboPoster({
+          themeId,
+          aspectRatio: cfg.aspectRatio || '4:5',
+          storeName,
+          storeDomain,
+          productA: comboProducts[0],
+          productB: comboProducts[1],
+          refBufferA: refBuffers[0] || null,
+          refBufferB: refBuffers[1] || null,
+          comboOfferNote,
+          brandWatermarkEnabled: cfg.brandWatermarkEnabled !== false,
+        });
+        const saved = saveGeneratedMediaBuffer(jpgBuf, 'jpg');
+        return { mediaUrl: saved.relativeUrl, mediaType: 'image', modelUsed: 'free-luxury-studio' };
+      }
+
+      if (type === 'review_card') {
+        const jpgBuf = await renderReviewCard({
+          themeId,
+          aspectRatio: cfg.aspectRatio || '4:5',
+          storeName,
+          storeDomain,
+          productName: fullProduct?.name || 'Signature Product',
+          price: Number(fullProduct?.salePrice || fullProduct?.price || 0),
+          refImageBuffer: refBuffers[0] || null,
+          reviewerName: chosenReview?.name || chosenReview?.author || 'Verified Customer',
+          reviewText: chosenReview?.comment || chosenReview?.text || '100% Original & Amazing Quality! Loved the fast delivery.',
+          rating: Number(chosenReview?.rating || 5),
+          brandWatermarkEnabled: cfg.brandWatermarkEnabled !== false,
+        });
+        const saved = saveGeneratedMediaBuffer(jpgBuf, 'jpg');
+        return { mediaUrl: saved.relativeUrl, mediaType: 'image', modelUsed: 'free-luxury-studio' };
+      }
+
+      const jpgBuf = await renderLuxuryPoster({
+        themeId,
+        aspectRatio: cfg.aspectRatio || '4:5',
+        storeName,
+        storeDomain,
+        productName: fullProduct?.name || 'Signature Product',
+        price: Number(fullProduct?.salePrice || fullProduct?.price || 0),
+        originalPrice: Number(fullProduct?.originalPrice || fullProduct?.regularPrice || fullProduct?.price || 0),
+        category: fullProduct?.category || '',
+        refImageBuffer: refBuffers[0] || null,
+        brandWatermarkEnabled: cfg.brandWatermarkEnabled !== false,
+        showPriceBadge: cfg.showPriceBadge !== false,
+      });
+      const saved = saveGeneratedMediaBuffer(jpgBuf, 'jpg');
+      return { mediaUrl: saved.relativeUrl, mediaType: 'image', modelUsed: 'free-luxury-studio' };
+    }
+
+    // PAID GEMINI AI ENGINE (Requires Paid Tier Billing on Google AI Studio)
+    if (!apiKey) throw new Error('Paid Gemini AI মোডের জন্য Gemini API Key কনফিগার করুন, অথবা ৳০ ফ্রি মোডে সুইচ করুন।');
     const ai = new GoogleGenAI({ apiKey });
     const brandHint = cfg.brandWatermarkEnabled
       ? ` Subtle minimalist luxury "${storeName}" watermark badge tucked cleanly in a corner.`
@@ -697,7 +783,9 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
   async function generateStudioItem({ type = 'poster', productId = '', productIds = [], comboOfferNote = '', stylePresetId = '', reviewId = '', angleIndex = null, scheduledFor = '', forceNow = false }) {
     const cfg = getStudioConfig();
     const apiKey = resolveStudioApiKey(cfg);
-    if (!apiKey) throw new Error('Gemini API Key কনফিগার করা নেই! Settings অথবা Content Studio-তে API Key দিন।');
+    if (cfg.visualEngine === 'gemini_ai' && !apiKey) {
+      throw new Error('Gemini API Key কনফিগার করা নেই! Settings থেকে API Key দিন অথবা ৳০ Free Luxury Studio চালু করুন।');
+    }
 
     const store = loadStudioStore();
     const todayU = getTodayUsage(store);
@@ -764,6 +852,18 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
         const loaded = await loadReferenceImageBase64(rawImg, brand);
         if (loaded) refImgs.push(loaded);
       }
+    } else if (type === 'video' && cfg.visualEngine !== 'gemini_ai') {
+      // Load up to 3 gallery photos of this product so every slide of the Reel shows a fresh real angle!
+      const rawGallery = [
+        ...(Array.isArray(fullProduct.images) ? fullProduct.images : []),
+        fullProduct.image,
+        chosenRanked.image,
+      ].filter(Boolean);
+      const uniqueImgs = [...new Set(rawGallery)].slice(0, 3);
+      for (const u of uniqueImgs) {
+        const loaded = await loadReferenceImageBase64(u, brand);
+        if (loaded) refImgs.push(loaded);
+      }
     } else {
       const loaded = await loadReferenceImageBase64(chosenRanked.image, brand);
       if (loaded) refImgs.push(loaded);
@@ -781,6 +881,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
         apiKey,
         cfg,
         storeName,
+        storeDomain: domain,
         type,
         fullProduct,
         comboProducts: comboProductObjs,
@@ -788,6 +889,7 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
         angle,
         chosenReview,
         refImgs,
+        stylePresetId: presetOverride?.id || '',
       });
     } catch (genErr) {
       const rawMsg = String(genErr?.message || genErr);
@@ -1201,7 +1303,9 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     try {
       const cfg = getStudioConfig();
       const apiKey = resolveStudioApiKey(cfg);
-      if (!apiKey) return res.status(400).json({ error: 'Gemini API Key কনফিগার করা নেই' });
+      if (cfg.visualEngine === 'gemini_ai' && !apiKey) {
+        return res.status(400).json({ error: 'Gemini API Key কনফিগার করা নেই' });
+      }
       const store = loadStudioStore();
       const item = store.items.find((x) => x.id === req.params.id);
       if (!item) return res.status(404).json({ error: 'Item not found' });
@@ -1209,16 +1313,25 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       const settings = getSettings() || {};
       const brand = resolveStoreBrand();
       const storeName = settings.storeName || brand.name || 'Store';
+      const domain = brand.domain || '';
       const allProds = getCatalog()?.products || [];
       const prodIds = Array.isArray(item.productIds) && item.productIds.length > 0 ? item.productIds : (item.productId ? [item.productId] : []);
       const matchedProds = prodIds.map((id) => allProds.find((p) => String(p.id) === String(id))).filter(Boolean);
       const primaryProd = matchedProds[0] || { id: item.productId, name: item.productName, price: item.productPrice };
 
       const refImgs = [];
-      for (const mp of matchedProds.slice(0, 2)) {
-        const rawImg = (Array.isArray(mp.images) && mp.images[0]) || mp.image || '';
-        const loaded = await loadReferenceImageBase64(rawImg, brand);
-        if (loaded) refImgs.push(loaded);
+      if (item.type === 'video' && cfg.visualEngine !== 'gemini_ai') {
+        const rawGallery = [...(Array.isArray(primaryProd.images) ? primaryProd.images : []), primaryProd.image].filter(Boolean);
+        for (const u of [...new Set(rawGallery)].slice(0, 3)) {
+          const loaded = await loadReferenceImageBase64(u, brand);
+          if (loaded) refImgs.push(loaded);
+        }
+      } else {
+        for (const mp of matchedProds.slice(0, 2)) {
+          const rawImg = (Array.isArray(mp.images) && mp.images[0]) || mp.image || '';
+          const loaded = await loadReferenceImageBase64(rawImg, brand);
+          if (loaded) refImgs.push(loaded);
+        }
       }
 
       const curIdx = STYLE_PRESETS.findIndex((s) => s.id === item.angleId);
@@ -1231,12 +1344,14 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
         apiKey,
         cfg,
         storeName,
+        storeDomain: domain,
         type: item.type === 'review_screenshot' ? 'poster' : item.type,
         fullProduct: primaryProd,
         comboProducts: matchedProds,
         comboOfferNote: item.comboOfferNote || '',
         angle: nextAngle,
         refImgs,
+        stylePresetId: item.type === 'video' ? STYLE_PRESETS[(Math.max(0, curIdx) + 1) % STYLE_PRESETS.length].id : nextAngle.id,
       });
 
       item.mediaUrl = asset.mediaUrl;
