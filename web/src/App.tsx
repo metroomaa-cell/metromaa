@@ -1537,20 +1537,31 @@ function SmartWhatsAppChat() {
     return { slug, productName: pName, pageUrl: typeof window !== 'undefined' ? window.location.href : '' };
   };
 
+  const chatSendingRef = useRef(false);
+  const lastChatScrollKeyRef = useRef('');
+
   // Sync website chat session & poll for live human takeover messages while open on Chat tab
   useEffect(() => {
     if (!open || hubTab !== 'chat') return;
     let alive = true;
     const pull = async () => {
+      // Never overwrite optimistic user bubble while a send request is in flight!
+      if (chatSendingRef.current) return;
       try {
         const r = await fetch(`/api/store-chat/session/${encodeURIComponent(chatSessionId)}`);
-        if (!r.ok || !alive) return;
+        if (!r.ok || !alive || chatSendingRef.current) return;
         const d = await r.json();
-        if (d?.session && alive) {
+        if (d?.session && alive && !chatSendingRef.current) {
           setChatHumanActive(!!d.session.humanTakeover);
           setChatAgentName(d.session.assignedAgent || '');
           if (Array.isArray(d.session.messages) && d.session.messages.length > 0) {
-            setChatMsgs(d.session.messages);
+            setChatMsgs((prev) => {
+              const nextMsgs = d.session.messages;
+              if (prev.length === nextMsgs.length && prev[prev.length - 1]?.id === nextMsgs[nextMsgs.length - 1]?.id) {
+                return prev;
+              }
+              return nextMsgs;
+            });
           }
         }
       } catch (_) {}
@@ -1562,14 +1573,19 @@ function SmartWhatsAppChat() {
 
   useEffect(() => {
     if (hubTab === 'chat' && open) {
-      setTimeout(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, 60);
+      const lastId = chatMsgs[chatMsgs.length - 1]?.id || '';
+      const scrollKey = `${chatMsgs.length}:${lastId}:${chatSending ? 1 : 0}`;
+      if (scrollKey !== lastChatScrollKeyRef.current) {
+        lastChatScrollKeyRef.current = scrollKey;
+        setTimeout(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, 60);
+      }
     }
-  }, [chatMsgs.length, chatSending, hubTab, open]);
+  }, [chatMsgs, chatSending, hubTab, open]);
 
   const sendStoreChat = async (overrideText?: string) => {
     const txt = (overrideText !== undefined ? overrideText : chatInput).trim();
     const imgToSend = overrideText !== undefined ? '' : chatImagePreview;
-    if ((!txt && !imgToSend) || chatSending) return;
+    if ((!txt && !imgToSend) || chatSending || chatSendingRef.current) return;
 
     if (overrideText === undefined) {
       setChatInput('');
@@ -1583,6 +1599,7 @@ function SmartWhatsAppChat() {
       ts: Date.now()
     };
     setChatMsgs((prev) => [...prev, optimistic]);
+    chatSendingRef.current = true;
     setChatSending(true);
 
     try {
@@ -1624,6 +1641,7 @@ function SmartWhatsAppChat() {
         ts: Date.now()
       }]);
     } finally {
+      chatSendingRef.current = false;
       setChatSending(false);
     }
   };

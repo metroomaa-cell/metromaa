@@ -339,78 +339,117 @@ function findCustomerOrdersContext(phone, text) {
   }));
 }
 
-async function callGeminiSmartAgent({ apiKey, systemPrompt, parts, hasMedia = false }) {
-  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'];
-  const timeoutMs = hasMedia ? 20000 : 14000;
+function extractSafeJsonReplyString(cleaned, keys = ['replyText', 'reply']) {
+  for (const key of keys) {
+    const closedRe = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`);
+    const mClosed = cleaned.match(closedRe);
+    if (mClosed && mClosed[1]) {
+      try { return JSON.parse(`"${mClosed[1]}"`).trim(); }
+      catch { return mClosed[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim(); }
+    }
+    // Handle truncated Gemini JSON output (missing closing quote!) — NEVER leak raw JSON!
+    const truncRe = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)$`);
+    const mTrunc = cleaned.match(truncRe);
+    if (mTrunc && mTrunc[1] && mTrunc[1].length >= 8) {
+      return mTrunc[1].replace(/\\$/, '').replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim();
+    }
+  }
+  return '';
+}
+
+const ADULT_INTIMATE_PRODUCT_RE = /(?:কনডম|কন্ডোম|condom|love\s*lock|লাভ\s*লক|পেনিস|penis|sex|intimate|delay\s*spray|timing\s*spray|timing\s*gel|ম্যাজিক\s*কনডম|লিঙ্গ|সিলিকন\s*কনডম|ড্রাগন\s*কনডম)/i;
+const EXPLICIT_ADULT_QUERY_RE = /(?:কনডম|কন্ডোম|condom|love\s*lock|লাভ\s*লক|পেনিস|penis|লিঙ্গ|ইঞ্চি|inch|সাইজ|size|delay|timing|টাইমিং|সিলিকন|ড্রাগন|ম্যাজিক|sex|intimate|যৌন|সহবাস)/i;
+
+function resolveWaGeminiKeys(waSettings, telForKey, igForKey) {
+  const keys = [];
+  const push = (k) => {
+    const s = String(k || '').trim();
+    if (s && s.length > 10 && !keys.includes(s)) keys.push(s);
+  };
+  push(waSettings?.geminiApiKey);
+  push(telForKey?.aiCalling?.geminiApiKey);
+  push(telForKey?.geminiApiKey);
+  push(igForKey?.saikaConfig?.geminiApiKey);
+  if (Array.isArray(igForKey?.saikaConfig?.geminiApiKeys)) {
+    for (const k of igForKey.saikaConfig.geminiApiKeys) push(k);
+  }
+  push(process.env.GEMINI_API_KEY);
+  return keys;
+}
+
+async function callGeminiSmartAgent({ apiKey, apiKeys = [], systemPrompt, parts, hasMedia = false }) {
+  const keyPool = (Array.isArray(apiKeys) && apiKeys.length > 0 ? apiKeys : [apiKey]).filter(Boolean);
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.8-flash'];
+  const timeoutMs = hasMedia ? 24000 : 18000;
   let lastError = null;
 
   for (const model of models) {
-    for (const useMinimalThinking of [true, false]) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const generationConfig = {
-          temperature: 0.45,
-          maxOutputTokens: 900,
-          responseMimeType: 'application/json',
-        };
-        if (useMinimalThinking) {
-          generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
-        }
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts }],
-            generationConfig,
-          }),
-        });
-        clearTimeout(timer);
-
-        if (!res.ok) {
-          const errText = await res.text();
-          lastError = `${model} (${res.status}): ${errText.slice(0, 180)}`;
-          if (res.status === 400 && useMinimalThinking) continue;
-          break;
-        }
-
-        const data = await res.json();
-        const rawOut = (data?.candidates?.[0]?.content?.parts || [])
-          .filter((pt) => !pt.thought)
-          .map((pt) => pt.text || '')
-          .join('')
-          .trim();
-        if (!rawOut) {
-          lastError = `${model}: empty response`;
-          break;
-        }
-
-        const cleaned = rawOut.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    for (const activeKey of keyPool.slice(0, 3)) {
+      let rateLimitedOrAuthErr = false;
+      for (const useMinimalThinking of [true, false]) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
-          return JSON.parse(cleaned);
-        } catch (parseErr) {
-          // Safe regex fallback — NEVER crash or leak raw JSON to WhatsApp customer!
-          const replyMatch = cleaned.match(/"replyText"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-          if (replyMatch && replyMatch[1]) {
-            let safeReply = '';
-            try {
-              safeReply = JSON.parse(`"${replyMatch[1]}"`);
-            } catch {
-              safeReply = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
-            }
-            return { confidence: 'high', intent: 'faq', transcript: '', replyText: safeReply.trim(), sendProductImageIds: [], approvePendingOrderId: '', updateExistingOrder: null, escalateReason: '', orderDraft: null };
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(activeKey)}`;
+          const generationConfig = {
+            temperature: 0.45,
+            maxOutputTokens: 1100,
+            responseMimeType: 'application/json',
+          };
+          if (useMinimalThinking) {
+            generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
           }
-          lastError = `${model}: ${parseErr?.message || parseErr}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts }],
+              generationConfig,
+            }),
+          });
+          clearTimeout(timer);
+
+          if (!res.ok) {
+            const errText = await res.text();
+            lastError = `${model} (${res.status}): ${errText.slice(0, 180)}`;
+            if (res.status === 400 && useMinimalThinking) continue;
+            if (res.status === 429 || res.status === 401 || res.status === 403 || res.status === 503) {
+              rateLimitedOrAuthErr = true;
+            }
+            break;
+          }
+
+          const data = await res.json();
+          const rawOut = (data?.candidates?.[0]?.content?.parts || [])
+            .filter((pt) => !pt.thought)
+            .map((pt) => pt.text || '')
+            .join('')
+            .trim();
+          if (!rawOut) {
+            lastError = `${model}: empty response`;
+            break;
+          }
+
+          const cleaned = rawOut.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+          try {
+            return JSON.parse(cleaned);
+          } catch (parseErr) {
+            const safeReply = extractSafeJsonReplyString(cleaned, ['replyText', 'reply']);
+            if (safeReply) {
+              return { confidence: 'high', intent: 'faq', transcript: '', replyText: safeReply, sendProductImageIds: [], approvePendingOrderId: '', updateExistingOrder: null, escalateReason: '', orderDraft: null };
+            }
+            lastError = `${model}: ${parseErr?.message || parseErr}`;
+            break;
+          }
+        } catch (e) {
+          clearTimeout(timer);
+          lastError = `${model}: ${e?.message || e}`;
           break;
         }
-      } catch (e) {
-        clearTimeout(timer);
-        lastError = `${model}: ${e?.message || e}`;
-        break;
       }
+      if (!rateLimitedOrAuthErr) break;
     }
   }
 
@@ -449,13 +488,18 @@ function resolveWaProductImageSource(rawUrl, brand) {
   return null;
 }
 
-async function sendWaProductPhotos(sock, remoteJid, imageSources = []) {
-  if (!sock || typeof sock.sendMessage !== 'function' || !remoteJid) return 0;
+async function sendWaProductPhotos(sock, remoteJid, imageSources = [], safeSendMessage = null) {
+  if (!remoteJid || (!safeSendMessage && (!sock || typeof sock.sendMessage !== 'function'))) return 0;
   let sent = 0;
   for (const src of imageSources.slice(0, 3)) {
     if (!src) continue;
     try {
-      await sock.sendMessage(remoteJid, { image: src });
+      // CRITICAL: Always use safeSendMessage so sent photo IDs register in botSentMessageIds and NEVER trigger 45-min human-takeover pause!
+      if (typeof safeSendMessage === 'function') {
+        await safeSendMessage(remoteJid, { image: src });
+      } else {
+        await sock.sendMessage(remoteJid, { image: src });
+      }
       sent++;
     } catch (err) {
       console.warn('[Smart WA AI] Product photo send failed:', err?.message || err);
@@ -499,6 +543,7 @@ export async function handleSmartWhatsAppAI({
   isAudio = false,
   isImage = false,
   simulateHumanTypingAndSend,
+  safeSendMessage = null,
   skipDebounce = false,
 }) {
   const waSettings = getWhatsAppSettings();
@@ -507,15 +552,8 @@ export async function handleSmartWhatsAppAI({
 
   const igForKey = getIntegrations() || {};
   const telForKey = (() => { try { return getTelephonySettings() || {}; } catch { return {}; } })();
-  const apiKey = String(
-    waSettings.geminiApiKey
-    || telForKey?.aiCalling?.geminiApiKey
-    || telForKey?.geminiApiKey
-    || igForKey?.saikaConfig?.geminiApiKey
-    || (Array.isArray(igForKey?.saikaConfig?.geminiApiKeys) ? igForKey.saikaConfig.geminiApiKeys[0] : '')
-    || process.env.GEMINI_API_KEY
-    || ''
-  ).trim();
+  const apiKeys = resolveWaGeminiKeys(waSettings, telForKey, igForKey);
+  const apiKey = apiKeys[0] || '';
   if (!apiKey) {
     console.warn('[Smart WA AI] No Gemini API key configured anywhere (WhatsApp/Telephony/Saika). Skipping.');
     return false;
@@ -550,6 +588,8 @@ export async function handleSmartWhatsAppAI({
     isImage,
     imageMessages: isImage && m ? [m] : [],
     simulateHumanTypingAndSend,
+    safeSendMessage,
+    apiKeys,
   };
 
   // NON-DROPPING MERGE QUEUE: If AI is already thinking for this chat, merge follow-up message instead of dropping it!
@@ -607,7 +647,7 @@ async function executeWhatsAppAiLoop(chatKey, initialPayload, apiKey, aiConfig) 
 }
 
 async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
-  const { sock, m, rawText: trimmedText, remoteJid, senderPhone, pushName = '', isAudio = false, isImage = false, imageMessages = [], simulateHumanTypingAndSend } = payload;
+  const { sock, m, rawText: trimmedText, remoteJid, senderPhone, pushName = '', isAudio = false, isImage = false, imageMessages = [], simulateHumanTypingAndSend, safeSendMessage = null, apiKeys = [] } = payload;
   try {
     let audioPart = null;
     const imageParts = [];
@@ -679,14 +719,19 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
     const rememberedIdSet = new Set(rememberedProds.map((p) => String(p.id)));
 
     const qWords = `${trimmedText} ${rememberedProds.map((p) => p.name).join(' ')}`.toLowerCase().split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
+    const wantsAdultItems = EXPLICIT_ADULT_QUERY_RE.test(trimmedText);
     const rankedRaw = [...allActiveCatalog].sort((a, b) => {
-      if (!qWords.length) return 0;
       const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''}`.toLowerCase();
       const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''}`.toLowerCase();
       let sa = 0; let sb = 0;
       for (const w of qWords) {
         if (ha.includes(w)) sa += w.length >= 4 ? 3 : 1;
         if (hb.includes(w)) sb += w.length >= 4 ? 3 : 1;
+      }
+      // Never push adult/intimate items to top of general beauty/skincare inquiries unless customer explicitly asked!
+      if (!wantsAdultItems) {
+        if (ADULT_INTIMATE_PRODUCT_RE.test(ha)) sa -= 20;
+        if (ADULT_INTIMATE_PRODUCT_RE.test(hb)) sb -= 20;
       }
       return sb - sa;
     });
@@ -816,7 +861,7 @@ Return STRICT JSON ONLY:
       text: `Customer Name: ${pushName || 'Unknown'}\nCustomer Phone: ${senderClean || senderPhone || 'Unknown'}\nMessage: ${effectiveUserText}`,
     });
 
-    const aiRes = await callGeminiSmartAgent({ apiKey, systemPrompt, parts, hasMedia });
+    const aiRes = await callGeminiSmartAgent({ apiKey, apiKeys, systemPrompt, parts, hasMedia });
     const userDisplayText = aiRes.transcript ? `[Voice: ${aiRes.transcript}]` : effectiveUserText;
 
     // STALE REPLY GUARD: If customer sent a newer message while AI was thinking (and we haven't created/updated/approved an order), merge & re-run instead of sending an outdated reply!
@@ -1326,7 +1371,7 @@ Return STRICT JSON ONLY:
 
     await simulateHumanTypingAndSend(remoteJid, replyText);
     if (waImageSources.length > 0) {
-      await sendWaProductPhotos(sock, remoteJid, waImageSources);
+      await sendWaProductPhotos(sock, remoteJid, waImageSources, safeSendMessage);
     }
     recordTurn(chatKey, 'assistant', replyText);
     return true;

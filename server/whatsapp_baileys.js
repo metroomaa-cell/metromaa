@@ -57,11 +57,6 @@ const recentAutomatedReplies = new Map(); // recipient + exact reply -> send tim
 const recentAutomatedReplyEvents = new Map(); // recipient + event -> cooldown timestamp
 // Active Human Representative Takeover Tracker: remoteJid/phone -> timestamp
 export const humanRepresentativeActiveChats = new Map();
-// Seed active chat from recent representative interaction so bot stays silent immediately
-humanRepresentativeActiveChats.set('155027465314464@lid', Date.now());
-humanRepresentativeActiveChats.set('8801604660939@s.whatsapp.net', Date.now());
-humanRepresentativeActiveChats.set('01604660939', Date.now());
-humanRepresentativeActiveChats.set('8801604660939', Date.now());
 
 async function safeSendMessage(targetJid, content) {
   if (!sock) return null;
@@ -147,17 +142,23 @@ function describeWhatsAppMedia(message, mediaType) {
   return { mimeType, fileName: suppliedName || `whatsapp-${mediaType}-${Date.now()}.${ext}`, ext };
 }
 
-async function persistWhatsAppInboxMedia(message, mediaType) {
+async function persistWhatsAppInboxMedia(message, mediaType, { isHistorySync = false } = {}) {
   if (!downloadMediaMessage || !sock || !['image', 'audio', 'video', 'document'].includes(mediaType)) return {};
+  // Skip expired historical media (>36h old) to prevent mmg.whatsapp.net 404/stream failure storms on reconnect
+  const rawTs = typeof message?.messageTimestamp?.toNumber === 'function' ? message.messageTimestamp.toNumber() : Number(message?.messageTimestamp || 0);
+  if (isHistorySync && rawTs > 0 && (Date.now() - rawTs * 1000) > 36 * 3600 * 1000) return {};
   const media = describeWhatsAppMedia(message, mediaType);
   if (!media) return {};
   try {
-    const buffer = await downloadMediaMessage(message, 'buffer', {}, {
+    const dlPromise = downloadMediaMessage(message, 'buffer', {}, {
       logger: pino ? pino({ level: 'silent' }) : console,
-      reuploadRequest: sock.updateMediaMessage,
+      reuploadRequest: isHistorySync ? undefined : sock.updateMediaMessage,
     });
+    const buffer = await Promise.race([
+      dlPromise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('media download timeout')), 8000)),
+    ]);
     if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > 16 * 1024 * 1024) {
-      console.warn(`[WhatsApp Inbox] Skipped ${mediaType}: file is empty or exceeds 16 MB.`);
       return {};
     }
     const directory = join(getPersistentDataDirectory(), 'uploads', 'wa-inbox');
@@ -167,7 +168,9 @@ async function persistWhatsAppInboxMedia(message, mediaType) {
     pruneWhatsAppInboxMedia();
     return { mediaUrl: `/admin/whatsapp/inbox/media/${fileName}`, fileName: media.fileName, mimeType: media.mimeType };
   } catch (error) {
-    console.warn(`[WhatsApp Inbox] Could not download ${mediaType}:`, error?.message || error);
+    if (!isHistorySync) {
+      console.warn(`[WhatsApp Inbox] Could not download ${mediaType}:`, String(error?.message || error).slice(0, 140));
+    }
     return {};
   }
 }
@@ -478,9 +481,9 @@ export async function startWhatsAppSocket(forceNew = false) {
                 const storedMessage = m.key?.id ? storedMediaById.get(m.key.id) : null;
                 if (mediaType !== 'text' && storedMessage) {
                   media = { mediaUrl: storedMessage.mediaUrl, fileName: storedMessage.fileName, mimeType: storedMessage.mimeType };
-                } else if (mediaType !== 'text' && recoveredMediaCount < 20) {
+                } else if (mediaType !== 'text' && recoveredMediaCount < 15) {
                   recoveredMediaCount += 1;
-                  media = await persistWhatsAppInboxMedia(m, mediaType);
+                  media = await persistWhatsAppInboxMedia(m, mediaType, { isHistorySync: true });
                 }
                 const stamp = typeof m.messageTimestamp?.toNumber === 'function' ? m.messageTimestamp.toNumber() : Number(m.messageTimestamp || 0);
                 inboxMessages.push({
@@ -703,9 +706,9 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
     return;
   }
 
-  // Handle fromMe: allow self-test chat ("Message yourself" on the connected phone)
-  const myJidNum = sock?.user?.id ? sock.user.id.split(':')[0].replace(/\D/g, '') : '8801916691768';
-  const isSelfTestChat = m.key.fromMe && (remoteJid.includes(myJidNum) || remoteJid.includes('8801916691768'));
+  // Handle fromMe: allow ONLY true self-test chat ("Message yourself" on the connected phone — never a hardcoded customer number!)
+  const myJidNum = sock?.user?.id ? sock.user.id.split(':')[0].replace(/\D/g, '') : '';
+  const isSelfTestChat = Boolean(m.key.fromMe && myJidNum && remoteJid.includes(myJidNum));
 
   // Handle fromMe: when a human representative or staff member sends a message manually from WhatsApp Web / phone
   if (m.key.fromMe) {
@@ -801,6 +804,7 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
         isAudio,
         isImage,
         simulateHumanTypingAndSend,
+        safeSendMessage,
       });
       if (handledBySmartAi) return;
     } catch (err) {
@@ -1055,7 +1059,7 @@ async function simulateHumanTypingAndSend(targetJid, text, fallbackDigits = null
         console.warn('[WhatsApp Product Image] Could not attach product image:', imageError?.message || imageError);
       }
     }
-    await safeSendMessage(targetJid, content);
+    const sentWaMsg = await safeSendMessage(targetJid, content);
 
     // 5. Reset presence
     try {
@@ -1070,6 +1074,8 @@ async function simulateHumanTypingAndSend(targetJid, text, fallbackDigits = null
       text,
       mediaType: content.image ? 'image' : 'text',
       byStaff: eventType || 'ai_bot',
+      waMessageId: sentWaMsg?.key?.id || '',
+      deliveryStatus: 'sent',
     });
     return true;
   } catch (err) {

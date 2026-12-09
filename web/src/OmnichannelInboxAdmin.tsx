@@ -177,6 +177,9 @@ export function OmnichannelInboxAdmin() {
   const [loadingInbox, setLoadingInbox] = useState(true);
 
   const [activeId, setActiveId] = useState('');
+  const activeIdRef = useRef('');
+  const sendingRef = useRef(false);
+  const lastScrolledMsgKeyRef = useRef('');
   const [activeThread, setActiveThread] = useState<any>(null);
   const [messages, setMessages] = useState<OmniMsg[]>([]);
   const [custOrders, setCustOrders] = useState<any[]>([]);
@@ -261,8 +264,17 @@ export function OmnichannelInboxAdmin() {
     try {
       const qs = remoteJid ? `?remoteJid=${encodeURIComponent(remoteJid)}` : '';
       const d = await omniFetch(`/api/admin/omnichannel/thread/${encodeURIComponent(id)}${qs}`);
+      // Prevent stale poll response from overwriting a newly selected thread or in-flight send!
+      if (activeIdRef.current !== id) return;
+      if (sendingRef.current && !syncFormInputs) return;
       setActiveThread(d.thread);
-      setMessages(Array.isArray(d.messages) ? d.messages : []);
+      const nextMsgs = Array.isArray(d.messages) ? d.messages : [];
+      setMessages((prev) => {
+        if (!syncFormInputs && prev.length === nextMsgs.length && prev[prev.length - 1]?.id === nextMsgs[nextMsgs.length - 1]?.id) {
+          return prev;
+        }
+        return nextMsgs;
+      });
       setCustOrders(Array.isArray(d.orders) ? d.orders : []);
       setOrderStats({ orderCount: d.orderCount || 0, deliveredCount: d.deliveredCount || 0, cancelCount: d.cancelCount || 0 });
       if (syncFormInputs) {
@@ -309,12 +321,22 @@ export function OmnichannelInboxAdmin() {
   }, [loadInbox, loadThread, activeId]);
 
   useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  useEffect(() => {
     if (messages.length > 0) {
-      msgEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      const lastId = messages[messages.length - 1]?.id || '';
+      const nextKey = `${activeId}:${messages.length}:${lastId}`;
+      if (nextKey !== lastScrolledMsgKeyRef.current) {
+        lastScrolledMsgKeyRef.current = nextKey;
+        msgEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      }
     }
-  }, [messages.length, activeId]);
+  }, [messages, activeId]);
 
   const selectThread = (t: OmniThreadSummary) => {
+    activeIdRef.current = t.id;
     setActiveId(t.id);
     setOrdItems([]);
     setOrdAddr('');
@@ -322,13 +344,14 @@ export function OmnichannelInboxAdmin() {
   };
 
   const handleSend = async (overrideText?: string, productId?: string) => {
-    if (!activeId) return;
+    if (!activeId || sendingRef.current) return;
     const textToSend = overrideText !== undefined ? overrideText : draft.trim();
     const imgToSend = productId ? '' : draftImage.trim();
     if (!textToSend && !imgToSend && !productId) return;
+    sendingRef.current = true;
     setSending(true);
     try {
-      const curSummary = threads.find((x) => x.id === activeId);
+      const curSummary = threadsRef.current.find((x) => x.id === activeId);
       const res = await omniFetch('/api/admin/omnichannel/send', {
         method: 'POST',
         body: JSON.stringify({
@@ -345,7 +368,7 @@ export function OmnichannelInboxAdmin() {
         setShowImgInput(false);
       }
       if (res.message) {
-        setMessages((prev) => [...prev, res.message]);
+        setMessages((prev) => (prev.some((x) => x.id === res.message.id) ? prev : [...prev, res.message]));
       }
       if (res.humanTakeover && activeThread) {
         setActiveThread((prev: any) => (prev ? { ...prev, humanTakeover: true } : prev));
@@ -359,6 +382,7 @@ export function OmnichannelInboxAdmin() {
     } catch (e: any) {
       flash('err', e.message || L('Failed to send message', 'মেসেজ পাঠানো যায়নি'));
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -1124,10 +1148,22 @@ export function OmnichannelInboxAdmin() {
                           whiteSpace: 'pre-wrap',
                           wordBreak: 'break-word',
                         }}>
-                          {m.imageUrl && (
-                            <img src={m.imageUrl} alt="attachment" style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 8, marginBottom: m.text ? 8 : 0, display: 'block' }} />
+                          {(() => {
+                            const imgs: string[] = Array.isArray((m as any).imageUrls) && (m as any).imageUrls.length > 0
+                              ? (m as any).imageUrls.filter(Boolean)
+                              : (m.imageUrl ? [m.imageUrl] : []);
+                            return imgs.length > 0 ? (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: m.text ? 8 : 0 }}>
+                                {imgs.map((imgSrc, idx) => (
+                                  <img key={idx} src={imgSrc} alt="attachment" style={{ maxWidth: imgs.length > 1 ? '48%' : '100%', maxHeight: 220, borderRadius: 8, display: 'block', objectFit: 'cover' }} />
+                                ))}
+                              </div>
+                            ) : null;
+                          })()}
+                          {(m as any).audioUrl && (
+                            <audio controls src={(m as any).audioUrl} style={{ width: '100%', maxWidth: 260, height: 34, marginBottom: m.text ? 6 : 0, display: 'block' }} />
                           )}
-                          {m.text}
+                          {m.text || (!m.imageUrl && !(m as any).audioUrl ? L('(Media message)', '(মিডিয়া মেসেজ)') : '')}
                           {m.deliveryError && (
                             <div style={{ marginTop: 6, fontSize: 10.5, color: '#fca5a5', borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 4 }}>
                               {m.deliveryError}

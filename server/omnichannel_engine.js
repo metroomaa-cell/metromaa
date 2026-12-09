@@ -169,29 +169,43 @@ export function registerOmnichannelRoutes(app, deps) {
     cleanBDPhone,
   });
 
-  function resolveOmniGeminiKey() {
-    const k1 = typeof getStorefrontChatGeminiKey === 'function' ? String(getStorefrontChatGeminiKey() || '').trim() : '';
-    if (k1) return k1;
-    const k2 = typeof getCallCenterGeminiApiKey === 'function' ? String(getCallCenterGeminiApiKey() || '').trim() : '';
-    if (k2) return k2;
+  function resolveOmniGeminiKeys() {
+    const keys = [];
+    const push = (k) => {
+      const s = String(k || '').trim();
+      if (s && s.length > 10 && !keys.includes(s)) keys.push(s);
+    };
+    if (typeof getStorefrontChatGeminiKey === 'function') push(getStorefrontChatGeminiKey());
+    if (typeof getCallCenterGeminiApiKey === 'function') push(getCallCenterGeminiApiKey());
     const ig = getIntegrations ? (getIntegrations() || {}) : {};
-    return String(
-      ig?.saikaConfig?.geminiApiKey
-      || (Array.isArray(ig?.saikaConfig?.geminiApiKeys) ? ig.saikaConfig.geminiApiKeys[0] : '')
-      || process.env.GEMINI_API_KEY
-      || ''
-    ).trim();
+    push(ig?.saikaConfig?.geminiApiKey);
+    if (Array.isArray(ig?.saikaConfig?.geminiApiKeys)) {
+      for (const k of ig.saikaConfig.geminiApiKeys) push(k);
+    }
+    push(process.env.GEMINI_API_KEY);
+    return keys;
   }
+
+  function resolveOmniGeminiKey() {
+    return resolveOmniGeminiKeys()[0] || '';
+  }
+
+  const ADULT_INTIMATE_PRODUCT_RE = /(?:কনডম|কন্ডোম|condom|love\s*lock|লাভ\s*লক|পেনিস|penis|sex|intimate|delay\s*spray|timing\s*spray|timing\s*gel|ম্যাজিক\s*কনডম|লিঙ্গ|সিলিকন\s*কনডম|ড্রাগন\s*কনডম)/i;
+  const EXPLICIT_ADULT_QUERY_RE = /(?:কনডম|কন্ডোম|condom|love\s*lock|লাভ\s*লক|পেনিস|penis|লিঙ্গ|ইঞ্চি|inch|সাইজ|size|delay|timing|টাইমিং|সিলিকন|ড্রাগন|ম্যাজিক|sex|intimate|যৌন|সহবাস)/i;
 
   function rankActiveProductsForQuery(allProducts, queryText) {
     const q = String(queryText || '').toLowerCase();
     const tokens = q.split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
-    if (!tokens.length) return allProducts;
+    const wantsAdult = EXPLICIT_ADULT_QUERY_RE.test(q);
     const scored = allProducts.map((p, idx) => {
       const hay = `${p.name || ''} ${p.category || ''} ${p.slug || ''} ${p.brand || ''} ${p.shortDescription || ''}`.toLowerCase();
       let score = 0;
       for (const tk of tokens) {
         if (hay.includes(tk)) score += tk.length >= 4 ? 3 : 1;
+      }
+      // Demote intimate/adult items on general beauty/skincare/show-products queries unless customer explicitly asked!
+      if (!wantsAdult && ADULT_INTIMATE_PRODUCT_RE.test(hay)) {
+        score -= 20;
       }
       return { p, score, idx };
     });
@@ -199,84 +213,106 @@ export function registerOmnichannelRoutes(app, deps) {
     return scored.map((x) => x.p);
   }
 
-  const MEDIA_PLACEHOLDER_RE = /^(?:customer\s+sent\s+a\s+photo|📷\s*(?:photo|ছবি\s*পাঠানো\s*হয়েছে|media\s*message)|🎤\s*voice\s*message|🎥\s*video\s*attachment|📎\s*\S+\s*attachment|👍|new\s+message)$/i;
+  const MEDIA_PLACEHOLDER_RE = /^(?:customer\s+sent\s+a\s+photo|📷\s*(?:photo|ছবি\s*পাঠানো\s*হয়েছে|ছবি\s*পাঠিয়েছেন|media\s*message)|🎤\s*(?:voice\s*message|ভয়েস\s*মেসেজ\s*পাঠিয়েছেন)|🎥\s*video\s*attachment|📎\s*\S+\s*attachment|👍|new\s+message)$/i;
+  const EXPLICIT_ENGLISH_REQ_RE = /\b(?:talk|speak|reply|chat|write)\s*(?:to|in)?\s*english\b|\benglish\s*please\b|\bin\s+english\b/i;
+  const EXPLICIT_BANGLA_REQ_RE = /(?:বাংলায়|বাংলাতে|bangla(?:y|te)?\s*(?:bolo|bolun|kotha|reply|talk))/i;
+  const BANGLISH_WORDS_RE = /\b(koto|dam|daam|kemon|lagbe|order\s*korbo|kivabe|baire|tk|taka|valo|bhalo|ache|ase|din|chai|bhai|apu|vai|korbo|hobe|parbo|ki|keno|kothay|kobe|nibo|diben|pathan|dekhan|koto\s*taka|assalamu|salam|amar|ami|apni|tumi|dhaka|narayanganj|chittagong|sylhet|rajshahi|khulna|barisal|rangpur|mymensingh|comilla|gazipur|savar|uttara|mirpur|dhanmondi|banani|gulshan|na|ji|ji\s*vai|accha|acha|thik|thk|hoy|hoye|dekhbo|pathao)\b/i;
 
   function isEnglishTextStrict(text) {
     const t = String(text || '').trim();
     if (!t || MEDIA_PLACEHOLDER_RE.test(t)) return false;
-    const hasBanglaScript = /[\u0980-\u09FF]/.test(t);
-    if (hasBanglaScript) return false;
-    const isBanglish = /\b(koto|dam|daam|kemon|lagbe|order\s*korbo|kivabe|baire|tk|taka|valo|bhalo|ache|ase|din|chai|bhai|apu|vai|korbo|hobe|parbo|ki|keno|kothay|kobe|nibo|diben|pathan|dekhan|koto\s*taka|assalamu|salam|amar|ami|apni|tumi|dhaka|narayanganj|chittagong|sylhet|rajshahi|khulna|barisal|rangpur|mymensingh|comilla|gazipur|savar|uttara|mirpur|dhanmondi|banani|gulshan)\b/i.test(t);
-    if (isBanglish) return false;
+    if (/[\u0980-\u09FF]/.test(t)) return false;
+    if (EXPLICIT_BANGLA_REQ_RE.test(t)) return false;
+    if (EXPLICIT_ENGLISH_REQ_RE.test(t)) return true;
+    if (BANGLISH_WORDS_RE.test(t)) return false;
     return /^[A-Za-z0-9\s.,?!'"@#$%&*()_+\-:/\\]+$/.test(t) && t.split(/\s+/).filter(Boolean).length >= 3;
   }
 
   function detectCustomerEnglish(userText, thread = null) {
     const t = String(userText || '').trim();
-    if (t && !MEDIA_PLACEHOLDER_RE.test(t)) {
-      return isEnglishTextStrict(t);
-    }
-    // Media-only / empty message: inherit language from customer's recent real text messages (default Bengali!)
+    if (EXPLICIT_BANGLA_REQ_RE.test(t) || /[\u0980-\u09FF]/.test(t)) return false;
+    if (EXPLICIT_ENGLISH_REQ_RE.test(t)) return true;
+
     const recentIn = (thread?.messages || [])
       .filter((m) => m && m.direction === 'in' && String(m.text || '').trim() && !MEDIA_PLACEHOLDER_RE.test(String(m.text || '').trim()))
-      .slice(-3);
-    if (recentIn.length > 0) {
-      return isEnglishTextStrict(recentIn[recentIn.length - 1].text);
+      .slice(-6);
+
+    // If customer explicitly requested English recently (and hasn't switched back to Bangla), keep English sticky!
+    let stickyEnglish = false;
+    for (const m of recentIn) {
+      const mt = String(m.text || '').trim();
+      if (EXPLICIT_BANGLA_REQ_RE.test(mt) || /[\u0980-\u09FF]/.test(mt)) stickyEnglish = false;
+      else if (EXPLICIT_ENGLISH_REQ_RE.test(mt) || isEnglishTextStrict(mt)) stickyEnglish = true;
     }
-    return false;
+
+    if (t && !MEDIA_PLACEHOLDER_RE.test(t)) {
+      if (BANGLISH_WORDS_RE.test(t)) return false;
+      if (isEnglishTextStrict(t)) return true;
+      // Short 1-2 word pure ASCII message (e.g. "Price?", "Yes", "Girlfriend", "Thanks") inherits recent English mode!
+      if (/^[A-Za-z0-9\s.,?!'"@#$%&*()_+\-:/\\]+$/.test(t)) return stickyEnglish;
+      return false;
+    }
+    return stickyEnglish;
   }
 
-  async function callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens = 650, timeoutMs = 14000, hasMedia = false }) {
-    const firstTimeout = hasMedia ? Math.max(timeoutMs, 20000) : Math.max(timeoutMs, 14000);
+  async function callGeminiFastJson({ apiKey, apiKeys = [], systemPrompt, contents, maxOutputTokens = 850, timeoutMs = 18000, hasMedia = false }) {
+    const keyPool = (Array.isArray(apiKeys) && apiKeys.length > 0 ? apiKeys : [apiKey]).filter(Boolean);
+    const firstTimeout = hasMedia ? Math.max(timeoutMs, 26000) : Math.max(timeoutMs, 18000);
     const attempts = [
       { model: 'gemini-3.5-flash-lite', tMs: firstTimeout, delayMs: 0 },
-      { model: 'gemini-3.5-flash-lite', tMs: Math.max(12000, Math.round(firstTimeout * 0.85)), delayMs: 300 },
-      { model: 'gemini-3.5-flash', tMs: 14000, delayMs: 0 },
+      { model: 'gemini-3.5-flash', tMs: Math.max(18000, firstTimeout), delayMs: 250 },
+      { model: 'gemini-3.8-flash', tMs: 18000, delayMs: 0 },
     ];
     for (const att of attempts) {
       const model = att.model;
       if (att.delayMs > 0) await new Promise((r) => setTimeout(r, att.delayMs));
-      for (const useMinimalThinking of [true, false]) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), att.tMs);
-        try {
-          const genCfg = {
-            temperature: 0.4,
-            maxOutputTokens,
-            responseMimeType: 'application/json',
-          };
-          if (useMinimalThinking) {
-            genCfg.thinkingConfig = { thinkingLevel: 'minimal' };
-          }
-          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents,
-              generationConfig: genCfg,
-            }),
-          });
-          clearTimeout(timer);
-          if (!resp.ok) {
-            // Only retry same model without thinkingConfig if 400 (unsupported field); otherwise move to next model
-            if (resp.status === 400 && useMinimalThinking) continue;
+      for (const activeKey of keyPool.slice(0, 3)) {
+        let shouldRotateKey = false;
+        for (const useMinimalThinking of [true, false]) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), att.tMs);
+          try {
+            const genCfg = {
+              temperature: 0.4,
+              maxOutputTokens,
+              responseMimeType: 'application/json',
+            };
+            if (useMinimalThinking) {
+              genCfg.thinkingConfig = { thinkingLevel: 'minimal' };
+            }
+            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(activeKey)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents,
+                generationConfig: genCfg,
+              }),
+            });
+            clearTimeout(timer);
+            if (!resp.ok) {
+              if (resp.status === 400 && useMinimalThinking) continue;
+              if (resp.status === 429 || resp.status === 401 || resp.status === 403 || resp.status === 503) {
+                shouldRotateKey = true;
+              }
+              break;
+            }
+            const json = await resp.json();
+            const rawText = (json?.candidates?.[0]?.content?.parts || [])
+              .filter((pt) => !pt.thought)
+              .map((pt) => pt.text || '')
+              .join('')
+              .trim();
+            if (rawText) return { ok: true, model, rawText };
+            break;
+          } catch (err) {
+            clearTimeout(timer);
+            console.warn(`[Omnichannel Saika AI] ${model} failed:`, err?.message || err);
             break;
           }
-          const json = await resp.json();
-          const rawText = (json?.candidates?.[0]?.content?.parts || [])
-            .filter((pt) => !pt.thought)
-            .map((pt) => pt.text || '')
-            .join('')
-            .trim();
-          if (rawText) return { ok: true, model, rawText };
-          break;
-        } catch (err) {
-          clearTimeout(timer);
-          console.warn(`[Omnichannel Saika AI] ${model} failed:`, err?.message || err);
-          break;
         }
+        if (!shouldRotateKey) break;
       }
     }
     return { ok: false, model: '', rawText: '' };
@@ -314,14 +350,15 @@ export function registerOmnichannelRoutes(app, deps) {
         };
       }
     } catch (_) {
-      // Safe extractor — NEVER leak raw JSON to customer!
-      const replyMatch = cleaned.match(/"reply(?:Text)?"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+      // Safe extractor (supports BOTH complete and truncated JSON strings) — NEVER leak raw JSON to customer!
+      const replyMatch = cleaned.match(/"reply(?:Text)?"\s*:\s*"((?:[^"\\]|\\.)*)"/)
+        || cleaned.match(/"reply(?:Text)?"\s*:\s*"((?:[^"\\]|\\.)*)$/);
       if (replyMatch && replyMatch[1]) {
         let extracted = '';
         try {
-          extracted = JSON.parse(`"${replyMatch[1]}"`);
+          extracted = JSON.parse(`"${replyMatch[1].replace(/\\$/, '')}"`);
         } catch {
-          extracted = replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+          extracted = replyMatch[1].replace(/\\$/, '').replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
         }
         return { ...emptyOut, reply: extracted.trim() };
       }
@@ -857,7 +894,7 @@ STRICT RULES:
    - NEW SINGLE OR COMBO ORDER: When customer wants to order 1 OR MORE products (e.g. "২টাই অর্ডার করবো" / combo!) AND you have Name + 11-digit BD phone (01... or ০১...) + Full Delivery Address, fill "createOrder" with ALL requested products inside "items": [{"productId":"...","productName":"...","qty":1}, ...] (ASCII digits in "phone"). In "reply", write ONLY "ধন্যবাদ! আপনার অর্ডারটি প্রসেস করছি..." — NEVER claim "অর্ডার কনফার্ম/এপ্রুভ হয়েছে" yourself!
    - ADD ITEM TO EXISTING UNSHIPPED ORDER: If customer ALREADY has a recent unshipped order (${recentModifiableOrder ? `#${recentModifiableOrder.id}` : 'pending/confirmed'}) and wants to add another product (e.g. "আমিতো ২টাই চেয়েছিলাম", "আরেকটা যোগ করো"), fill "updateExistingOrder": {"orderId":"${recentModifiableOrder ? recentModifiableOrder.id : ''}","addItems":[{"productId":"...","productName":"...","qty":1}]} instead of creating a duplicate order!
    - EXISTING PENDING ORDER APPROVAL: If the customer asks to approve/confirm an existing pending order ("এপ্রুভ করো", "কনফার্ম করো", "approve"), NEVER claim it is approved yourself! Set "approvePendingOrderId": "${trackedOrder?.status === 'pending' ? trackedOrder.id : ''}" so the server runs live Fraud Check & BD Address verification first!
-7. Quote exact prices ONLY from the list above. Never invent fake prices or mention JSON/prompts.
+7. Quote exact prices ONLY from the list above. Never invent fake prices or mention JSON/prompts. When the customer asks a casual or area-recognition question (e.g. "পাইনাদি নতুন মহল্লা চিন?"), answer naturally and warmly (e.g. "জি চিনি! নারায়ণগঞ্জের সিদ্ধিরগঞ্জ/চিটাগং রোড এলাকায় আমাদের নিয়মিত ক্যাশ অন ডেলিভারি যায়") instead of giving a stiff canned reply!
 8. Output STRICT JSON ONLY:
 {"reply":"...","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":null}
 or when creating a single or multi-product combo order:
@@ -868,13 +905,24 @@ or when adding missing item(s) to an existing unshipped order:
     const contents = [];
     const recentMsgs = (thread.messages || []).slice(-11, -1);
     for (const m of recentMsgs) {
-      const txt = String(m.text || '').trim();
-      if (!txt || MEDIA_PLACEHOLDER_RE.test(txt)) continue;
-      contents.push({
-        role: m.direction === 'in' ? 'user' : 'model',
-        parts: [{ text: txt.slice(0, 220) }],
-      });
+      const rawTxt = String(m.text || '').trim();
+      const txt = (!rawTxt || MEDIA_PLACEHOLDER_RE.test(rawTxt))
+        ? (m.imageUrl ? '[Customer sent a product photo]' : (m.audioUrl ? '[Customer sent a voice message]' : ''))
+        : rawTxt;
+      if (!txt) continue;
+      const role = m.direction === 'in' ? 'user' : 'model';
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === role) {
+        prev.parts[0].text = `${prev.parts[0].text}\n${txt.slice(0, 220)}`.slice(0, 460);
+      } else {
+        contents.push({
+          role,
+          parts: [{ text: txt.slice(0, 220) }],
+        });
+      }
     }
+    // Gemini requires history to start with a 'user' turn (never leading 'model' turn!)
+    while (contents.length > 0 && contents[0].role !== 'user') contents.shift();
 
     const fallbackUserPrompt = incomingAudioUrl
       ? (preferEnglish ? 'Customer sent a voice message. Listen carefully and reply directly.' : 'কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। মনোযোগ দিয়ে শুনে সরাসরি বাংলায় উত্তর দিন।')
@@ -925,9 +973,15 @@ or when adding missing item(s) to an existing unshipped order:
       } catch (_) {}
     }
 
+    if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
+      // Avoid consecutive user turns: merge previous user turn text cleanly into current user turn
+      const prevUserText = contents.pop()?.parts?.[0]?.text || '';
+      if (prevUserText) userParts[0].text = `${prevUserText}\n${userParts[0].text}`.slice(0, 700);
+    }
     contents.push({ role: 'user', parts: userParts });
 
-    const aiOut = await callGeminiFastJson({ apiKey, systemPrompt, contents, maxOutputTokens: 700, timeoutMs: hasMedia ? 20000 : 14000, hasMedia });
+    const apiKeys = resolveOmniGeminiKeys();
+    const aiOut = await callGeminiFastJson({ apiKey, apiKeys, systemPrompt, contents, maxOutputTokens: 850, timeoutMs: hasMedia ? 26000 : 18000, hasMedia });
     let replyText = '';
     let replyImageUrls = [];
     let replyImageProdIds = [];
@@ -1619,15 +1673,18 @@ or when adding missing item(s) to an existing unshipped order:
       }
     }
 
+    const cleanIncomingText = String(text || '').trim();
+    const cleanIncomingImg = String(imageUrl || '').trim();
+    const cleanIncomingAud = String(audioUrl || '').trim();
     const inMsg = {
       id: `omi_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       externalMsgId: externalMsgId || '',
       direction: 'in',
       senderType: 'customer',
       senderName: thread.customerName,
-      text: String(text || '').trim(),
-      imageUrl: String(imageUrl || '').trim(),
-      audioUrl: String(audioUrl || '').trim(),
+      text: cleanIncomingText || (cleanIncomingImg ? '📷 ছবি পাঠিয়েছেন' : (cleanIncomingAud ? '🎤 ভয়েস মেসেজ পাঠিয়েছেন' : '')),
+      imageUrl: cleanIncomingImg,
+      audioUrl: cleanIncomingAud,
       at: nowIso,
     };
     thread.messages.push(inMsg);

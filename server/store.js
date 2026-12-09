@@ -3179,6 +3179,29 @@ export function appendWaMessage({ phone, remoteJid = '', direction = 'in', text 
     const existing = list.find((message) => message.waMessageId === cleanWaMessageId);
     if (existing) return existing;
   }
+  // Content+direction 12-second dedupe guard (prevents Baileys fromMe echo from duplicating AI/staff replies!)
+  const normTxt = String(text || '').trim();
+  const nowMs = timestamp ? new Date(timestamp).getTime() : Date.now();
+  if (direction === 'out' && normTxt) {
+    const phone10 = cleanPhone.slice(-10);
+    for (let i = list.length - 1; i >= Math.max(0, list.length - 25); i--) {
+      const prev = list[i];
+      if (!prev || prev.direction !== 'out') continue;
+      const prevPhone10 = String(prev.phone || '').replace(/\D/g, '').slice(-10);
+      if (prevPhone10 !== phone10) continue;
+      const prevMs = new Date(prev.timestamp || 0).getTime();
+      if (!isNaN(prevMs) && Math.abs(nowMs - prevMs) <= 12000 && String(prev.text || '').trim() === normTxt) {
+        if (cleanWaMessageId && !prev.waMessageId) {
+          prev.waMessageId = cleanWaMessageId;
+          try {
+            if (!existsSync(PERSISTENT_DIR)) mkdirSync(PERSISTENT_DIR, { recursive: true });
+            writeFileSync(WA_MESSAGES_FILE, JSON.stringify(list, null, 2));
+          } catch (_) {}
+        }
+        return prev;
+      }
+    }
+  }
   const entry = {
     id: 'wm_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
     phone: cleanPhone,
