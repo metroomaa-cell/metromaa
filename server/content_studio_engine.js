@@ -112,6 +112,7 @@ export function registerContentStudioRoutes(app, deps) {
   } = deps;
 
   let schedulerBusy = false;
+  const publishingIds = new Set();
   const firedSlotsToday = new Set(); // `${dateKey}|${hhmm}`
   let batchJob = {
     running: false,
@@ -1005,18 +1006,26 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
   }
 
   async function publishQueueItemToMeta(itemId) {
-    const cfg = getStudioConfig();
-    const ig = getIntegrations() || {};
-    const fbCfg = ig?.omnichannel?.messenger || {};
-    const igCfg = ig?.omnichannel?.instagram || {};
-    const pageToken = String(fbCfg.pageAccessToken || '').trim();
-    const pageId = String(fbCfg.pageId || '').trim() || 'me';
-    const igToken = String(igCfg.accessToken || pageToken).trim();
-    const igAccountId = String(igCfg.igAccountId || '').trim();
+    if (publishingIds.has(itemId)) {
+      throw new Error('এই পোস্টটি ইতিমধ্যেই পাবলিশ হচ্ছে, কয়েক সেকেন্ড অপেক্ষা করুন…');
+    }
+    publishingIds.add(itemId);
+    try {
+      const cfg = getStudioConfig();
+      const ig = getIntegrations() || {};
+      const fbCfg = ig?.omnichannel?.messenger || {};
+      const igCfg = ig?.omnichannel?.instagram || {};
+      const pageToken = String(fbCfg.pageAccessToken || '').trim();
+      const pageId = String(fbCfg.pageId || '').trim() || 'me';
+      const igToken = String(igCfg.accessToken || pageToken).trim();
+      const igAccountId = String(igCfg.igAccountId || '').trim();
 
-    const store = loadStudioStore();
-    const item = store.items.find((x) => x.id === itemId);
-    if (!item) throw new Error('Queue item পাওয়া যায়নি');
+      const store = loadStudioStore();
+      const item = store.items.find((x) => x.id === itemId);
+      if (!item) throw new Error('Queue item পাওয়া যায়নি');
+      if (item.status === 'published' && (item.fbPostId || item.igMediaId)) {
+        return { ok: true, item, alreadyPublished: true, errors: [] };
+      }
 
     const brand = resolveStoreBrand();
     const domain = brand.domain || 'metrroma.com';
@@ -1112,6 +1121,9 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     }
     saveStudioStore(store);
     return { ok, item, errors };
+    } finally {
+      publishingIds.delete(itemId);
+    }
   }
 
   // Background Dhaka-Time Smart Auto-Scheduler (every 60s)
