@@ -767,24 +767,48 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
   if (!rawText && !isImage && !isAudio) return;
 
   const intent = classifyCustomerReply(rawText);
+  const waAiCfg = getWaAiConfig();
+  const isExplicitDraftReply = /^[12]$/.test(String(rawText || '').trim()) || Boolean(intent);
 
-  // 1. Check Conversational Auto-Order Flow (New WhatsApp orders + double-confirmation slips)
-  try {
-    const handledByOrderBot = await handleWhatsAppAutoOrderFlow({
-      sock,
-      m,
-      rawText,
-      remoteJid,
-      senderPhone: phone,
-      intent,
-      simulateHumanTypingAndSend,
-    });
-    if (handledByOrderBot) return;
-  } catch (err) {
-    console.error('[WhatsApp Auto-Order Bot Error]:', err?.message || err);
+  // 1. Active double-confirmation / explicit order-bot draft handling (only when customer is replying to an active draft or night-confirmation 1/2!)
+  if (isExplicitDraftReply || !waAiCfg.enabled) {
+    try {
+      const handledByOrderBot = await handleWhatsAppAutoOrderFlow({
+        sock,
+        m,
+        rawText,
+        remoteJid,
+        senderPhone: phone,
+        intent,
+        simulateHumanTypingAndSend,
+      });
+      if (handledByOrderBot) return;
+    } catch (err) {
+      console.error('[WhatsApp Auto-Order Bot Error]:', err?.message || err);
+    }
   }
 
-  // 2. Check Vision AI & Product Inquiries (Photos, Screenshots, "এই প্রোডাক্ট আছে কি?", etc.)
+  // 2. PRIMARY: Unified Smart Saika WhatsApp AI Agent (Handles Greetings, Product Inquiries, Multi-Photo, Vision Photos, Voice Notes, Combo Orders, Live FraudCheck Auto-Approve, Order Updates, Tracking, 2.2s Smart Batching!)
+  if (waAiCfg.enabled && (!intent || isAudio || isImage)) {
+    try {
+      const handledBySmartAi = await handleSmartWhatsAppAI({
+        sock,
+        m,
+        rawText,
+        remoteJid,
+        senderPhone: phone,
+        pushName: m.pushName || '',
+        isAudio,
+        isImage,
+        simulateHumanTypingAndSend,
+      });
+      if (handledBySmartAi) return;
+    } catch (err) {
+      console.error('[Smart WA AI Bot Error]:', err?.message || err);
+    }
+  }
+
+  // 3. Fallback: Vision AI & Guided Inquiry Bot (runs ONLY if Smart AI is disabled or returned false!)
   try {
     const handledByVisionOrInquiry = await handleWhatsAppVisionOrInquiryFlow({
       sock,
@@ -797,25 +821,6 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
     if (handledByVisionOrInquiry) return;
   } catch (err) {
     console.error('[WhatsApp Vision/Inquiry Bot Error]:', err?.message || err);
-  }
-
-  // 3. Smart Gemini AI Sales & Support Agent (FAQ, Order Tracking, Chat-to-Order, Voice Notes, Escalation)
-  if (!intent || isAudio) {
-    try {
-      const handledBySmartAi = await handleSmartWhatsAppAI({
-        sock,
-        m,
-        rawText,
-        remoteJid,
-        senderPhone: phone,
-        pushName: m.pushName || '',
-        isAudio,
-        simulateHumanTypingAndSend,
-      });
-      if (handledBySmartAi) return;
-    } catch (err) {
-      console.error('[Smart WA AI Bot Error]:', err?.message || err);
-    }
   }
 
   if (!intent) return; // Do not auto-respond to free-form chat to avoid interfering with manual staff chats

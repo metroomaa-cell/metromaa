@@ -464,13 +464,27 @@ async function sendWaProductPhotos(sock, remoteJid, imageSources = []) {
   return sent;
 }
 
+function getImageMeta(m) {
+  const msg = m?.message?.ephemeralMessage?.message || m?.message?.viewOnceMessage?.message || m?.message?.viewOnceMessageV2?.message || m?.message;
+  return msg?.imageMessage || msg?.documentWithCaptionMessage?.message?.documentMessage || null;
+}
+
 function mergeWaPayloads(prev, next) {
-  if (!prev) return { ...next };
+  if (!prev) {
+    return {
+      ...next,
+      imageMessages: next.isImage && next.m ? [next.m] : [],
+    };
+  }
   const mergedText = [String(prev.rawText || '').trim(), String(next.rawText || '').trim()].filter(Boolean).join('\n');
+  const prevImgs = Array.isArray(prev.imageMessages) ? prev.imageMessages : (prev.isImage && prev.m ? [prev.m] : []);
+  const nextImgs = next.isImage && next.m ? [...prevImgs, next.m].slice(-2) : prevImgs;
   return {
     ...next,
     rawText: mergedText,
     isAudio: Boolean(next.isAudio || prev.isAudio),
+    isImage: Boolean(next.isImage || prev.isImage || nextImgs.length > 0),
+    imageMessages: nextImgs,
     m: next.isAudio ? next.m : (prev.isAudio ? prev.m : next.m),
   };
 }
@@ -483,6 +497,7 @@ export async function handleSmartWhatsAppAI({
   senderPhone,
   pushName = '',
   isAudio = false,
+  isImage = false,
   simulateHumanTypingAndSend,
   skipDebounce = false,
 }) {
@@ -519,12 +534,23 @@ export async function handleSmartWhatsAppAI({
   if (!chatKey) return false;
 
   const trimmedText = String(rawText || '').trim();
-  if (!trimmedText && !isAudio) return false;
+  if (!trimmedText && !isAudio && !isImage) return false;
 
   // Ignore simple single-digit confirmation codes (1/2) handled by order confirmation bot
-  if (/^[12]$/.test(trimmedText)) return false;
+  if (/^[12]$/.test(trimmedText) && !isImage && !isAudio) return false;
 
-  const incomingPayload = { sock, m, rawText: trimmedText, remoteJid, senderPhone, pushName, isAudio, simulateHumanTypingAndSend };
+  const incomingPayload = {
+    sock,
+    m,
+    rawText: trimmedText,
+    remoteJid,
+    senderPhone,
+    pushName,
+    isAudio,
+    isImage,
+    imageMessages: isImage && m ? [m] : [],
+    simulateHumanTypingAndSend,
+  };
 
   // NON-DROPPING MERGE QUEUE: If AI is already thinking for this chat, merge follow-up message instead of dropping it!
   if (inFlightChats.has(chatKey)) {
@@ -581,15 +607,16 @@ async function executeWhatsAppAiLoop(chatKey, initialPayload, apiKey, aiConfig) 
 }
 
 async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
-  const { sock, m, rawText: trimmedText, remoteJid, senderPhone, pushName = '', isAudio = false, simulateHumanTypingAndSend } = payload;
+  const { sock, m, rawText: trimmedText, remoteJid, senderPhone, pushName = '', isAudio = false, isImage = false, imageMessages = [], simulateHumanTypingAndSend } = payload;
   try {
     let audioPart = null;
+    const imageParts = [];
     let effectiveUserText = trimmedText;
 
     if (isAudio) {
       const audioMeta = getAudioMeta(m);
       try {
-        const buffer = await downloadMediaMessage(m, 'buffer', {}, { logger: undefined, reuploadRequest: sock.updateMediaMessage });
+        const buffer = await downloadMediaMessage(m, 'buffer', {}, { logger: undefined, reuploadRequest: sock?.updateMediaMessage });
         if (buffer && buffer.length > 0 && buffer.length < 10 * 1024 * 1024) {
           audioPart = {
             inlineData: {
@@ -602,8 +629,30 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
       } catch (dlErr) {
         console.warn('[Smart WA AI] Voice note download failed:', dlErr?.message || dlErr);
       }
-      if (!audioPart && !trimmedText) return false;
     }
+
+    const imgMsgsToLoad = Array.isArray(imageMessages) && imageMessages.length > 0 ? imageMessages : (isImage && m ? [m] : []);
+    for (const imgM of imgMsgsToLoad.slice(0, 2)) {
+      try {
+        const imgMeta = getImageMeta(imgM);
+        const buf = await downloadMediaMessage(imgM, 'buffer', {}, { logger: undefined, reuploadRequest: sock?.updateMediaMessage });
+        if (buf && buf.length > 0 && buf.length < 6 * 1024 * 1024) {
+          const rawMime = String(imgMeta?.mimetype || 'image/jpeg').split(';')[0].trim();
+          imageParts.push({
+            inlineData: {
+              mimeType: rawMime.startsWith('image/') ? (rawMime === 'image/jpg' ? 'image/jpeg' : rawMime) : 'image/jpeg',
+              data: buf.toString('base64'),
+            },
+          });
+        }
+      } catch (imgDlErr) {
+        console.warn('[Smart WA AI] Image download failed:', imgDlErr?.message || imgDlErr);
+      }
+    }
+    if (imageParts.length > 0 && !effectiveUserText) {
+      effectiveUserText = 'কাস্টমার একটি ছবি পাঠিয়েছেন। ছবিটি ভালো করে দেখে আমাদের ক্যাটালগে এই নির্দিষ্ট প্রোডাক্টটি আছে কি না এবং থাকলে দাম বাংলায় জানান। না থাকলে বিনয়ের সাথে বাংলায় বলুন এটি আমাদের কাছে নেই।';
+    }
+    if (!audioPart && imageParts.length === 0 && !trimmedText) return false;
 
     const settings = getSettings();
     const brand = resolveStoreBrand();
@@ -643,8 +692,9 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
     });
     const rankedCatalog = [...rememberedProds, ...rankedRaw.filter((p) => !rememberedIdSet.has(String(p.id)))];
 
+    const hasMedia = Boolean(audioPart || imageParts.length > 0);
     const catalog = rankedCatalog
-      .slice(0, isAudio ? 35 : 65)
+      .slice(0, hasMedia ? 35 : 65)
       .map((p) => {
         const kb = productKbMap[String(p.id || '')] || productKbMap[String(p.slug || '')] || null;
         return {
@@ -740,7 +790,9 @@ CAPABILITIES & RULES:
 4. CHAT-TO-ORDER, MULTI-PRODUCT COMBOS & ORDER MODIFICATION (${aiConfig.chatToOrderEnabled ? 'ENABLED' : 'DISABLED'}):
    - NEW SINGLE OR COMBO ORDER: When the customer wants to order 1 OR MORE products (e.g. "২টাই অর্ডার করবো" / combo) AND you have Name + Phone (WhatsApp number or 11-digit BD number) + Full Delivery Address, set intent="create_order" and fill "orderDraft.items": [{"productId":"...","productName":"...","variationName":"","quantity":1}, ...]. In "replyText", write ONLY "ধন্যবাদ! আপনার অর্ডারটি প্রসেস করছি..." — NEVER claim "অর্ডার কনফার্ম/এপ্রুভ হয়েছে" yourself!
    - ADD ITEM TO EXISTING UNSHIPPED ORDER: If customer ALREADY has a recent unshipped order (${recentModifiableOrder ? `#${recentModifiableOrder.id}` : 'pending/confirmed'}) and wants to add another product ("আমিতো ২টাই চেয়েছিলাম", "আরেকটা যোগ করো"), set intent="update_order" and fill "updateExistingOrder": {"orderId":"${recentModifiableOrder ? recentModifiableOrder.id : ''}","addItems":[{"productId":"...","productName":"...","quantity":1}]} instead of creating a duplicate order!
-5. VOICE NOTES: If an audio message is attached, transcribe what the customer said in "transcript" and reply directly to what they asked in the audio.
+5. VOICE NOTES & PRODUCT PHOTOS (STRICT HONESTY & BENGALI):
+   - ${imageParts.length > 0 ? 'A customer photo IS attached to THIS message! Inspect the product/packaging carefully. If the exact product IS in LIVE PRODUCT CATALOG above, quote its exact price in warm Bengali. If it is NOT in LIVE PRODUCT CATALOG, politely tell the customer in natural Bengali that this product is currently not available in our catalog, set "photoProductNotAvailable": true, and ALWAYS leave "sendProductImageIds": [] (NEVER attach an unrelated product photo!). NEVER reply in English unless the customer explicitly wrote an English sentence!' : 'NO photo is attached to THIS message — NEVER pretend you saw a photo in this turn!'}
+   - If an audio message is attached, transcribe what the customer said in "transcript" and reply directly to what they asked in the audio.
 6. UNKNOWN / COMPLAINT / REFUND / CUSTOM REQUESTS: If NOT 100% sure (wholesale, custom discount, damaged parcel, urgent courier issue), DO NOT guess — set confidence="unknown", intent="escalate", brief "escalateReason", and ONE polite holding message in "replyText".
 
 Return STRICT JSON ONLY:
@@ -749,6 +801,7 @@ Return STRICT JSON ONLY:
   "intent": "faq" | "product_info" | "order_track" | "collect_order_info" | "create_order" | "update_order" | "approve_order" | "escalate",
   "transcript": "",
   "replyText": "",
+  "photoProductNotAvailable": false,
   "sendProductImageIds": [],
   "approvePendingOrderId": "",
   "updateExistingOrder": null,
@@ -758,11 +811,12 @@ Return STRICT JSON ONLY:
 
     const parts = [];
     if (audioPart) parts.push(audioPart);
+    for (const ip of imageParts) parts.push(ip);
     parts.push({
       text: `Customer Name: ${pushName || 'Unknown'}\nCustomer Phone: ${senderClean || senderPhone || 'Unknown'}\nMessage: ${effectiveUserText}`,
     });
 
-    const aiRes = await callGeminiSmartAgent({ apiKey, systemPrompt, parts, hasMedia: Boolean(audioPart) });
+    const aiRes = await callGeminiSmartAgent({ apiKey, systemPrompt, parts, hasMedia });
     const userDisplayText = aiRes.transcript ? `[Voice: ${aiRes.transcript}]` : effectiveUserText;
 
     // STALE REPLY GUARD: If customer sent a newer message while AI was thinking (and we haven't created/updated/approved an order), merge & re-run instead of sending an outdated reply!
@@ -1219,24 +1273,29 @@ Return STRICT JSON ONLY:
     }
 
     // Resolve requested product photos (up to 3) & track discussed products in memory!
-    const rawImgIds = Array.isArray(aiRes.sendProductImageIds) ? aiRes.sendProductImageIds : [];
+    // NEVER send unrelated product photo/link if customer sent a photo of an unavailable product!
+    const waReplyUnavailable = /(?:আমাদের\s*(?:কাছে|ক্যাটালগে|স্টকে)\s*(?:বর্তমানে\s*)?(?:নেই|নাই|পাওয়া\s*যাচ্ছে\s*না|স্টক\s*নেই)|not\s+available|unavailable|currently\s+out\s+of\s+stock)/i.test(replyText);
+    const waPhotoNotAvail = imageParts.length > 0 && (Boolean(aiRes.photoProductNotAvailable) || waReplyUnavailable);
+    const rawImgIds = waPhotoNotAvail ? [] : (Array.isArray(aiRes.sendProductImageIds) ? aiRes.sendProductImageIds : []);
     const explicitPhotoAsk = /ছবি|pic|photo|image|পিক|ফটো|দেখি|দেখান/i.test(trimmedText);
     const asksMultiplePhotos = explicitPhotoAsk && /(?:২\s*টা|দুইটা|দুটি|দুটো|দুটির|২\s*টার|সবগুলো|কম্বো|কম্ভো|both|all|2\s*pic|two)/i.test(trimmedText);
     const selectedImgProds = [];
-    for (const rid of rawImgIds.slice(0, 3)) {
-      const fp = findCatalogProd(rid, rid);
-      if (fp && !selectedImgProds.some((x) => String(x.id) === String(fp.id))) {
-        selectedImgProds.push(fp);
-        rememberWaProd(fp);
+    if (!waPhotoNotAvail) {
+      for (const rid of rawImgIds.slice(0, 3)) {
+        const fp = findCatalogProd(rid, rid);
+        if (fp && !selectedImgProds.some((x) => String(x.id) === String(fp.id))) {
+          selectedImgProds.push(fp);
+          rememberWaProd(fp);
+        }
       }
-    }
-    const replyLow = replyText.toLowerCase();
-    for (const p of rankedCatalog.slice(0, 15)) {
-      const pn = String(p.name || '').toLowerCase();
-      if (pn.length >= 6 && replyLow.includes(pn.slice(0, Math.min(pn.length, 24)))) {
-        rememberWaProd(p);
-        if (asksMultiplePhotos && selectedImgProds.length < 2 && !selectedImgProds.some((x) => String(x.id) === String(p.id))) {
-          selectedImgProds.push(p);
+      const replyLow = replyText.toLowerCase();
+      for (const p of rankedCatalog.slice(0, 15)) {
+        const pn = String(p.name || '').toLowerCase();
+        if (pn.length >= 6 && replyLow.includes(pn.slice(0, Math.min(pn.length, 24)))) {
+          rememberWaProd(p);
+          if (asksMultiplePhotos && selectedImgProds.length < 2 && !selectedImgProds.some((x) => String(x.id) === String(p.id))) {
+            selectedImgProds.push(p);
+          }
         }
       }
     }

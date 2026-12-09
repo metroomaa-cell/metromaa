@@ -53,11 +53,11 @@ function getProductImage(product) {
 
 function getProductStockText(product) {
   const rawStock = product?.stock ?? product?.quantity;
-  if (/out of stock|sold out|স্টক নেই|শেষ/i.test(String(rawStock || ''))) return 'Currently marked out of stock';
+  if (/out of stock|sold out|স্টক নেই|শেষ/i.test(String(rawStock || ''))) return 'বর্তমানে স্টক শেষ';
   const stock = rawStock === '' || rawStock == null ? null : Number(rawStock);
-  if (product?.soldOut === true || (Number.isFinite(stock) && stock <= 0)) return 'Currently marked out of stock';
-  if (Number.isFinite(stock) && stock > 0) return 'In stock';
-  return 'Stock needs confirmation';
+  if (product?.soldOut === true || (Number.isFinite(stock) && stock <= 0)) return 'বর্তমানে স্টক শেষ';
+  if (Number.isFinite(stock) && stock > 0) return 'স্টকে আছে';
+  return 'স্টকে আছে (কনফার্মেশন সাপেক্ষে)';
 }
 
 function formatProductReply(product, { storeName, delInside, delOutside, lead = '' }) {
@@ -65,15 +65,15 @@ function formatProductReply(product, { storeName, delInside, delOutside, lead = 
     .replace(/<[^>]*>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 650);
+    .slice(0, 400);
   const variations = Array.isArray(product?.variations) ? product.variations : [];
   const optionText = variations.length
-    ? `\nOptions: ${variations.map((v) => `${v.name || v.label || v.title || 'Option'}${v.price != null && Number.isFinite(Number(v.price)) && Number(v.price) > 0 ? ` — ৳${Number(v.price)}` : ''}${v.soldOut === true || Number(v.stock) === 0 ? ' (out of stock)' : ''}`).join(', ')}`
+    ? `\nঅপশনসমূহ: ${variations.map((v) => `${v.name || v.label || v.title || 'Option'}${v.price != null && Number.isFinite(Number(v.price)) && Number(v.price) > 0 ? ` — ৳${Number(v.price)}` : ''}${v.soldOut === true || Number(v.stock) === 0 ? ' (স্টক শেষ)' : ''}`).join(', ')}`
     : '';
   const storeDomain = resolveStoreBrand().domain || 'secrate.shop';
   const link = `https://${storeDomain}/product/${product?.slug || product?.id}`;
-  const priceText = product?.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0 ? `৳${Number(product.price)}` : 'Price needs confirmation';
-  return `${lead ? `${lead}\n` : ''}${product.name}\nPrice: ${priceText}\nAvailability: ${getProductStockText(product)}${optionText}${description ? `\nDetails: ${description}` : ''}\nDelivery: Inside Dhaka ৳${delInside}; outside Dhaka ৳${delOutside}\nProduct page: ${link}\n\nWould you like help with this item?\n— ${storeName}`;
+  const priceText = product?.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0 ? `৳${Number(product.salePrice || product.price)}` : 'দাম জানতে ইনবক্স করুন';
+  return `${lead ? `${lead}\n` : ''}🛍️ ${product.name}\n💰 দাম: ${priceText}\n📦 স্টক: ${getProductStockText(product)}${optionText}${description ? `\n📝 বিবরণ: ${description}` : ''}\n🚚 ডেলিভারি: ঢাকার ভেতরে ৳${delInside}, ঢাকার বাইরে ৳${delOutside} (ক্যাশ অন ডেলিভারি)\n🔗 ${link}\n\nঅর্ডার করতে আপনার নাম, ফোন নম্বর ও সম্পূর্ণ ঠিকানা লিখে পাঠিয়ে দিন!\n— ${storeName}`;
 }
 
 function getCatalogForAudience(catalog, audience) {
@@ -525,9 +525,10 @@ export async function handleWhatsAppVisionOrInquiryFlow({
 
   const waSettings = getWhatsAppSettings();
   const st = getSettings();
-  const storeName = st.storeName || 'SECRATE';
-  const delInside = Number(st.deliveryInside ?? 60);
-  const delOutside = Number(st.deliveryOutside ?? 120);
+  const brand = resolveStoreBrand();
+  const storeName = st.storeName || brand.name || 'Store';
+  const delInside = Number(st.deliveryInside ?? st.deliveryInsideDhaka ?? 80);
+  const delOutside = Number(st.deliveryOutside ?? st.deliveryOutsideDhaka ?? 130);
   const catalog = getActiveVisionCatalog();
 
   const isTracking = isOrderDeliveryTrackingText(rawText);
@@ -646,7 +647,7 @@ export async function handleWhatsAppVisionOrInquiryFlow({
             caption: rawText || '',
           });
 
-          const matchMsg = formatProductReply(product, { storeName, delInside, delOutside, lead: `Possible catalog match: ${product.name}. Please confirm the product and option before ordering.` });
+          const matchMsg = formatProductReply(product, { storeName, delInside, delOutside, lead: `✅ ছবিটির সাথে মিলে যাওয়া পণ্য: ${product.name}` });
           await simulateHumanTypingAndSend(remoteJid, matchMsg, senderPhone, null, 'wa_vision_matched', getProductImage(product));
           return true;
         }
@@ -663,7 +664,7 @@ export async function handleWhatsAppVisionOrInquiryFlow({
           caption: rawText || '',
         });
 
-        const notFoundMsg = `I couldn't find a confident exact match in the current catalog${detected}. This does not confirm that the product is unavailable. Please send the product name or a clearer image so I can check again.\n— ${storeName}`;
+        const notFoundMsg = `দুঃখিত! আপনার পাঠানো ছবির প্রোডাক্টটি${detected} বর্তমানে আমাদের ${storeName} ক্যাটালগে নেই। আপনি চাইলে অন্য কোনো প্রোডাক্টের নাম লিখতে পারেন, আমি দাম ও বিস্তারিত জানিয়ে দিচ্ছি!`;
 
         await simulateHumanTypingAndSend(remoteJid, notFoundMsg, senderPhone, null, 'wa_vision_not_found');
         return true;
@@ -671,7 +672,7 @@ export async function handleWhatsAppVisionOrInquiryFlow({
 
       // If image was blurry or unclear
       if (visionResult && visionResult.reason === 'unclear_image') {
-        const unclearMsg = `I couldn't identify the product clearly from this image. Please send a sharper photo or type the product name; I won't guess the variant or stock.\n— ${storeName}`;
+        const unclearMsg = `দুঃখিত, ছবিটি একটু অস্পষ্ট হওয়ায় প্রোডাক্টটির নাম ঠিকমতো পড়া যাচ্ছে না। অনুগ্রহ করে আরও পরিষ্কার ছবি অথবা প্রোডাক্টটির নাম লিখে পাঠালে আমি চেক করে জানিয়ে দিচ্ছি!`;
 
         await simulateHumanTypingAndSend(remoteJid, unclearMsg, senderPhone, null, 'wa_vision_unclear');
         return true;
@@ -692,14 +693,14 @@ export async function handleWhatsAppVisionOrInquiryFlow({
           caption: rawText || '',
         });
 
-        const capMsg = formatProductReply(product, { storeName, delInside, delOutside, lead: 'Possible catalog match from the image caption. Please confirm this is the item you mean.' });
+        const capMsg = formatProductReply(product, { storeName, delInside, delOutside });
         await simulateHumanTypingAndSend(remoteJid, capMsg, senderPhone, null, 'wa_caption_matched', getProductImage(product));
         return true;
       }
     }
 
-    // Default polite photo acknowledgment when Vision Key is pending
-    const photoReceivedMsg = `I received the product image, but couldn't verify an exact catalog match automatically. Send the product name or a clearer photo and I can check again.\n— ${storeName}`;
+    // Default polite photo acknowledgment in Bengali
+    const photoReceivedMsg = `আপনার ছবিটি পেয়েছি! প্রোডাক্টটির নাম লিখে পাঠালে আমি সাথে সাথে স্টক ও দাম চেক করে জানিয়ে দিচ্ছি।`;
 
     await simulateHumanTypingAndSend(remoteJid, photoReceivedMsg, senderPhone, null, 'wa_photo_ack');
     return true;
