@@ -1062,11 +1062,10 @@ or when adding missing item(s) to an existing unshipped order:
           const replyLow = replyText.toLowerCase();
           for (const p of rankedProducts.slice(0, 15)) {
             const pn = String(p.name || '').toLowerCase();
-            const firstTwoWords = pn.split(/\s+/).filter((w) => w.length >= 3).slice(0, 2).join(' ');
-            if ((pn.length >= 6 && replyLow.includes(pn.slice(0, Math.min(pn.length, 20)))) || (firstTwoWords.length >= 8 && replyLow.includes(firstTwoWords))) {
+            if (pn.length >= 6 && replyLow.includes(pn.slice(0, Math.min(pn.length, 24)))) {
               rememberProduct(p);
-              // If customer asked for multiple photos ("২ টার ছবি") and Gemini only returned 1 ID, include the other mentioned product too!
-              if (asksMultiplePhotos && selectedImgProds.length < 3) {
+              // Only auto-supplement when customer asked for multiple photos ("২ টার ছবি") and model returned < 2 IDs!
+              if (asksMultiplePhotos && selectedImgProds.length < 2) {
                 pushImgProd(p);
               }
             }
