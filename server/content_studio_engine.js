@@ -494,6 +494,53 @@ export function registerContentStudioRoutes(app, deps) {
     return { fileName, relativeUrl: `/uploads/${fileName}`, fullPath };
   }
 
+  function extractInteractionText(interaction) {
+    if (interaction?.output_text) return String(interaction.output_text).trim();
+    const parts = [];
+    for (const step of (interaction?.steps || [])) {
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        for (const c of step.content) {
+          if (c?.type === 'text' && c?.text) parts.push(String(c.text));
+        }
+      }
+    }
+    for (const o of (interaction?.outputs || [])) {
+      if (o?.type === 'text' && o?.text) parts.push(String(o.text));
+    }
+    return parts.join('\n').trim();
+  }
+
+  async function extractInteractionMedia(interaction, mediaKind /* 'image' | 'video' */) {
+    const direct = mediaKind === 'video' ? interaction?.output_video : interaction?.output_image;
+    if (direct?.data) {
+      return { base64: direct.data, mimeType: direct.mime_type || (mediaKind === 'video' ? 'video/mp4' : 'image/png') };
+    }
+    const candidates = [];
+    for (const step of (interaction?.steps || [])) {
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        for (const c of step.content) {
+          if (c?.type === mediaKind) candidates.push(c);
+        }
+      }
+    }
+    for (const o of (interaction?.outputs || [])) {
+      if (o?.type === mediaKind) candidates.push(o);
+    }
+    for (const item of candidates) {
+      if (item?.data) {
+        return { base64: item.data, mimeType: item.mime_type || (mediaKind === 'video' ? 'video/mp4' : 'image/png') };
+      }
+      if (item?.uri && /^https?:\/\//i.test(item.uri)) {
+        const r = await fetch(item.uri);
+        if (r.ok) {
+          const buf = Buffer.from(await r.arrayBuffer());
+          return { base64: buf.toString('base64'), mimeType: item.mime_type || r.headers.get('content-type') || (mediaKind === 'video' ? 'video/mp4' : 'image/png') };
+        }
+      }
+    }
+    return null;
+  }
+
   async function generateBengaliCaption({ apiKey, storeName, domain, delIn, delOut, type, product, comboProducts = [], comboOfferNote = '', angle, reviewObj, screenshotRef, toneStyle = '' }) {
     const price = Number(product?.salePrice || product?.price || 0);
     const kb = product && typeof getCachedProductKnowledge === 'function' ? getCachedProductKnowledge(product) : null;
@@ -573,13 +620,13 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       try {
         const ai = new GoogleGenAI({ apiKey });
         const input = screenshotRef
-          ? [{ type: 'image', data: screenshotRef.base64, mime_type: screenshotRef.mimeType }, { type: 'text', text: prompt }]
+          ? [{ type: 'user_input', content: [{ type: 'image', data: screenshotRef.base64, mime_type: screenshotRef.mimeType }, { type: 'text', text: prompt }] }]
           : prompt;
         const interaction = await ai.interactions.create({
           model: 'gemini-3.5-flash-lite',
           input,
         });
-        const txt = String(interaction?.output_text || '').trim();
+        const txt = extractInteractionText(interaction);
         if (txt) return txt;
       } catch (err) {
         console.warn('[ContentStudio Caption Fallback]:', err?.message || err);
@@ -607,14 +654,15 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
 
     if (type === 'video') {
       const modelUsed = cfg.videoModel || 'gemini-omni-1.2-flash';
+      const aiBeta = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
       const vPrompt = `${angle.prompt} Feature product "${fullProduct.name}" cleanly in a vertical 9:16 or 4:5 social commercial frame.`;
       const vInput = refImgs[0]
         ? [{ type: 'image', data: refImgs[0].base64, mime_type: refImgs[0].mimeType }, { type: 'text', text: vPrompt }]
         : vPrompt;
-      const interaction = await ai.interactions.create({ model: modelUsed, input: vInput });
-      const videoB64 = interaction?.output_video?.data;
-      if (!videoB64) throw new Error('Video model returned empty output_video');
-      const saved = saveGeneratedMediaBuffer(Buffer.from(videoB64, 'base64'), 'mp4');
+      const interaction = await aiBeta.interactions.create({ model: modelUsed, input: vInput });
+      const media = await extractInteractionMedia(interaction, 'video');
+      if (!media?.base64) throw new Error('Video model returned empty output_video');
+      const saved = saveGeneratedMediaBuffer(Buffer.from(media.base64, 'base64'), 'mp4');
       return { mediaUrl: saved.relativeUrl, mediaType: 'video', modelUsed };
     }
 
@@ -629,20 +677,20 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       imgPrompt = `${angle.visualDirective} Product: "${fullProduct.name}" for brand "${storeName}". 100% market-friendly, crisp, commercial e-commerce poster ready for Facebook & Instagram.${brandHint}${priceHint} Do NOT add garbled random text; let the authentic product shine cleanly!`;
     }
 
-    const inputParts = [
+    const contentParts = [
       ...refImgs.map((r) => ({ type: 'image', data: r.base64, mime_type: r.mimeType })),
       { type: 'text', text: imgPrompt },
     ];
     const interaction = await ai.interactions.create({
       model: modelUsed,
-      input: inputParts,
-      response_format: { type: 'image', aspect_ratio: cfg.aspectRatio || '4:5', image_size: '1K' },
+      input: [{ type: 'user_input', content: contentParts }],
+      response_format: { type: 'image', aspect_ratio: cfg.aspectRatio || '4:5', image_size: '1K', delivery: 'inline' },
     });
-    const imgB64 = interaction?.output_image?.data;
-    if (!imgB64) throw new Error('Image model returned empty output_image');
-    const mime = String(interaction?.output_image?.mime_type || 'image/png');
+    const media = await extractInteractionMedia(interaction, 'image');
+    if (!media?.base64) throw new Error('Image model returned empty output_image');
+    const mime = String(media.mimeType || 'image/png');
     const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : 'png';
-    const saved = saveGeneratedMediaBuffer(Buffer.from(imgB64, 'base64'), ext);
+    const saved = saveGeneratedMediaBuffer(Buffer.from(media.base64, 'base64'), ext);
     return { mediaUrl: saved.relativeUrl, mediaType: 'image', modelUsed };
   }
 
@@ -742,12 +790,16 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
         refImgs,
       });
     } catch (genErr) {
-      const msg = String(genErr?.message || genErr);
-      if (/429|quota|RESOURCE_EXHAUSTED|rate.?limit/i.test(msg)) {
+      const rawMsg = String(genErr?.message || genErr);
+      const isFreeTierZero = /limit:\s*0.*Free Tier/i.test(rawMsg);
+      const friendlyMsg = isFreeTierZero
+        ? `⚠️ আপনার Gemini API Key-টি Free Tier-এ আছে (Google Free Tier-এ AI Image/Video লিমিট 0)। Google AI Studio (aistudio.google.com) থেকে Billing/Paid Tier চালু করা একটি API Key Content Studio-র Settings-এ দিলে প্রো পোস্টার ও AI ভিডিও চালু হবে।`
+        : rawMsg;
+      if (/429|quota|RESOURCE_EXHAUSTED|rate.?limit/i.test(rawMsg)) {
         const igNow = getIntegrations() || {};
         saveIntegrations({
           ...igNow,
-          contentStudio: { ...(igNow.contentStudio || {}), enabled: false, lastQuotaError: msg.slice(0, 220), lastQuotaErrorAt: new Date().toISOString() },
+          contentStudio: { ...(igNow.contentStudio || {}), enabled: false, lastQuotaError: friendlyMsg.slice(0, 260), lastQuotaErrorAt: new Date().toISOString() },
         });
         try {
           addStaffNotification({
@@ -755,11 +807,13 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
             toUsername: 'all',
             fromUsername: 'content-studio',
             fromName: 'AI Content Studio',
-            message: `⚠️ Gemini API কোটা লিমিটের কারণে Content Studio অটো-পজ হয়েছে (Auto-Reply নিরাপদ আছে)।`,
+            message: isFreeTierZero
+              ? `⚠️ Content Studio-র Gemini API Key-টি Free Tier (Image/Video লিমিট 0)। Paid Tier Key দিন।`
+              : `⚠️ Gemini API কোটা লিমিটের কারণে Content Studio অটো-পজ হয়েছে (Auto-Reply নিরাপদ আছে)।`,
           });
         } catch (_) {}
       }
-      throw genErr;
+      throw new Error(friendlyMsg);
     }
 
     const caption = await generateBengaliCaption({
