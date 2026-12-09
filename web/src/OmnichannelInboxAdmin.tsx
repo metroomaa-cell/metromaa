@@ -3,7 +3,7 @@ import { WhatsAppIcon } from './icons';
 import { useStoreLanguage } from './language';
 import { CommentAutomationPanel } from './CommentAutomationPanel';
 
-type OmniChannel = 'whatsapp' | 'messenger' | 'instagram' | 'telegram' | 'web_chat';
+type OmniChannel = 'whatsapp' | 'messenger' | 'instagram' | 'telegram' | 'tiktok' | 'web_chat';
 
 interface OmniThreadSummary {
   id: string;
@@ -62,6 +62,7 @@ const CHANNEL_META: Record<OmniChannel, { label: string; color: string; bg: stri
   messenger: { label: 'Messenger', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.15)', border: 'rgba(96, 165, 250, 0.38)' },
   instagram: { label: 'Instagram', color: '#f472b6', bg: 'rgba(236, 72, 153, 0.15)', border: 'rgba(244, 114, 182, 0.38)' },
   telegram: { label: 'Telegram', color: '#29A8EB', bg: 'rgba(41, 168, 235, 0.15)', border: 'rgba(56, 189, 248, 0.38)' },
+  tiktok: { label: 'TikTok', color: '#2dd4bf', bg: 'rgba(0, 242, 234, 0.14)', border: 'rgba(45, 212, 191, 0.42)' },
   web_chat: { label: 'Web Chat', color: '#f6dc93', bg: 'rgba(212, 175, 55, 0.14)', border: 'rgba(232, 197, 104, 0.38)' },
 };
 
@@ -130,6 +131,16 @@ function ChannelLogo({ channel, size = 16 }: { channel: OmniChannel; size?: numb
       </svg>
     );
   }
+  if (channel === 'tiktok') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>
+        <rect x="2" y="2" width="20" height="20" rx="6" fill="#09090b" stroke="rgba(45,212,191,0.45)" strokeWidth="1.2" />
+        <path d="M15.8 6.5c.6 1.2 1.6 2 2.9 2.2v2.3c-1.1 0-2.1-.3-2.9-.9v4.6a4.4 4.4 0 1 1-3.8-4.35v2.4a2.05 2.05 0 1 0 1.45 1.96V5.5h2.35v1z" fill="#25F4EE" transform="translate(-0.5,-0.3)" />
+        <path d="M15.8 6.5c.6 1.2 1.6 2 2.9 2.2v2.3c-1.1 0-2.1-.3-2.9-.9v4.6a4.4 4.4 0 1 1-3.8-4.35v2.4a2.05 2.05 0 1 0 1.45 1.96V5.5h2.35v1z" fill="#FE2C55" transform="translate(0.5,0.3)" />
+        <path d="M15.8 6.5c.6 1.2 1.6 2 2.9 2.2v2.3c-1.1 0-2.1-.3-2.9-.9v4.6a4.4 4.4 0 1 1-3.8-4.35v2.4a2.05 2.05 0 1 0 1.45 1.96V5.5h2.35v1z" fill="#ffffff" />
+      </svg>
+    );
+  }
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>
       <defs>
@@ -159,7 +170,7 @@ export function OmnichannelInboxAdmin() {
   const L = useCallback((en: string, bn: string) => (isEn ? en : bn), [isEn]);
 
   const [threads, setThreads] = useState<OmniThreadSummary[]>([]);
-  const [counts, setCounts] = useState<Record<string, number>>({ all: 0, whatsapp: 0, messenger: 0, instagram: 0, telegram: 0, web_chat: 0, unread: 0 });
+  const [counts, setCounts] = useState<Record<string, number>>({ all: 0, whatsapp: 0, messenger: 0, instagram: 0, telegram: 0, tiktok: 0, web_chat: 0, unread: 0 });
   const [channelFilter, setChannelFilter] = useState<'all' | OmniChannel>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'unread' | 'ai' | 'staff'>('all');
   const [searchQ, setSearchQ] = useState('');
@@ -197,14 +208,14 @@ export function OmnichannelInboxAdmin() {
 
   // Config & Modals
   const [config, setConfig] = useState<any>(null);
-  const [webhooks, setWebhooks] = useState<{ metaUrl: string; telegramUrl: string; verifyToken: string } | null>(null);
+  const [webhooks, setWebhooks] = useState<{ metaUrl: string; telegramUrl: string; tiktokUrl?: string; verifyToken: string } | null>(null);
   const [channelHealth, setChannelHealth] = useState<any>({});
   const [showSetupModal, setShowSetupModal] = useState(false);
-  const [setupTab, setSetupTab] = useState<'telegram' | 'meta' | 'ai' | 'comments'>('telegram');
+  const [setupTab, setSetupTab] = useState<'telegram' | 'meta' | 'tiktok' | 'ai' | 'comments'>('telegram');
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupMsg, setSetupMsg] = useState('');
   const [showSimModal, setShowSimModal] = useState(false);
-  const [simChannel, setSimChannel] = useState<'messenger' | 'instagram' | 'telegram'>('messenger');
+  const [simChannel, setSimChannel] = useState<'messenger' | 'instagram' | 'telegram' | 'tiktok'>('messenger');
   const [simName, setSimName] = useState('');
   const [simText, setSimText] = useState('');
   const [simBusy, setSimBusy] = useState(false);
@@ -493,6 +504,30 @@ export function OmnichannelInboxAdmin() {
     }
   };
 
+  const handleTikTokTestConnect = async () => {
+    if (!config?.tiktok?.businessId || !config?.tiktok?.accessToken) {
+      setSetupMsg(L('Please enter TikTok Business Account ID and Business Access Token.', 'অনুগ্রহ করে TikTok Business ID ও Access Token দিন।'));
+      return;
+    }
+    setSetupBusy(true);
+    setSetupMsg('');
+    try {
+      const d = await omniFetch('/api/admin/omnichannel/tiktok/test', {
+        method: 'POST',
+        body: JSON.stringify(config.tiktok),
+      });
+      if (d.config) setConfig(d.config);
+      setSetupMsg(d.ok
+        ? `✅ TikTok Business DM Connected${d.username ? `: @${d.username}` : ''}!`
+        : `⚠️ TikTok API: ${d.error || 'Verification failed'}`);
+      loadConfig();
+    } catch (e: any) {
+      setSetupMsg(`Error: ${e.message}`);
+    } finally {
+      setSetupBusy(false);
+    }
+  };
+
   const handleSaveConfig = async () => {
     if (!config) return;
     setSetupBusy(true);
@@ -648,7 +683,7 @@ export function OmnichannelInboxAdmin() {
             </div>
             {/* Official Brand Logo Health Strip */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 6, flexWrap: 'wrap' }}>
-              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'web_chat'] as OmniChannel[]).map((ch) => {
+              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'tiktok', 'web_chat'] as OmniChannel[]).map((ch) => {
                 const h = channelHealth[ch];
                 const ok = Boolean(h?.connected);
                 return (
@@ -766,7 +801,7 @@ export function OmnichannelInboxAdmin() {
                 <span>{L('All', 'সব')}</span>
                 <span style={{ fontSize: 10, opacity: 0.85 }}>{counts.all || 0}</span>
               </button>
-              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'web_chat'] as OmniChannel[]).map((ch) => {
+              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'tiktok', 'web_chat'] as OmniChannel[]).map((ch) => {
                 const active = channelFilter === ch;
                 const meta = CHANNEL_META[ch];
                 return (
@@ -1436,7 +1471,7 @@ export function OmnichannelInboxAdmin() {
               <button type="button" onClick={() => setShowSetupModal(false)} style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff', width: 32, height: 32, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, marginBottom: 16 }}>
               <button
                 type="button"
                 onClick={() => { setSetupTab('telegram'); setSetupMsg(''); }}
@@ -1495,6 +1530,27 @@ export function OmnichannelInboxAdmin() {
                 }}
               >
                 {L('Saika AI & Staff', 'Saika AI ও স্টাফ')}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSetupTab('tiktok'); setSetupMsg(''); }}
+                style={{
+                  padding: '9px 6px',
+                  borderRadius: 10,
+                  border: setupTab === 'tiktok' ? '1px solid rgba(45,212,191,0.55)' : '1px solid rgba(255,255,255,0.08)',
+                  background: setupTab === 'tiktok' ? 'rgba(0,242,234,0.14)' : 'rgba(255,255,255,0.03)',
+                  color: setupTab === 'tiktok' ? '#5eead4' : '#94a3b8',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                }}
+              >
+                <ChannelLogo channel="tiktok" size={14} />
+                <span>TikTok</span>
               </button>
               <button
                 type="button"
@@ -1715,6 +1771,91 @@ export function OmnichannelInboxAdmin() {
               </div>
             )}
 
+            {setupTab === 'tiktok' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ padding: 12, borderRadius: 10, background: 'rgba(0,242,234,0.08)', border: '1px solid rgba(45,212,191,0.28)', fontSize: 12, color: '#ccfbf1', lineHeight: 1.55 }}>
+                  {L(
+                    'Connect TikTok Business Messaging API so Saika AI auto-replies to TikTok DMs with live prices, photos, fraud check & order confirmation! Paste the Webhook URL below inside TikTok Business Developer Portal.',
+                    'TikTok Business Messaging API কানেক্ট করলে Messenger/WhatsApp-এর মতো TikTok ইনবক্সেও Saika অটোমেটিক দাম, ছবি ও অর্ডার কনফার্ম করবে! নিচের Webhook URL-টি TikTok Business Portal-এ বসিয়ে দিন।'
+                  )}
+                </div>
+
+                {webhooks?.tiktokUrl && (
+                  <div style={{ padding: '9px 12px', borderRadius: 9, background: '#090b12', border: '1px solid rgba(255,255,255,0.1)', fontSize: 11.5, color: '#94a3b8', wordBreak: 'break-all' }}>
+                    <strong style={{ color: '#5eead4' }}>TikTok Webhook URL:</strong> {webhooks.tiktokUrl}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: '#e2e8f0' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(config?.tiktok?.enabled)}
+                      onChange={(e) => setConfig((c: any) => ({ ...c, tiktok: { ...(c?.tiktok || {}), enabled: e.target.checked } }))}
+                    />
+                    {L('Enable TikTok DM Channel', 'TikTok DM চালু করুন')}
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={config?.tiktok?.aiAutoReply !== false}
+                      onChange={(e) => setConfig((c: any) => ({ ...c, tiktok: { ...(c?.tiktok || {}), aiAutoReply: e.target.checked } }))}
+                    />
+                    🤖 {L('Saika AI Auto-Reply on TikTok DMs', 'TikTok DM-এ Saika AI অটো-রিপ্লাই')}
+                  </label>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>TikTok Business Account ID (`business_id`)</label>
+                  <input
+                    type="text"
+                    value={config?.tiktok?.businessId || ''}
+                    onChange={(e) => setConfig((c: any) => ({ ...c, tiktok: { ...(c?.tiktok || {}), businessId: e.target.value } }))}
+                    placeholder="7xxxxxxxxxxxxxxx"
+                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5 }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>TikTok Business Access Token</label>
+                  <input
+                    type="password"
+                    value={config?.tiktok?.accessToken || ''}
+                    onChange={(e) => setConfig((c: any) => ({ ...c, tiktok: { ...(c?.tiktok || {}), accessToken: e.target.value } }))}
+                    placeholder="Paste TikTok Business API Access-Token"
+                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5 }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>Webhook App Secret (Optional HMAC Security)</label>
+                  <input
+                    type="password"
+                    value={config?.tiktok?.appSecret || ''}
+                    onChange={(e) => setConfig((c: any) => ({ ...c, tiktok: { ...(c?.tiktok || {}), appSecret: e.target.value } }))}
+                    placeholder="Optional TikTok App Secret"
+                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    disabled={setupBusy}
+                    onClick={handleTikTokTestConnect}
+                    style={{ flex: 1, padding: '10px 14px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #00f2ea, #ff0050)', color: '#09090f', fontWeight: 900, fontSize: 12.5, cursor: 'pointer' }}
+                  >
+                    {setupBusy ? L('Verifying…', 'ভেরিফাই হচ্ছে…') : L('Verify & Connect TikTok DM', 'TikTok DM ভেরিফাই ও কানেক্ট করুন')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={setupBusy}
+                    onClick={handleSaveConfig}
+                    style={{ padding: '10px 14px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.16)', background: 'rgba(255,255,255,0.06)', color: '#e2e8f0', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                  >
+                    {L('Save Only', 'শুধু সেভ')}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {setupTab === 'comments' && <CommentAutomationPanel />}
 
             {setupMsg && (
@@ -1736,8 +1877,8 @@ export function OmnichannelInboxAdmin() {
             <h3 style={{ margin: '0 0 6px', fontSize: 15.5, fontWeight: 800, color: '#fff' }}>{L('Live Channel Test Simulator', 'লাইভ চ্যানেল টেস্ট সিমুলেটর')}</h3>
             <p style={{ margin: '0 0 14px', fontSize: 12, color: '#94a3b8' }}>{L('Test incoming Messenger, Instagram, or Telegram messages, Saika AI Auto-Reply, and Staff Takeover without needing any token first.', 'কোনো Token ছাড়াই এখনই Messenger, Instagram বা Telegram-এর ইনকামিং মেসেজ, Saika AI Auto-Reply এবং Staff Takeover টেস্ট করে দেখুন!')}</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
-                {(['messenger', 'instagram', 'telegram'] as const).map((ch) => (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                {(['messenger', 'instagram', 'telegram', 'tiktok'] as const).map((ch) => (
                   <button
                     key={ch}
                     type="button"

@@ -29,6 +29,11 @@ interface StudioConfig {
   priorityVideoProductIds: string[];
   publishFacebook: boolean;
   publishInstagram: boolean;
+  publishTikTok?: boolean;
+  tiktokPostMode?: 'inbox_draft' | 'direct_public';
+  tiktokClientKey?: string;
+  tiktokClientSecret?: string;
+  hasTiktokSecret?: boolean;
   autoPinCommentProduct: boolean;
   lastQuotaError?: string;
   lastQuotaErrorAt?: string | null;
@@ -69,6 +74,8 @@ interface StudioItem {
   scheduledFor?: string;
   fbPostId?: string;
   igMediaId?: string;
+  tiktokPublishId?: string;
+  tiktokPostMode?: string;
   metrics?: { likes: number; comments: number; shares: number; syncedAt: string } | null;
   commentLeads?: { comments: number; privateDms: number; phoneLeads: number };
   publishError?: string;
@@ -174,6 +181,9 @@ export const ContentStudioAdmin: React.FC = () => {
   const [storeName, setStoreName] = useState('Store');
   const [fbPageName, setFbPageName] = useState('Facebook Page');
   const [igUsername, setIgUsername] = useState('');
+  const [tiktokConnected, setTiktokConnected] = useState(false);
+  const [tiktokUsername, setTiktokUsername] = useState('');
+  const [tiktokRedirectUri, setTiktokRedirectUri] = useState('');
   const [geminiConnected, setGeminiConnected] = useState(false);
   const [fbConnected, setFbConnected] = useState(false);
   const [igConnected, setIgConnected] = useState(false);
@@ -201,6 +211,10 @@ export const ContentStudioAdmin: React.FC = () => {
     priorityVideoProductIds: [],
     publishFacebook: true,
     publishInstagram: false,
+    publishTikTok: false,
+    tiktokPostMode: 'inbox_draft',
+    tiktokClientKey: '',
+    tiktokClientSecret: '',
     autoPinCommentProduct: true,
   });
   const [stylePresets, setStylePresets] = useState<StylePreset[]>([
@@ -255,6 +269,9 @@ export const ContentStudioAdmin: React.FC = () => {
       if (data.storeName) setStoreName(data.storeName);
       if (data.fbPageName) setFbPageName(data.fbPageName);
       setIgUsername(data.igUsername || '');
+      setTiktokConnected(Boolean(data.tiktokConnected));
+      setTiktokUsername(data.tiktokUsername || '');
+      setTiktokRedirectUri(data.tiktokRedirectUri || '');
       setGeminiConnected(Boolean(data.geminiConnected));
       setFbConnected(Boolean(data.fbConnected));
       setIgConnected(Boolean(data.igConnected));
@@ -326,6 +343,36 @@ export const ContentStudioAdmin: React.FC = () => {
       loadOverview(true);
     } catch (e: any) {
       showToast('err', e?.message || 'Save failed');
+    }
+  };
+
+  const handleConnectTikTok = async () => {
+    try {
+      await studioFetch('/api/admin/content-studio/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          tiktokClientKey: cfg.tiktokClientKey || '',
+          tiktokClientSecret: cfg.tiktokClientSecret || '',
+          tiktokPostMode: cfg.tiktokPostMode || 'inbox_draft',
+        }),
+      });
+      const res = await studioFetch('/api/admin/content-studio/tiktok/auth-url');
+      if (res.url) {
+        window.open(res.url, '_blank', 'noopener,noreferrer');
+        showToast('ok', L('🎵 TikTok login opened — approve to finish connecting!', '🎵 TikTok লগইন ওপেন হয়েছে — অ্যাপ্রুভ করলেই কানেক্ট হয়ে যাবে!'));
+      }
+    } catch (e: any) {
+      showToast('err', e?.message || 'TikTok auth error');
+    }
+  };
+
+  const handleDisconnectTikTok = async () => {
+    try {
+      await studioFetch('/api/admin/content-studio/tiktok/disconnect', { method: 'POST' });
+      showToast('ok', L('TikTok disconnected', 'TikTok ডিসকানেক্ট করা হয়েছে'));
+      loadOverview(true);
+    } catch (e: any) {
+      showToast('err', e?.message || 'Disconnect failed');
     }
   };
 
@@ -657,6 +704,15 @@ export const ContentStudioAdmin: React.FC = () => {
                   background: 'rgba(236,72,153,0.14)', border: '1px solid rgba(236,72,153,0.38)', color: '#f472b6',
                 }}>
                   📸 {igUsername ? `@${igUsername}` : 'Instagram Live'}
+                </span>
+              )}
+
+              {tiktokConnected && (
+                <span style={{
+                  padding: '5px 11px', borderRadius: 99, fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6,
+                  background: 'rgba(0,242,234,0.12)', border: '1px solid rgba(0,242,234,0.4)', color: '#2dd4bf',
+                }}>
+                  🎵 {tiktokUsername ? `@${tiktokUsername}` : 'TikTok Live'}
                 </span>
               )}
 
@@ -1399,7 +1455,11 @@ export const ContentStudioAdmin: React.FC = () => {
                             background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)',
                             color: '#6ee7b7', fontSize: 12, fontWeight: 800,
                           }}>
-                            ✅ {L('Live on Facebook · Pinned to AI', 'ফেসবুকে লাইভ · AI পিন যুক্ত')}
+                            ✅ {[
+                              it.fbPostId ? L('Facebook', 'ফেসবুক') : '',
+                              it.igMediaId ? 'Instagram' : '',
+                              it.tiktokPublishId ? (it.tiktokPostMode === 'direct_public' ? 'TikTok Live' : 'TikTok Draft') : '',
+                            ].filter(Boolean).join(' · ') || L('Published', 'পাবলিশড')}
                           </div>
                         )}
 
@@ -2011,10 +2071,110 @@ export const ContentStudioAdmin: React.FC = () => {
                 <input type="checkbox" checked={cfg.publishInstagram} onChange={(e) => setCfg({ ...cfg, publishInstagram: e.target.checked })} />
                 📸 {L('Publish to Instagram', 'ইনস্টাগ্রামে পাবলিশ')}
               </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                <input type="checkbox" checked={Boolean(cfg.publishTikTok)} onChange={(e) => setCfg({ ...cfg, publishTikTok: e.target.checked })} />
+                🎵 {L('Publish to TikTok', 'TikTok-এ পাবলিশ')}
+              </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', gridColumn: '1 / -1' }}>
                 <input type="checkbox" checked={cfg.autoPinCommentProduct} onChange={(e) => setCfg({ ...cfg, autoPinCommentProduct: e.target.checked })} />
                 📌 {L('Auto-Pin Published Post Products to Comment AI (Instant Comment-to-DM Sales!)', 'পাবলিশ হওয়ার সাথে সাথে Comment AI-তে অটো-পিন করুন (কমেন্ট করলেই অটো-ইনবক্স!)')}
               </label>
+            </div>
+
+            {/* TikTok Content Posting API v2 Card */}
+            <div style={{
+              padding: 14, borderRadius: 12, marginBottom: 16,
+              background: 'linear-gradient(135deg, rgba(0,242,234,0.07) 0%, rgba(255,0,80,0.07) 100%)',
+              border: '1px solid rgba(45, 212, 191, 0.3)',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: 13, fontWeight: 800, color: '#2dd4bf' }}>
+                  🎵 {L('TikTok Auto-Publisher (Content Posting API v2)', 'TikTok অটো-ভিডিও ও পোস্টার পাবলিশার')}
+                </div>
+                <span style={{
+                  fontSize: 10.5, fontWeight: 800, padding: '2px 9px', borderRadius: 99,
+                  background: tiktokConnected ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.06)',
+                  color: tiktokConnected ? '#34d399' : '#94a3b8',
+                }}>
+                  {tiktokConnected ? `● Connected${tiktokUsername ? ` (@${tiktokUsername})` : ''}` : L('Not Connected', 'কানেক্ট নেই')}
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+                <div>
+                  <label style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, display: 'block', marginBottom: 4 }}>TikTok Client Key</label>
+                  <input
+                    value={cfg.tiktokClientKey || ''}
+                    onChange={(e) => setCfg({ ...cfg, tiktokClientKey: e.target.value })}
+                    placeholder="awxxxxxxxxxxxx"
+                    style={inputLuxury}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, display: 'block', marginBottom: 4 }}>TikTok Client Secret</label>
+                  <input
+                    type="password"
+                    value={cfg.tiktokClientSecret || ''}
+                    onChange={(e) => setCfg({ ...cfg, tiktokClientSecret: e.target.value })}
+                    placeholder={cfg.hasTiktokSecret ? '•••••• (Saved)' : 'Paste Client Secret'}
+                    style={inputLuxury}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+                {([
+                  ['inbox_draft', '📥 Draft / Inbox Mode (Works Day 1 — No Audit)'],
+                  ['direct_public', '🚀 Direct Public Post (After TikTok Audit)'],
+                ] as const).map(([mKey, mLbl]) => (
+                  <button
+                    type="button"
+                    key={mKey}
+                    onClick={() => setCfg({ ...cfg, tiktokPostMode: mKey })}
+                    style={{
+                      padding: '8px 10px', borderRadius: 9, fontSize: 11, fontWeight: 700, cursor: 'pointer', textAlign: 'left',
+                      background: (cfg.tiktokPostMode || 'inbox_draft') === mKey ? 'rgba(45,212,191,0.16)' : 'rgba(0,0,0,0.28)',
+                      border: (cfg.tiktokPostMode || 'inbox_draft') === mKey ? '1px solid rgba(45,212,191,0.55)' : '1px solid rgba(255,255,255,0.08)',
+                      color: (cfg.tiktokPostMode || 'inbox_draft') === mKey ? '#5eead4' : '#94a3b8',
+                    }}
+                  >
+                    {mLbl}
+                  </button>
+                ))}
+              </div>
+
+              {tiktokRedirectUri && (
+                <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 10, wordBreak: 'break-all' }}>
+                  Redirect URI (paste in <code style={{ color: '#cbd5e1' }}>developers.tiktok.com</code>): <code style={{ color: '#5eead4' }}>{tiktokRedirectUri}</code>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={handleConnectTikTok}
+                  style={{
+                    flex: 1, padding: '9px 12px', borderRadius: 10, border: 'none', cursor: 'pointer',
+                    background: 'linear-gradient(135deg, #00f2ea 0%, #ff0050 100%)', color: '#09090f',
+                    fontWeight: 900, fontSize: 12,
+                  }}
+                >
+                  🎵 {tiktokConnected ? L('Reconnect TikTok Account', 'আবার TikTok কানেক্ট করুন') : L('Connect TikTok Account (OAuth)', 'TikTok অ্যাকাউন্ট কানেক্ট করুন')}
+                </button>
+                {tiktokConnected && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectTikTok}
+                    style={{
+                      padding: '9px 12px', borderRadius: 10, cursor: 'pointer',
+                      background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.4)', color: '#fca5a5',
+                      fontWeight: 800, fontSize: 12,
+                    }}
+                  >
+                    {L('Disconnect', 'ডিসকানেক্ট')}
+                  </button>
+                )}
+              </div>
             </div>
 
             <button

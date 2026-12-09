@@ -415,6 +415,17 @@ export function registerOmnichannelRoutes(app, deps) {
         lastHealthOk: raw.instagram?.lastHealthOk ?? null,
         lastHealthError: raw.instagram?.lastHealthError || '',
       },
+      tiktok: {
+        enabled: Boolean(raw.tiktok?.enabled),
+        businessId: String(raw.tiktok?.businessId || '').trim(),
+        username: String(raw.tiktok?.username || '').trim(),
+        accessToken: String(raw.tiktok?.accessToken || '').trim(),
+        appSecret: String(raw.tiktok?.appSecret || '').trim(),
+        aiAutoReply: raw.tiktok?.aiAutoReply !== false,
+        lastHealthCheckAt: raw.tiktok?.lastHealthCheckAt || null,
+        lastHealthOk: raw.tiktok?.lastHealthOk ?? null,
+        lastHealthError: raw.tiktok?.lastHealthError || '',
+      },
       whatsapp: {
         aiAutoReply: raw.whatsapp?.aiAutoReply !== false,
       },
@@ -434,6 +445,7 @@ export function registerOmnichannelRoutes(app, deps) {
       telegram: { ...cur.telegram, ...(patch.telegram || {}) },
       messenger: { ...cur.messenger, ...(patch.messenger || {}) },
       instagram: { ...cur.instagram, ...(patch.instagram || {}) },
+      tiktok: { ...cur.tiktok, ...(patch.tiktok || {}) },
       whatsapp: { ...cur.whatsapp, ...(patch.whatsapp || {}) },
       web_chat: { ...cur.web_chat, ...(patch.web_chat || {}) },
       autoApprove: { ...cur.autoApprove, ...(patch.autoApprove || {}) },
@@ -632,6 +644,44 @@ export function registerOmnichannelRoutes(app, deps) {
         return { ok: true, externalMsgId: lastMsgId };
       } catch (e) {
         return { ok: false, error: e?.message || 'Meta Graph API error' };
+      }
+    }
+
+    if (channel === 'tiktok') {
+      const tkCfg = cfg.tiktok || {};
+      if (!tkCfg.accessToken || !tkCfg.businessId) {
+        return { ok: false, error: 'TikTok Business ID বা Access Token সেট করা নেই (Omnichannel Settings → TikTok)' };
+      }
+      try {
+        const endpoint = 'https://business-api.tiktok.com/open_api/v1.3/business/message/send/';
+        let lastMsgId = '';
+        const imgLines = finalImgs.length > 0 ? `\n\n📸 প্রোডাক্ট ছবি: ${finalImgs[0]}` : '';
+        const textToSend = (cleanText ? `${cleanText}${finalImgs.length > 0 ? imgLines : ''}` : (finalImgs[0] || '')).slice(0, 1950);
+        if (textToSend) {
+          const payload = {
+            business_id: tkCfg.businessId,
+            recipient_type: 'CONVERSATION',
+            recipient: externalUserId,
+            message_type: 'TEXT',
+            text: { body: textToSend },
+          };
+          const rTxt = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Access-Token': tkCfg.accessToken,
+            },
+            body: JSON.stringify(payload),
+          });
+          const jTxt = await rTxt.json().catch(() => ({}));
+          if (!rTxt.ok || (typeof jTxt.code === 'number' && jTxt.code !== 0)) {
+            return { ok: false, error: jTxt?.message || `TikTok API HTTP ${rTxt.status}` };
+          }
+          lastMsgId = String(jTxt?.data?.message_id || jTxt?.data?.msg_id || '');
+        }
+        return { ok: true, externalMsgId: lastMsgId };
+      } catch (e) {
+        return { ok: false, error: e?.message || 'TikTok Business Messaging API error' };
       }
     }
 
@@ -1530,7 +1580,7 @@ or when adding missing item(s) to an existing unshipped order:
         id: threadId,
         channel,
         externalUserId: String(externalUserId),
-        customerName: resolvedName || (channel === 'telegram' ? `Telegram User` : channel === 'instagram' ? `Instagram User` : `Messenger User`),
+        customerName: resolvedName || (channel === 'telegram' ? `Telegram User` : channel === 'instagram' ? `Instagram User` : channel === 'tiktok' ? `TikTok User` : `Messenger User`),
         customerHandle: resolvedHandle || '',
         customerPhone: detectedPhone || '',
         avatarUrl: resolvedAvatar || '',
@@ -1593,7 +1643,7 @@ or when adding missing item(s) to an existing unshipped order:
 
     // Notify staff
     try {
-      const chLabel = channel === 'messenger' ? 'Facebook' : channel === 'instagram' ? 'Instagram' : 'Telegram';
+      const chLabel = channel === 'messenger' ? 'Facebook' : channel === 'instagram' ? 'Instagram' : channel === 'tiktok' ? 'TikTok' : 'Telegram';
       addStaffNotification({
         type: 'omnichannel_msg',
         toUsername: 'all',
@@ -2052,6 +2102,87 @@ or when adding missing item(s) to an existing unshipped order:
   });
 
   // =========================================================================
+  // 2C. TIKTOK BUSINESS MESSAGING WEBHOOK (DM Auto-Reply + Verification!)
+  // =========================================================================
+  app.get('/api/webhooks/tiktok', (req, res) => {
+    const challenge = req.query?.challenge || req.query?.['hub.challenge'] || '';
+    if (challenge) return res.status(200).send(String(challenge));
+    return res.status(200).json({ ok: true, channel: 'tiktok' });
+  });
+
+  app.post('/api/webhooks/tiktok', async (req, res) => {
+    const cfg = getOmniConfig();
+    const isLocalTest = Boolean(req.headers['x-local-webhook-test']);
+    const body = req.body || {};
+
+    if (body.challenge && !body.event && !body.content) {
+      return res.status(200).json({ challenge: body.challenge });
+    }
+
+    if (!isLocalTest && cfg.tiktok?.appSecret) {
+      const rawSig = String(req.headers['tiktok-signature'] || req.headers['x-tiktok-signature'] || '');
+      if (rawSig) {
+        const rawPayload = Buffer.isBuffer(req.rawBody) ? req.rawBody : Buffer.from(JSON.stringify(body), 'utf8');
+        const sigMatch = rawSig.match(/s=([a-f0-9]+)/i);
+        const tsMatch = rawSig.match(/t=(\d+)/i);
+        const providedHex = sigMatch ? sigMatch[1] : rawSig.replace(/^sha256=/i, '');
+        const signedBase = tsMatch ? `${tsMatch[1]}.${rawPayload.toString('utf8')}` : rawPayload.toString('utf8');
+        const expectedHex = createHmac('sha256', cfg.tiktok.appSecret).update(signedBase).digest('hex');
+        const a = Buffer.from(providedHex, 'utf8');
+        const b = Buffer.from(expectedHex, 'utf8');
+        if (a.length !== b.length || !timingSafeEqual(a, b)) {
+          console.warn('[TikTok Webhook] Invalid HMAC signature rejected');
+          return res.status(403).json({ error: 'Invalid TikTok signature' });
+        }
+      }
+    }
+
+    const runTikTokInbound = async () => {
+      let contentObj = body.content;
+      if (typeof contentObj === 'string') {
+        try { contentObj = JSON.parse(contentObj); } catch (_) { contentObj = {}; }
+      }
+      const ev = contentObj && typeof contentObj === 'object' ? contentObj : body;
+      const evType = String(body.event || ev.event_type || ev.type || '').toLowerCase();
+      if (evType && !/im_receive_msg|direct_message|message|dm/.test(evType)) return null;
+
+      const senderId = String(ev.from_user?.id || ev.sender_id || ev.from || ev.user_open_id || '').trim();
+      const conversationId = String(ev.conversation_id || ev.conversationId || senderId || '').trim();
+      if (!conversationId) return null;
+      if (cfg.tiktok?.businessId && senderId && senderId === cfg.tiktok.businessId) return null;
+
+      const msgText = String(ev.text?.body || ev.text || ev.message?.text || ev.content?.text || '').trim();
+      const imgUrl = String(ev.image?.url || ev.image_url || ev.media?.url || '').trim();
+      const msgId = String(ev.message_id || ev.msg_id || body.event_id || `tk_${conversationId}_${Date.now()}`).trim();
+      const senderName = String(ev.from_user?.display_name || ev.from_user?.username || ev.sender_name || '').trim();
+      const senderHandle = ev.from_user?.username ? `@${String(ev.from_user.username).replace(/^@/, '')}` : '';
+
+      if (!msgText && !imgUrl) return null;
+      console.log(`[TikTok Webhook] Incoming from ${senderName || conversationId}: "${msgText.slice(0, 70)}"`);
+
+      return processIncomingOmnichannelMessage({
+        channel: 'tiktok',
+        externalUserId: conversationId,
+        customerName: senderName,
+        customerHandle: senderHandle,
+        text: msgText || '📷 Photo',
+        imageUrl: imgUrl,
+        externalMsgId: msgId,
+        skipDebounce: Boolean(isLocalTest || req.headers['x-sync-webhook']),
+      });
+    };
+
+    if (!isLocalTest && !req.headers['x-sync-webhook']) {
+      res.status(200).json({ ok: true });
+      runTikTokInbound().catch((err) => console.error('[TikTok Webhook Async Error]:', err?.message || err));
+      return;
+    }
+
+    const out = await runTikTokInbound();
+    return res.status(200).json({ ok: true, processed: Boolean(out) });
+  });
+
+  // =========================================================================
   // 3. ADMIN UNIFIED OMNICHANNEL DASHBOARD APIs
   // =========================================================================
   app.get('/api/admin/omnichannel/config', adminAuth, (req, res) => {
@@ -2065,6 +2196,7 @@ or when adding missing item(s) to an existing unshipped order:
       webhooks: {
         metaUrl: `${baseUrl}/api/webhooks/meta`,
         telegramUrl: `${baseUrl}/api/webhooks/telegram`,
+        tiktokUrl: `${baseUrl}/api/webhooks/tiktok`,
         verifyToken: cfg.verifyToken,
       },
       channelHealth: {
@@ -2073,6 +2205,7 @@ or when adding missing item(s) to an existing unshipped order:
         telegram: { connected: Boolean(cfg.telegram.enabled && cfg.telegram.botToken), label: cfg.telegram.botUsername ? `@${cfg.telegram.botUsername}` : (cfg.telegram.botToken ? 'Configured' : 'Not Connected') },
         messenger: { connected: Boolean(cfg.messenger.enabled && cfg.messenger.pageAccessToken), label: cfg.messenger.pageName || (cfg.messenger.pageAccessToken ? 'Configured' : 'Not Connected'), lastHealthOk: cfg.messenger.lastHealthOk, lastHealthError: cfg.messenger.lastHealthError },
         instagram: { connected: Boolean(cfg.instagram.enabled && (cfg.instagram.accessToken || cfg.messenger.pageAccessToken)), label: cfg.instagram.igUsername ? `@${cfg.instagram.igUsername}` : ((cfg.instagram.accessToken || cfg.messenger.pageAccessToken) ? 'Configured' : 'Not Connected'), lastHealthOk: cfg.instagram.lastHealthOk, lastHealthError: cfg.instagram.lastHealthError },
+        tiktok: { connected: Boolean(cfg.tiktok.enabled && cfg.tiktok.accessToken && cfg.tiktok.businessId), label: cfg.tiktok.username ? `@${cfg.tiktok.username}` : (cfg.tiktok.accessToken ? 'Configured' : 'Not Connected'), lastHealthOk: cfg.tiktok.lastHealthOk, lastHealthError: cfg.tiktok.lastHealthError },
       },
     });
   });
@@ -2139,6 +2272,43 @@ or when adding missing item(s) to an existing unshipped order:
       res.json({ ok: true, result: out, analytics: commentEngine.getCommentAnalytics() });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Comment simulation failed' });
+    }
+  });
+
+  // TikTok Business Messaging API Health Check & Save
+  app.post('/api/admin/omnichannel/tiktok/test', adminAuth, async (req, res) => {
+    try {
+      const cfg = getOmniConfig();
+      const tk = {
+        ...cfg.tiktok,
+        ...(req.body || {}),
+      };
+      const businessId = String(tk.businessId || '').trim();
+      const accessToken = String(tk.accessToken || '').trim();
+      if (!businessId || !accessToken) {
+        return res.status(400).json({ error: 'TikTok Business Account ID এবং Business Access Token দিন' });
+      }
+      const r = await fetch(`https://business-api.tiktok.com/open_api/v1.3/business/get/?business_id=${encodeURIComponent(businessId)}&fields=${encodeURIComponent('["username","display_name"]')}`, {
+        headers: { 'Access-Token': accessToken },
+      });
+      const j = await r.json().catch(() => ({}));
+      const ok = r.ok && j.code === 0;
+      const username = String(j?.data?.username || tk.username || '').trim();
+      const next = saveOmniConfigPatch({
+        tiktok: {
+          ...tk,
+          enabled: ok ? true : Boolean(tk.enabled),
+          businessId,
+          accessToken,
+          username,
+          lastHealthCheckAt: new Date().toISOString(),
+          lastHealthOk: ok,
+          lastHealthError: ok ? '' : String(j?.message || `TikTok HTTP ${r.status}`),
+        },
+      });
+      res.json({ ok, username, error: ok ? '' : (j?.message || `TikTok HTTP ${r.status}`), config: next });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'TikTok connection test failed' });
     }
   });
 
@@ -2422,6 +2592,7 @@ or when adding missing item(s) to an existing unshipped order:
         messenger: 0,
         instagram: 0,
         telegram: 0,
+        tiktok: 0,
         web_chat: 0,
         unread: 0,
       };
@@ -2742,12 +2913,12 @@ or when adding missing item(s) to an existing unshipped order:
     }
   });
 
-  // Built-in Live Sandbox Simulator (Lets Admin Test FB / IG / Telegram + Saika AI Instantly!)
+  // Built-in Live Sandbox Simulator (Lets Admin Test FB / IG / Telegram / TikTok + Saika AI Instantly!)
   app.post('/api/admin/omnichannel/simulate', adminAuth, async (req, res) => {
     try {
-      const channel = ['messenger', 'instagram', 'telegram'].includes(req.body?.channel) ? req.body.channel : 'messenger';
+      const channel = ['messenger', 'instagram', 'telegram', 'tiktok'].includes(req.body?.channel) ? req.body.channel : 'messenger';
       const externalUserId = String(req.body?.externalUserId || `sim_${channel}_demo1`).trim();
-      const customerName = String(req.body?.customerName || (channel === 'messenger' ? 'রাকিব হাসান (FB Test)' : channel === 'instagram' ? 'নুসরাত জাহান (IG Test)' : 'তানভীর আহমেদ (TG Test)')).trim();
+      const customerName = String(req.body?.customerName || (channel === 'messenger' ? 'রাকিব হাসান (FB Test)' : channel === 'instagram' ? 'নুসরাত জাহান (IG Test)' : channel === 'tiktok' ? 'সাদিয়া আফরিন (TikTok Test)' : 'তানভীর আহমেদ (TG Test)')).trim();
       const text = String(req.body?.text || 'আসসালামু আলাইকুম, আপনাদের প্রোডাক্টের দাম কত এবং ডেলিভারি চার্জ কেমন?').trim();
       const skipAutoReply = Boolean(req.body?.skipAutoReply);
 
@@ -2755,7 +2926,7 @@ or when adding missing item(s) to an existing unshipped order:
         channel,
         externalUserId,
         customerName,
-        customerHandle: channel === 'instagram' ? '@nusrat_demo' : channel === 'telegram' ? '@tanvir_demo' : 'fb.com/rakib',
+        customerHandle: channel === 'instagram' ? '@nusrat_demo' : channel === 'telegram' ? '@tanvir_demo' : channel === 'tiktok' ? '@sadia_tiktok' : 'fb.com/rakib',
         text,
         skipAutoReply,
       });

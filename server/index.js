@@ -55,7 +55,8 @@ app.use((req, res, next) => {
   return express.json({
     limit: '10mb',
     verify: (r, _res, buf) => {
-      if ((r.originalUrl || r.url || r.path || '').startsWith('/api/webhooks/meta')) r.rawBody = buf;
+      const u = r.originalUrl || r.url || r.path || '';
+      if (u.startsWith('/api/webhooks/meta') || u.startsWith('/api/webhooks/tiktok')) r.rawBody = buf;
     },
   })(req, res, next);
 });

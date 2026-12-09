@@ -114,6 +114,7 @@ export function registerContentStudioRoutes(app, deps) {
   let schedulerBusy = false;
   const publishingIds = new Set();
   const firedSlotsToday = new Set(); // `${dateKey}|${hhmm}`
+  const tiktokOauthStates = new Map(); // state -> { createdAt }
   let batchJob = {
     running: false,
     done: 0,
@@ -221,6 +222,16 @@ export function registerContentStudioRoutes(app, deps) {
       priorityVideoProductIds: Array.isArray(raw.priorityVideoProductIds) ? [...new Set(raw.priorityVideoProductIds.map((x) => String(x).trim()).filter(Boolean))] : [],
       publishFacebook: raw.publishFacebook !== false,
       publishInstagram: Boolean(raw.publishInstagram),
+      publishTikTok: Boolean(raw.publishTikTok),
+      tiktokPostMode: raw.tiktokPostMode === 'direct_public' ? 'direct_public' : 'inbox_draft',
+      tiktokClientKey: String(raw.tiktokClientKey || '').trim(),
+      tiktokClientSecret: String(raw.tiktokClientSecret || '').trim(),
+      tiktokAccessToken: String(raw.tiktokAccessToken || '').trim(),
+      tiktokRefreshToken: String(raw.tiktokRefreshToken || '').trim(),
+      tiktokExpiresAt: raw.tiktokExpiresAt || null,
+      tiktokOpenId: String(raw.tiktokOpenId || '').trim(),
+      tiktokUsername: String(raw.tiktokUsername || '').trim(),
+      tiktokDisplayName: String(raw.tiktokDisplayName || '').trim(),
       autoPinCommentProduct: raw.autoPinCommentProduct !== false,
       lastQuotaError: String(raw.lastQuotaError || ''),
       lastQuotaErrorAt: raw.lastQuotaErrorAt || null,
@@ -265,6 +276,16 @@ export function registerContentStudioRoutes(app, deps) {
         : {}),
       ...(typeof patch.publishFacebook === 'boolean' ? { publishFacebook: patch.publishFacebook } : {}),
       ...(typeof patch.publishInstagram === 'boolean' ? { publishInstagram: patch.publishInstagram } : {}),
+      ...(typeof patch.publishTikTok === 'boolean' ? { publishTikTok: patch.publishTikTok } : {}),
+      ...(patch.tiktokPostMode === 'direct_public' || patch.tiktokPostMode === 'inbox_draft' ? { tiktokPostMode: patch.tiktokPostMode } : {}),
+      ...(typeof patch.tiktokClientKey === 'string' ? { tiktokClientKey: patch.tiktokClientKey.trim() } : {}),
+      ...(typeof patch.tiktokClientSecret === 'string' ? { tiktokClientSecret: patch.tiktokClientSecret.trim() } : {}),
+      ...(typeof patch.tiktokAccessToken === 'string' ? { tiktokAccessToken: patch.tiktokAccessToken.trim() } : {}),
+      ...(typeof patch.tiktokRefreshToken === 'string' ? { tiktokRefreshToken: patch.tiktokRefreshToken.trim() } : {}),
+      ...(patch.tiktokExpiresAt !== undefined ? { tiktokExpiresAt: patch.tiktokExpiresAt } : {}),
+      ...(typeof patch.tiktokOpenId === 'string' ? { tiktokOpenId: patch.tiktokOpenId.trim() } : {}),
+      ...(typeof patch.tiktokUsername === 'string' ? { tiktokUsername: patch.tiktokUsername.trim() } : {}),
+      ...(typeof patch.tiktokDisplayName === 'string' ? { tiktokDisplayName: patch.tiktokDisplayName.trim() } : {}),
       ...(typeof patch.autoPinCommentProduct === 'boolean' ? { autoPinCommentProduct: patch.autoPinCommentProduct } : {}),
       ...(patch.clearQuotaError ? { lastQuotaError: '', lastQuotaErrorAt: null } : {}),
     };
@@ -1005,6 +1026,156 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     } catch (_) {}
   }
 
+  async function ensureFreshTikTokAccessToken(cfg) {
+    let accessToken = String(cfg.tiktokAccessToken || '').trim();
+    const refreshToken = String(cfg.tiktokRefreshToken || '').trim();
+    const expMs = cfg.tiktokExpiresAt ? new Date(cfg.tiktokExpiresAt).getTime() : 0;
+    const needsRefresh = (!accessToken || (expMs > 0 && Date.now() >= expMs - 5 * 60 * 1000)) && refreshToken && cfg.tiktokClientKey && cfg.tiktokClientSecret;
+    if (needsRefresh) {
+      const form = new URLSearchParams({
+        client_key: cfg.tiktokClientKey,
+        client_secret: cfg.tiktokClientSecret,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      });
+      const r = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.access_token) {
+        accessToken = String(j.access_token);
+        const expiresAt = j.expires_in ? new Date(Date.now() + Number(j.expires_in) * 1000).toISOString() : null;
+        saveStudioConfigPatch({
+          tiktokAccessToken: accessToken,
+          tiktokRefreshToken: String(j.refresh_token || refreshToken),
+          tiktokExpiresAt: expiresAt,
+          tiktokOpenId: String(j.open_id || cfg.tiktokOpenId || ''),
+        });
+      }
+    }
+    return accessToken;
+  }
+
+  async function publishItemToTikTok(item, cfg, publicMediaUrl) {
+    const accessToken = await ensureFreshTikTokAccessToken(cfg);
+    if (!accessToken) {
+      return { ok: false, error: 'TikTok কানেক্ট করা নেই (Settings থেকে Connect TikTok করুন)' };
+    }
+    const isDirect = cfg.tiktokPostMode === 'direct_public';
+    const titleSafe = String(item.productName || 'New Arrival').replace(/\s+/g, ' ').trim().slice(0, 90);
+    const captionSafe = String(item.caption || titleSafe).trim().slice(0, 2000);
+
+    try {
+      if (item.mediaType === 'video') {
+        // Upload local MP4 bytes directly via FILE_UPLOAD so it works EVEN without TikTok URL domain verification!
+        let videoBuf = null;
+        if (String(item.mediaUrl || '').startsWith('/uploads/')) {
+          const fp = join(uploadsDir, item.mediaUrl.replace(/^\/uploads\//, ''));
+          if (existsSync(fp)) videoBuf = readFileSync(fp);
+        }
+        const endpoint = isDirect
+          ? 'https://open.tiktokapis.com/v2/post/publish/video/init/'
+          : 'https://open.tiktokapis.com/v2/post/publish/inbox/video/init/';
+
+        const initPayload = videoBuf
+          ? {
+              ...(isDirect ? {
+                post_info: {
+                  title: captionSafe.slice(0, 150),
+                  privacy_level: 'PUBLIC_TO_EVERYONE',
+                  disable_duet: false,
+                  disable_comment: false,
+                  disable_stitch: false,
+                },
+              } : {}),
+              source_info: {
+                source: 'FILE_UPLOAD',
+                video_size: videoBuf.length,
+                chunk_size: videoBuf.length,
+                total_chunk_count: 1,
+              },
+            }
+          : {
+              ...(isDirect ? {
+                post_info: {
+                  title: captionSafe.slice(0, 150),
+                  privacy_level: 'PUBLIC_TO_EVERYONE',
+                  disable_duet: false,
+                  disable_comment: false,
+                  disable_stitch: false,
+                },
+              } : {}),
+              source_info: {
+                source: 'PULL_FROM_URL',
+                video_url: publicMediaUrl,
+              },
+            };
+
+        const rInit = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json; charset=UTF-8',
+          },
+          body: JSON.stringify(initPayload),
+        });
+        const jInit = await rInit.json().catch(() => ({}));
+        if (!rInit.ok || (jInit?.error?.code && jInit.error.code !== 'ok')) {
+          return { ok: false, error: `TikTok Video Init: ${jInit?.error?.message || `HTTP ${rInit.status}`}` };
+        }
+        const publishId = String(jInit?.data?.publish_id || '');
+        const uploadUrl = String(jInit?.data?.upload_url || '');
+        if (videoBuf && uploadUrl) {
+          const rUp = await fetch(uploadUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'video/mp4',
+              'Content-Range': `bytes 0-${videoBuf.length - 1}/${videoBuf.length}`,
+              'Content-Length': String(videoBuf.length),
+            },
+            body: videoBuf,
+          });
+          if (!rUp.ok) {
+            return { ok: false, error: `TikTok Video Upload HTTP ${rUp.status}` };
+          }
+        }
+        return { ok: Boolean(publishId), publishId, mode: isDirect ? 'direct_public' : 'inbox_draft' };
+      }
+
+      // Photo Poster / Combo / Review Card -> TikTok Content Posting API PHOTO mode
+      const rPhoto = await fetch('https://open.tiktokapis.com/v2/post/publish/content/init/', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: JSON.stringify({
+          media_type: 'PHOTO',
+          post_mode: isDirect ? 'DIRECT_POST' : 'MEDIA_UPLOAD',
+          post_info: {
+            title: titleSafe,
+            description: captionSafe,
+            ...(isDirect ? { privacy_level: 'PUBLIC_TO_EVERYONE', disable_comment: false } : {}),
+          },
+          source_info: {
+            source: 'PULL_FROM_URL',
+            photo_cover_index: 0,
+            photo_images: [publicMediaUrl],
+          },
+        }),
+      });
+      const jPhoto = await rPhoto.json().catch(() => ({}));
+      if (!rPhoto.ok || (jPhoto?.error?.code && jPhoto.error.code !== 'ok')) {
+        return { ok: false, error: `TikTok Photo: ${jPhoto?.error?.message || `HTTP ${rPhoto.status}`}` };
+      }
+      return { ok: Boolean(jPhoto?.data?.publish_id), publishId: String(jPhoto?.data?.publish_id || ''), mode: isDirect ? 'direct_public' : 'inbox_draft' };
+    } catch (err) {
+      return { ok: false, error: `TikTok Network: ${err?.message || err}` };
+    }
+  }
+
   async function publishQueueItemToMeta(itemId) {
     if (publishingIds.has(itemId)) {
       throw new Error('এই পোস্টটি ইতিমধ্যেই পাবলিশ হচ্ছে, কয়েক সেকেন্ড অপেক্ষা করুন…');
@@ -1023,19 +1194,20 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       const store = loadStudioStore();
       const item = store.items.find((x) => x.id === itemId);
       if (!item) throw new Error('Queue item পাওয়া যায়নি');
-      if (item.status === 'published' && (item.fbPostId || item.igMediaId)) {
+      if (item.status === 'published' && (item.fbPostId || item.igMediaId || item.tiktokPublishId)) {
         return { ok: true, item, alreadyPublished: true, errors: [] };
       }
 
-    const brand = resolveStoreBrand();
-    const domain = brand.domain || 'metrroma.com';
-    const publicMediaUrl = /^https?:\/\//i.test(item.mediaUrl)
-      ? item.mediaUrl
-      : `https://${domain}${item.mediaUrl}`;
+      const brand = resolveStoreBrand();
+      const domain = brand.domain || 'metrroma.com';
+      const publicMediaUrl = /^https?:\/\//i.test(item.mediaUrl)
+        ? item.mediaUrl
+        : `https://${domain}${item.mediaUrl}`;
 
-    let fbPostId = '';
-    let igMediaId = '';
-    const errors = [];
+      let fbPostId = '';
+      let igMediaId = '';
+      let tiktokPublishId = '';
+      const errors = [];
 
     if (cfg.publishFacebook) {
       if (!pageToken) {
@@ -1096,10 +1268,21 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       }
     }
 
-    const ok = Boolean(fbPostId || igMediaId);
-    item.fbPostId = fbPostId || item.fbPostId;
-    item.igMediaId = igMediaId || item.igMediaId;
-    item.status = ok ? 'published' : 'failed';
+      if (cfg.publishTikTok) {
+        const tkRes = await publishItemToTikTok(item, cfg, publicMediaUrl);
+        if (tkRes.ok && tkRes.publishId) {
+          tiktokPublishId = tkRes.publishId;
+          item.tiktokPostMode = tkRes.mode;
+        } else if (tkRes.error) {
+          errors.push(tkRes.error);
+        }
+      }
+
+      const ok = Boolean(fbPostId || igMediaId || tiktokPublishId);
+      item.fbPostId = fbPostId || item.fbPostId;
+      item.igMediaId = igMediaId || item.igMediaId;
+      item.tiktokPublishId = tiktokPublishId || item.tiktokPublishId || '';
+      item.status = ok ? 'published' : 'failed';
     item.publishError = ok ? '' : errors.join(' | ');
     if (ok) {
       item.publishedAt = new Date().toISOString();
@@ -1194,6 +1377,9 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       const fbPageName = String(ig?.omnichannel?.messenger?.pageName || settings.storeName || brand.name || 'Facebook Page');
       const igConnected = Boolean(ig?.omnichannel?.instagram?.igAccountId && (ig?.omnichannel?.instagram?.accessToken || ig?.omnichannel?.messenger?.pageAccessToken));
       const igUsername = String(ig?.omnichannel?.instagram?.igUsername || '');
+      const tiktokConnected = Boolean(config.tiktokAccessToken || config.tiktokRefreshToken);
+      const tiktokUsername = String(config.tiktokUsername || config.tiktokDisplayName || '');
+      const tiktokRedirectUri = `https://${brand.domain || 'metrroma.com'}/api/webhooks/tiktok/callback`;
       const geminiConnected = Boolean(resolveStudioApiKey(config));
       const reviewsCount = flattenStoreReviews().filter((r) => Number(r.rating || 5) >= 4).length;
       const { dateKey, hhmm } = getDhakaNowParts();
@@ -1204,14 +1390,27 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
       });
       const calendar7d = build7DayCalendar(config, products, enrichedQueue);
 
+      const safeConfig = {
+        ...config,
+        separateGeminiApiKey: config.separateGeminiApiKey ? '••••••' : '',
+        hasSeparateKey: Boolean(config.separateGeminiApiKey),
+        tiktokClientSecret: config.tiktokClientSecret ? '••••••' : '',
+        hasTiktokSecret: Boolean(config.tiktokClientSecret),
+        tiktokAccessToken: '',
+        tiktokRefreshToken: '',
+      };
+
       res.json({
         ok: true,
         storeName: settings.storeName || brand.name || 'Store',
         storeDomain: brand.domain || '',
         fbPageName,
         igUsername,
+        tiktokConnected,
+        tiktokUsername,
+        tiktokRedirectUri,
         geminiConnected,
-        config: { ...config, separateGeminiApiKey: config.separateGeminiApiKey ? '••••••' : '', hasSeparateKey: Boolean(config.separateGeminiApiKey) },
+        config: safeConfig,
         stylePresets: STYLE_PRESETS.map((s) => ({ id: s.id, label: s.label, emoji: s.emoji })),
         todayUsage,
         dhakaNow: `${dateKey} ${hhmm}`,
@@ -1232,10 +1431,123 @@ Max 110 words, warm natural Bengali, gender-neutral (never assume ভাই/আ�
     try {
       const body = { ...(req.body || {}) };
       if (body.separateGeminiApiKey === '••••••') delete body.separateGeminiApiKey;
+      if (body.tiktokClientSecret === '••••••') delete body.tiktokClientSecret;
+      delete body.tiktokAccessToken;
+      delete body.tiktokRefreshToken;
       const next = saveStudioConfigPatch(body);
-      res.json({ ok: true, config: { ...next, separateGeminiApiKey: next.separateGeminiApiKey ? '••••••' : '', hasSeparateKey: Boolean(next.separateGeminiApiKey) } });
+      res.json({
+        ok: true,
+        config: {
+          ...next,
+          separateGeminiApiKey: next.separateGeminiApiKey ? '••••••' : '',
+          hasSeparateKey: Boolean(next.separateGeminiApiKey),
+          tiktokClientSecret: next.tiktokClientSecret ? '••••••' : '',
+          hasTiktokSecret: Boolean(next.tiktokClientSecret),
+          tiktokAccessToken: '',
+          tiktokRefreshToken: '',
+        },
+      });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Failed to save Content Studio config' });
+    }
+  });
+
+  // TikTok Content Posting API v2 OAuth 2.0 Connect, Callback & Disconnect
+  app.get('/api/admin/content-studio/tiktok/auth-url', adminAuth, (req, res) => {
+    try {
+      const cfg = getStudioConfig();
+      if (!cfg.tiktokClientKey || !cfg.tiktokClientSecret) {
+        return res.status(400).json({ error: 'আগে TikTok Client Key এবং Client Secret সেভ করুন!' });
+      }
+      const brand = resolveStoreBrand();
+      const host = req.headers.host || brand.domain || 'metrroma.com';
+      const redirectUri = `https://${host}/api/webhooks/tiktok/callback`;
+      const state = `tk_${Date.now()}_${randomUUID().slice(0, 10)}`;
+      tiktokOauthStates.set(state, { createdAt: Date.now(), redirectUri });
+      for (const [k, v] of tiktokOauthStates) {
+        if (Date.now() - v.createdAt > 15 * 60 * 1000) tiktokOauthStates.delete(k);
+      }
+      const scopes = cfg.tiktokPostMode === 'direct_public'
+        ? 'user.info.basic,video.upload,video.publish'
+        : 'user.info.basic,video.upload';
+      const url = `https://www.tiktok.com/v2/auth/authorize/?client_key=${encodeURIComponent(cfg.tiktokClientKey)}&scope=${encodeURIComponent(scopes)}&response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
+      res.json({ ok: true, url, redirectUri });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Failed to build TikTok auth URL' });
+    }
+  });
+
+  app.get('/api/webhooks/tiktok/callback', async (req, res) => {
+    try {
+      const code = String(req.query?.code || '').trim();
+      const state = String(req.query?.state || '').trim();
+      const errMsg = String(req.query?.error_description || req.query?.error || '').trim();
+      if (errMsg) return res.status(400).send(`<h3>TikTok Authorization Cancelled</h3><p>${errMsg}</p>`);
+      if (!code || !state || !tiktokOauthStates.has(state)) {
+        return res.status(400).send('<h3>Invalid or expired TikTok OAuth state. Please try connecting again from Admin.</h3>');
+      }
+      const stateObj = tiktokOauthStates.get(state);
+      tiktokOauthStates.delete(state);
+      const cfg = getStudioConfig();
+      const form = new URLSearchParams({
+        client_key: cfg.tiktokClientKey,
+        client_secret: cfg.tiktokClientSecret,
+        code,
+        grant_type: 'authorization_code',
+        redirect_uri: stateObj.redirectUri,
+      });
+      const rTok = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      });
+      const jTok = await rTok.json().catch(() => ({}));
+      if (!rTok.ok || !jTok.access_token) {
+        return res.status(400).send(`<h3>TikTok Token Error</h3><pre>${JSON.stringify(jTok)}</pre>`);
+      }
+
+      let username = '';
+      let displayName = '';
+      try {
+        const rUser = await fetch('https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username', {
+          headers: { Authorization: `Bearer ${jTok.access_token}` },
+        });
+        const jUser = await rUser.json().catch(() => ({}));
+        username = String(jUser?.data?.user?.username || '').trim();
+        displayName = String(jUser?.data?.user?.display_name || '').trim();
+      } catch (_) {}
+
+      const expiresAt = jTok.expires_in ? new Date(Date.now() + Number(jTok.expires_in) * 1000).toISOString() : null;
+      saveStudioConfigPatch({
+        tiktokAccessToken: String(jTok.access_token),
+        tiktokRefreshToken: String(jTok.refresh_token || ''),
+        tiktokExpiresAt: expiresAt,
+        tiktokOpenId: String(jTok.open_id || ''),
+        tiktokUsername: username,
+        tiktokDisplayName: displayName,
+        publishTikTok: true,
+      });
+
+      res.send(`<!doctype html><html><body style="background:#0a0c16;color:#f8fafc;font-family:sans-serif;display:grid;place-items:center;height:100vh;text-align:center"><div><h2 style="color:#34d399">✅ TikTok Connected Successfully!</h2><p>Account: <strong>${username ? '@' + username : (displayName || 'TikTok Account')}</strong></p><p>Redirecting back to AI Content Studio…</p><script>setTimeout(()=>window.location.href='/wp-admin#content_studio',1500);</script></div></body></html>`);
+    } catch (err) {
+      res.status(500).send(`<h3>TikTok Callback Error</h3><p>${err?.message || err}</p>`);
+    }
+  });
+
+  app.post('/api/admin/content-studio/tiktok/disconnect', adminAuth, (_req, res) => {
+    try {
+      saveStudioConfigPatch({
+        publishTikTok: false,
+        tiktokAccessToken: '',
+        tiktokRefreshToken: '',
+        tiktokExpiresAt: null,
+        tiktokOpenId: '',
+        tiktokUsername: '',
+        tiktokDisplayName: '',
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Disconnect failed' });
     }
   });
 
