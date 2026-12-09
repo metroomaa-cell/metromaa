@@ -32,6 +32,9 @@ import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js
 import { registerOmnichannelRoutes } from './omnichannel_engine.js';
 import { registerContentStudioRoutes } from './content_studio_engine.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
+import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
+
+let omniNotifyOrderLifecycle = null;
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 initStorageProtection();
@@ -4900,8 +4903,8 @@ setWhatsAppVerifierDeps({
   evaluateAdvancePolicy: (args) => evaluateAdvancePolicy(args),
 });
 
-// Register Unified Omnichannel Message Dashboard (Messenger, Instagram, Telegram, WhatsApp, Web Chat)
-registerOmnichannelRoutes(app, {
+// Register Unified Omnichannel Message Dashboard (Messenger, Instagram, Telegram, TikTok, WhatsApp, Web Chat)
+const omniEngineApi = registerOmnichannelRoutes(app, {
   adminAuth,
   getPersistentDataDirectory,
   getIntegrations,
@@ -4932,6 +4935,9 @@ registerOmnichannelRoutes(app, {
   resolveStoreBrand,
   cleanBDPhone,
 });
+if (omniEngineApi && typeof omniEngineApi.notifyOrderLifecycle === 'function') {
+  omniNotifyOrderLifecycle = omniEngineApi.notifyOrderLifecycle;
+}
 
 // Register AI Content Studio & Regular Auto-Publisher (Posters, High-Demand Videos, 5★ Review Cards & Screenshots)
 registerContentStudioRoutes(app, {
@@ -5062,6 +5068,12 @@ async function notifyOrder(o, kind) {
     // Automated Web Push Notification (Admin New Order + Discreet Customer Status)
     try {
       sendOrderPushNotifications(o, kind).catch(() => {});
+    } catch (_) {}
+    // Automated Cross-Platform Order Lifecycle Notification (Messenger, Instagram, TikTok, Telegram + WhatsApp Fallback!)
+    try {
+      if (typeof omniNotifyOrderLifecycle === 'function' && kind === 'status' && o?.status) {
+        omniNotifyOrderLifecycle({ order: o, eventType: o.status }).catch(() => {});
+      }
     } catch (_) {}
   } catch {}
 }
@@ -10907,6 +10919,15 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       const enr = await enrichProductKnowledgeFromWeb(chatProductForKb, userText).catch(() => null);
       if (enr?.ok && enr.knowledge) resolvedKb = enr.knowledge;
     }
+    const webIdentityIntel = resolveCustomerIdentityIntelligence({
+      channel: 'web_chat',
+      externalUserId: String(visitorId || session.visitorId || session.id || ''),
+      phone: session.visitorPhone || '',
+      orders: getOrders() || [],
+      deliveryInside: insideDhakaFee,
+      deliveryOutside: outsideDhakaFee,
+      maxOrdersPerDay: Number(settings?.fraudDetector?.maxOrdersPerDay || 1),
+    });
     const sfTrainBlock = buildStorefrontTrainingPromptBlock();
 
     const sysPrompt = `You are "Saika" (সাইকা), the warm, fast, smart Bangladeshi shopping & skincare/wellness consultant for "${storeName}".
@@ -10917,6 +10938,7 @@ ${trackedOrderCard ? `Matched Order: #${trackedOrderCard.id}, status="${trackedO
 Products (${catalogSummary.length} active items): ${JSON.stringify(catalogSummary)}
 ${landingSummaryLines ? `Special Landing Page Offers:\n${landingSummaryLines}` : ''}
 ${sfTrainBlock}
+${webIdentityIntel?.aiPromptBlock ? `\n${webIdentityIntel.aiPromptBlock}\n` : ''}
 STRICT RULES:
 1. LANGUAGE PRIORITY: ${preferEnglish ? 'The customer wrote clearly in English, so reply concisely in polite English.' : 'FIRST PRIORITY IS BANGLA (বাংলা)! Always reply in natural, warm, polite Bangladeshi Bengali (বাংলা), even if the user wrote Banglish or short English words.'}
 2. GENDER-NEUTRAL RESPECTFUL ADDRESS: NEVER assume customer gender! Do NOT call any customer "আপু" or "ভাইয়া" unless they explicitly identify themselves. Always use polite gender-neutral "আপনি" / "স্যার/ম্যাম".
@@ -11027,9 +11049,25 @@ STRICT RULES:
                 }
                 if (parsed.createOrder && typeof parsed.createOrder === 'object') {
                   const co = parsed.createOrder;
-                  const cleanCoPhone = cleanBDPhone(co.phone || session.visitorPhone || '');
+                  const cleanCoPhone = cleanBDPhone(co.phone || session.visitorPhone || webIdentityIntel?.savedPhone || '');
+                  const resolvedCoAddr = String(co.address || webIdentityIntel?.savedAddress || '').trim();
+                  const resolvedCoName = String(co.name || session.visitorName || webIdentityIntel?.savedName || 'Customer').trim();
                   const fakePhoneCheck = isFakeBDPhone(cleanCoPhone);
-                  if (/^01[3-9]\d{8}$/.test(cleanCoPhone) && !fakePhoneCheck?.fake && co.address && String(co.address).trim().length >= 5) {
+                  if (/^01[3-9]\d{8}$/.test(cleanCoPhone) && !fakePhoneCheck?.fake && resolvedCoAddr.length >= 5) {
+                    const orderWebIdentity = resolveCustomerIdentityIntelligence({
+                      channel: 'web_chat',
+                      externalUserId: String(visitorId || session.visitorId || session.id || ''),
+                      phone: cleanCoPhone,
+                      orders: getOrders() || [],
+                      deliveryInside: insideDhakaFee,
+                      deliveryOutside: outsideDhakaFee,
+                      maxOrdersPerDay: Number(settings?.fraudDetector?.maxOrdersPerDay || 1),
+                    });
+                    if (orderWebIdentity.trustTier === 'blacklisted') {
+                      aiReplyText = preferEnglish
+                        ? 'Sorry, direct checkout is currently unavailable for this account. Please contact our support team.'
+                        : 'দুঃখিত, এই মুহূর্তে এই অ্যাকাউন্ট থেকে সরাসরি অর্ডার কনফার্ম করা যাচ্ছে না। অনুগ্রহ করে আমাদের সাপোর্ট টিমের সাথে যোগাযোগ করুন।';
+                    } else {
                     const orderItems = [];
                     if (Array.isArray(co.items) && co.items.length > 0) {
                       for (const rawIt of co.items) {
@@ -11060,7 +11098,7 @@ STRICT RULES:
                       const chosenProd = orderItems[0];
                       const qty = chosenProd.qty;
                       const itemsLabel = orderItems.map((it) => `${it.name} ×${it.qty}`).join(' + ');
-                      const addrClean = String(co.address || '').trim();
+                      const addrClean = resolvedCoAddr;
                       const geoPreview = normalizeBDAddress(addrClean, co.area);
                       if (!geoPreview.isAddressComplete) {
                         aiReplyText = preferEnglish ? geoPreview.missingAddressReasonEn : geoPreview.missingAddressReasonBn;
@@ -11100,7 +11138,7 @@ STRICT RULES:
                         }
                         if (sameProdCount >= maxSameProd) {
                           fraudBlockedMsg = fd.sameProductNoticeBn || 'আপনি ইতিমধ্যে এই পণ্যটির জন্য একটি অর্ডার করেছেন। আমাদের টিম আগের অর্ডারটি কনফার্ম করবে।';
-                        } else if (devPhoneDay >= maxOrdersDevice) {
+                        } else if (devPhoneDay >= maxOrdersDevice || orderWebIdentity.isIdDailyLimitReached) {
                           fraudBlockedMsg = fd.maxOrdersNoticeBn || 'আপনার নম্বর বা ডিভাইস থেকে আজকের সর্বোচ্চ অর্ডার সংখ্যা পূর্ণ হয়েছে। সাহায্যের জন্য হোয়াটসঅ্যাপে যোগাযোগ করুন।';
                         } else if (ipDay >= maxOrdersIp) {
                           fraudBlockedMsg = fd.ipLimitNoticeBn || 'আপনার নেটওয়ার্ক থেকে আজকের সর্বোচ্চ অর্ডারের সীমা পূর্ণ হয়েছে। সাহায্যের জন্য হোয়াটসঅ্যাপে যোগাযোগ করুন।';
@@ -11121,9 +11159,21 @@ STRICT RULES:
                           fraudCheck,
                           evaluateAdvancePolicy,
                         });
-                        const advPolicy = ver.advPolicy || { required: false, advanceAmount: 0 };
-                        const finalStatus = ver.status || 'pending';
-                        const finalPayment = ver.payment || 'cash_on_delivery';
+                        let advPolicy = ver.advPolicy || { required: false, advanceAmount: 0 };
+                        let finalStatus = ver.status || 'pending';
+                        let finalPayment = ver.payment || 'cash_on_delivery';
+                        const forceWebIdentityAdv = Boolean(orderWebIdentity.mustRequireAdvance);
+                        if (forceWebIdentityAdv) {
+                          const reqAdv = Math.max(Number(advPolicy.advanceAmount || 0), Number(delivery || insideDhakaFee));
+                          advPolicy = {
+                            ...advPolicy,
+                            required: true,
+                            advanceAmount: reqAdv,
+                            reason: orderWebIdentity.riskReasons.join('; ') || 'Previous unreceived/returned order on this identity',
+                          };
+                          finalStatus = 'awaiting_advance';
+                          finalPayment = 'advance_required';
+                        }
                         const finalGeo = ver.geo || geoPreview;
                         const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
                         const nowIso = new Date().toISOString();
@@ -11136,8 +11186,14 @@ STRICT RULES:
                           landing: activeLanding?.slug || '',
                           deviceId: visitorId || session.visitorId || '',
                           ip: clientIp,
+                          chatOrigin: {
+                            channel: 'web_chat',
+                            externalUserId: String(visitorId || session.visitorId || session.id || ''),
+                            customerLastInboundAt: nowIso,
+                          },
+                          identityTrustTier: orderWebIdentity.trustTier,
                           customer: {
-                            name: String(co.name || session.visitorName || 'Customer').trim(),
+                            name: resolvedCoName,
                             phone: cleanCoPhone,
                             address: finalGeo.normalizedAddress || addrClean,
                             rawAddress: addrClean,
@@ -11145,7 +11201,7 @@ STRICT RULES:
                             district: finalGeo.district || (finalGeo.area === 'inside' ? 'Dhaka' : ''),
                             thana: finalGeo.thana || '',
                             ip: clientIp,
-                            note: `Created via Storefront Saika AI Live Chat · ${ver.verificationRecord?.reasonBn || ''}`
+                            note: `Created via Storefront Saika AI Live Chat · ${ver.verificationRecord?.reasonBn || ''}${forceWebIdentityAdv ? ` · 🛡️ Identity Shield: ${orderWebIdentity.riskReasons.join(' | ')}` : ''}`
                           },
                           items: orderItems,
                           itemsTotal,
@@ -11155,16 +11211,30 @@ STRICT RULES:
                           advanceRequired: Boolean(advPolicy?.required),
                           advanceAmount: Number(advPolicy?.advanceAmount || 0),
                           saikaVerification: ver.verificationRecord,
-                          history: [{ status: finalStatus, at: nowIso, by: finalStatus === 'confirmed' ? 'Saika AI Auto-Approved (Web Chat)' : 'Saika AI Chat', note: ver.verificationRecord?.reasonBn || '' }]
+                          history: [{ status: finalStatus, at: nowIso, by: finalStatus === 'confirmed' ? 'Saika AI Auto-Approved (Web Chat)' : (forceWebIdentityAdv ? 'Saika Identity Anti-Fraud Shield (Web Chat)' : 'Saika AI Chat'), note: forceWebIdentityAdv ? `Advance ৳${advPolicy.advanceAmount} required (${orderWebIdentity.riskReasons.join(', ')})` : (ver.verificationRecord?.reasonBn || '') }]
                         });
+                        try {
+                          recordCustomerIdentity({
+                            channel: 'web_chat',
+                            externalUserId: String(visitorId || session.visitorId || session.id || ''),
+                            name: resolvedCoName,
+                            phone: cleanCoPhone,
+                            address: finalGeo.normalizedAddress || addrClean,
+                            district: finalGeo.district || (finalGeo.area === 'inside' ? 'Dhaka' : ''),
+                            thana: finalGeo.thana || '',
+                            area: finalGeo.area,
+                            orderId: newOrderId,
+                            source: 'website_ai_chat',
+                          });
+                        } catch (_) {}
                         orderCreatedCard = formatTrackableOrderSummary(newOrder);
                         session.visitorPhone = cleanCoPhone;
-                        session.visitorName = String(co.name || session.visitorName || 'Customer').trim();
+                        session.visitorName = resolvedCoName;
                         const isAutoApproved = finalStatus === 'confirmed';
                         aiReplyText = advPolicy?.required
                           ? (preferEnglish
-                            ? `⚠️ Thank you ${session.visitorName}! Your order #${newOrderId} (${itemsLabel}, Total ৳${total}) has been placed. An advance of ৳${advPolicy.advanceAmount} is required to confirm dispatch.`
-                            : `⚠️ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${itemsLabel}, মোট ৳${total}) গ্রহণ করা হয়েছে। কনফার্ম করতে ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।`)
+                            ? `⚠️ Thank you ${session.visitorName}! Your order #${newOrderId} (${itemsLabel}, Total ৳${total}) has been placed. An advance delivery charge of ৳${advPolicy.advanceAmount} is required to confirm dispatch.`
+                            : `⚠️ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${itemsLabel}, মোট ৳${total}) গ্রহণ করা হয়েছে।${orderWebIdentity.politeReturnReminderBn ? `\n\n🙏 ${orderWebIdentity.politeReturnReminderBn}` : ` কনফার্ম করতে ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।`}`)
                           : isAutoApproved
                           ? (preferEnglish
                             ? `✅ Thank you ${session.visitorName}! Your order #${newOrderId} (${itemsLabel}, Total ৳${total} incl. delivery) is verified & confirmed!`
@@ -11174,18 +11244,19 @@ STRICT RULES:
                             : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${itemsLabel}, ডেলিভারিসহ মোট ৳${total}) গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।`);
                         try {
                           addStaffNotification({
-                            type: ver.isHighRisk ? 'fraud_alert' : 'new_order',
+                            type: (ver.isHighRisk || forceWebIdentityAdv) ? 'fraud_alert' : 'new_order',
                             toUsername: 'all',
                             fromUsername: 'ai-agent',
                             fromName: 'Saika AI Chat',
                             phone: cleanCoPhone,
                             customerName: session.visitorName,
                             orderId: newOrderId,
-                            message: `${isAutoApproved ? '✅ [Auto-Approved]' : (ver.isHighRisk ? '🔴 [High-Risk Hold]' : '🛍️ [Pending Review]')} ওয়েবসাইট AI চ্যাট #${newOrderId} (${itemsLabel}, ৳${total}) · ${ver.verificationRecord?.reasonBn || ''}`
+                            message: `${isAutoApproved ? '✅ [Auto-Approved]' : ((ver.isHighRisk || forceWebIdentityAdv) ? '🔴 [High-Risk Hold]' : '🛍️ [Pending Review]')} ওয়েবসাইট AI চ্যাট #${newOrderId} (${itemsLabel}, ৳${total}) · ${forceWebIdentityAdv ? orderWebIdentity.riskReasons.join(' | ') : (ver.verificationRecord?.reasonBn || '')}`
                           });
                         } catch (_) {}
                       }
                       }
+                    }
                     }
                   } else if (/অর্ডার(?:টি)?\s*(?:সফলভাবে\s*)?কনফার্ম\s*(?:হয়েছে|করা\s*হয়েছে)|order\s+(?:is\s+|has\s+been\s+)?confirmed/i.test(aiReplyText)) {
                     aiReplyText = preferEnglish
@@ -12366,7 +12437,8 @@ function executeAiCallTool(name, args, session) {
     }
     const history = Array.isArray(existing.history) ? [...existing.history] : [];
     history.push({ at: new Date().toISOString(), by: 'AI Voice Agent', action: `Status -> ${st}${args?.note ? ` (${args.note})` : ''}` });
-    updateOrder(oid, { status: st, history });
+    const updatedVoiceOrd = updateOrder(oid, { status: st, history });
+    if (updatedVoiceOrd) notifyOrder(updatedVoiceOrd, 'status');
     session.finalOutcome = st;
     actions.push({ tool: 'update_order_status', orderId: oid, status: st });
     return { result: { ok: true, orderId: oid, status: st }, actions };
@@ -14804,7 +14876,8 @@ app.post('/api/admin/ai-copilot/ask', adminAuth, requireSaikaPermission, async (
       const orders = getOrders() || [];
       const found = orders.find((o) => String(o.customer?.phone || '').replace(/\D/g, '').endsWith(targetPhone.slice(-10)));
       if (found) {
-        updateOrder(found.id, { status: 'confirmed' });
+        const updatedOwnerOrd = updateOrder(found.id, { status: 'confirmed' });
+        if (updatedOwnerOrd) notifyOrder(updatedOwnerOrd, 'status');
         executedActions.push({ type: 'order_confirmed', orderId: found.id, customer: found.customer?.name, phone: targetPhone });
       }
     }

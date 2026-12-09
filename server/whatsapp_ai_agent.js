@@ -20,6 +20,7 @@ import {
 import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { getActiveVisionCatalog } from './whatsapp_vision_bot.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
+import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dir, 'data');
@@ -858,6 +859,15 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
         .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0] || null;
     })();
     const recentPendingOrder = recentModifiableOrder?.status === 'pending' ? recentModifiableOrder : null;
+    const waIdentityIntel = resolveCustomerIdentityIntelligence({
+      channel: 'whatsapp',
+      externalUserId: remoteJid,
+      phone: senderClean || senderPhone,
+      orders: allOrdersNow,
+      deliveryInside,
+      deliveryOutside,
+      maxOrdersPerDay: Number(settings?.fraudDetector?.maxOrdersPerDay || 1),
+    });
 
     const toneGuide =
       aiConfig.tone === 'professional'
@@ -888,6 +898,7 @@ ${JSON.stringify(faqs)}
 
 THIS CUSTOMER'S RECENT ORDERS & SAVED DELIVERY PROFILE (If customer says "তোমার কাছেতো আছেই" / "আগের ঠিকানাতেই দাও", USE the saved customerName & customerAddress from here directly!):
 ${JSON.stringify(ordersCtx)}
+${waIdentityIntel?.aiPromptBlock ? `\n${waIdentityIntel.aiPromptBlock}\n` : ''}
 
 RECENT CONVERSATION HISTORY (oldest to newest):
 ${JSON.stringify(memory.turns)}
@@ -1224,12 +1235,12 @@ Return STRICT JSON ONLY:
       }
     }
 
-    // 3. Handle Chat-to-Order Creation (Single OR Multi-Product Combo + Live Parallel FraudCheck + Smart Auto-Merge!)
+    // 3. Handle Chat-to-Order Creation (Single OR Multi-Product Combo + Identity Anti-Fraud Shield + Live Parallel FraudCheck + Smart Auto-Merge!)
     if (aiRes.intent === 'create_order' && aiConfig.chatToOrderEnabled && aiRes.orderDraft) {
       const d = aiRes.orderDraft;
-      const validPhone = normalizePhoneBD(d.phone) || senderClean || normalizePhoneBD(senderPhone);
-      const cleanName = String(d.name || pushName || '').trim();
-      const cleanAddr = String(d.address || '').trim();
+      const validPhone = normalizePhoneBD(d.phone) || senderClean || normalizePhoneBD(senderPhone) || normalizePhoneBD(waIdentityIntel?.savedPhone || '');
+      const cleanName = String(d.name || waIdentityIntel?.savedName || sanitizeWaPushName(pushName) || '').trim();
+      const cleanAddr = String(d.address || waIdentityIntel?.savedAddress || '').trim();
 
       if (!validPhone || !cleanName || !cleanAddr) {
         const missing = [];
@@ -1239,6 +1250,23 @@ Return STRICT JSON ONLY:
         const detailsReply = `অর্ডারটি কনফার্ম করতে অনুগ্রহ করে ${missing.join(', ')} লিখে দিন।`;
         await simulateHumanTypingAndSend(remoteJid, detailsReply);
         recordTurn(chatKey, 'assistant', detailsReply);
+        return true;
+      }
+
+      // Cross-SIM Identity Anti-Fraud Shield re-check with the submitted phone number
+      const orderIdentityIntel = resolveCustomerIdentityIntelligence({
+        channel: 'whatsapp',
+        externalUserId: remoteJid,
+        phone: validPhone,
+        orders: allOrdersNow,
+        deliveryInside,
+        deliveryOutside,
+        maxOrdersPerDay: Number(settings?.fraudDetector?.maxOrdersPerDay || 1),
+      });
+      if (orderIdentityIntel.trustTier === 'blacklisted') {
+        const blkMsg = 'দুঃখিত, এই মুহূর্তে এই অ্যাকাউন্ট থেকে সরাসরি অর্ডার কনফার্ম করা যাচ্ছে না। অনুগ্রহ করে আমাদের সাপোর্ট টিমের সাথে যোগাযোগ করুন।';
+        await simulateHumanTypingAndSend(remoteJid, blkMsg);
+        recordTurn(chatKey, 'assistant', blkMsg);
         return true;
       }
 
@@ -1309,8 +1337,8 @@ Return STRICT JSON ONLY:
           recordTurn(chatKey, 'assistant', blocked);
           return true;
         }
-        if (dayCount >= maxPerDay) {
-          const blocked = `${cleanNotice(fd.maxOrdersNoticeBn, 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।')}${existingRef}`;
+        if (dayCount >= maxPerDay || orderIdentityIntel.isIdDailyLimitReached) {
+          const blocked = `${cleanNotice(fd.maxOrdersNoticeBn, 'আপনার অ্যাকাউন্ট বা নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।')}${existingRef}`;
           await simulateHumanTypingAndSend(remoteJid, blocked);
           recordTurn(chatKey, 'assistant', blocked);
           return true;
@@ -1328,8 +1356,21 @@ Return STRICT JSON ONLY:
         fraudCheck: runWaFraudCheckFn,
         evaluateAdvancePolicy: injectedEvaluateAdvancePolicy,
       });
-      const advPolicy = waVer.advPolicy || { required: false, advanceAmount: 0 };
-      const waStatus = waVer.status || 'pending';
+      let advPolicy = waVer.advPolicy || { required: false, advanceAmount: 0 };
+      let waStatus = waVer.status || 'pending';
+      let waPayment = waVer.payment || 'cash_on_delivery';
+      const forceIdentityAdvance = Boolean(orderIdentityIntel.mustRequireAdvance);
+      if (forceIdentityAdvance) {
+        const reqAdv = Math.max(Number(advPolicy.advanceAmount || 0), Number(deliveryFee || (isDhaka ? deliveryInside : deliveryOutside)));
+        advPolicy = {
+          ...advPolicy,
+          required: true,
+          advanceAmount: reqAdv,
+          reason: orderIdentityIntel.riskReasons.join('; ') || 'Previous unreceived/returned order on this customer identity',
+        };
+        waStatus = 'awaiting_advance';
+        waPayment = 'advance_required';
+      }
       const assignedStaff = autoAssignOnlineStaff('whatsapp_ai');
       const nowIso = new Date().toISOString();
       const created = addOrder({
@@ -1341,32 +1382,69 @@ Return STRICT JSON ONLY:
           area: waGeo.area,
           district: waGeo.district || (isDhaka ? 'Dhaka' : ''),
           thana: waGeo.thana || '',
-          note: `Created via WhatsApp Smart AI · ${waVer.verificationRecord?.reasonBn || ''}`,
+          note: `Created via WhatsApp Smart AI · ${waVer.verificationRecord?.reasonBn || ''}${forceIdentityAdvance ? ` · 🛡️ Identity Shield: ${orderIdentityIntel.riskReasons.join(' | ')}` : ''}`,
         },
         items: resolvedItems,
         itemsTotal,
         delivery: deliveryFee,
         discount: 0,
         total,
-        payment: waVer.payment || 'cash_on_delivery',
+        payment: waPayment,
         advanceRequired: Boolean(advPolicy?.required),
         advanceAmount: Number(advPolicy?.advanceAmount || 0),
         status: waStatus,
         source: 'whatsapp_ai',
+        chatOrigin: {
+          channel: 'whatsapp',
+          externalUserId: remoteJid,
+          customerLastInboundAt: nowIso,
+        },
+        identityTrustTier: orderIdentityIntel.trustTier,
         saikaVerification: waVer.verificationRecord,
         assignedTo: assignedStaff?.username || '',
         history: [{
           status: waStatus,
           at: nowIso,
-          by: waStatus === 'confirmed' ? 'Saika AI Auto-Approved (WhatsApp)' : 'Saika AI (WhatsApp)',
-          note: waVer.verificationRecord?.reasonBn || '',
+          by: waStatus === 'confirmed' ? 'Saika AI Auto-Approved (WhatsApp)' : (forceIdentityAdvance ? 'Saika Identity Anti-Fraud Shield (WhatsApp)' : 'Saika AI (WhatsApp)'),
+          note: forceIdentityAdvance ? `Advance ৳${advPolicy.advanceAmount} required (${orderIdentityIntel.riskReasons.join(', ')})` : (waVer.verificationRecord?.reasonBn || ''),
         }],
       });
+      try {
+        recordCustomerIdentity({
+          channel: 'whatsapp',
+          externalUserId: remoteJid,
+          name: cleanName,
+          phone: validPhone,
+          address: waGeo.normalizedAddress || cleanAddr,
+          district: waGeo.district || (isDhaka ? 'Dhaka' : ''),
+          thana: waGeo.thana || '',
+          area: waGeo.area,
+          orderId: created.id,
+          source: 'whatsapp_ai',
+        });
+      } catch (_) {}
+      if (forceIdentityAdvance) {
+        try {
+          addStaffNotification({
+            type: 'fraud_alert',
+            toUsername: 'all',
+            fromUsername: 'whatsapp_ai',
+            fromName: 'Saika Identity Shield (WHATSAPP)',
+            phone: validPhone,
+            customerName: cleanName,
+            orderId: created.id,
+            message: `🛡️ [WhatsApp Identity Shield — Advance ৳${advPolicy.advanceAmount}] #${created.id} · ${orderIdentityIntel.riskReasons.join(' | ')}`,
+          });
+        } catch (_) {}
+      }
 
       const addrDisplay = waGeo.normalizedAddress || cleanAddr;
       let orderConfirmReply = '';
       if (advPolicy?.required) {
-        orderConfirmReply = `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ)\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।\n📍 ঠিকানা: ${addrDisplay}`;
+        const politeNote = orderIdentityIntel.politeReturnReminderBn
+          ? `\n\n🙏 ${orderIdentityIntel.politeReturnReminderBn}`
+          : `\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম ডেলিভারি চার্জ প্রযোজ্য (বাকি ৳${Math.max(0, total - advPolicy.advanceAmount)} পণ্য হাতে পেয়ে দেবেন)।`;
+        orderConfirmReply = `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ)\n📍 ঠিকানা: ${addrDisplay}${politeNote}`;
       } else if (waStatus === 'confirmed') {
         orderConfirmReply = `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
       } else {

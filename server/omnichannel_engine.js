@@ -3,6 +3,11 @@ import { dirname, join } from 'path';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
 import { createCommentAutomationEngine } from './comment_automation_engine.js';
+import {
+  recordCustomerIdentity,
+  resolveCustomerIdentityIntelligence,
+  setCustomerIdentityFlag,
+} from './customer_identity_shield.js';
 
 const DEFAULT_QUICK_REPLIES = [
   { id: 'qr_price', shortcut: '/price', label: 'দাম ও অফার', text: 'আসসালামু আলাইকুম! আমাদের বর্তমান অফার প্রাইস ও বিস্তারিত নিচে দিচ্ছি। অর্ডার করতে আপনার নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা দিন।' },
@@ -48,6 +53,7 @@ export function registerOmnichannelRoutes(app, deps) {
   const profileCache = new Map();
   const seenExternalMsgIds = new Map(); // dedupe webhook retries
   const recentBotSentMetaIds = new Map(); // avoid treating our own bot messages as staff is_echo
+  const sentOrderLifecycleKeys = new Map(); // idempotent dedupe for cross-platform order status notifications
   const inFlightOmniThreads = new Set(); // active AI generation per thread
   const pendingOmniThreads = new Map(); // non-overwriting merged queue for follow-up messages while AI is busy
   const debounceOmniBuffers = new Map(); // smart 2.2s message batching buffer for rapid split bubbles (photo+text, name+addr+phone)
@@ -558,7 +564,7 @@ export function registerOmnichannelRoutes(app, deps) {
     }
   }
 
-  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], cfg, businessConnectionId = '' }) {
+  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], cfg, businessConnectionId = '', metaTag = '' }) {
     const cleanText = String(text || '').trim();
     const cleanImgs = [];
     for (const u of [...(Array.isArray(imageUrls) ? imageUrls : []), imageUrl]) {
@@ -648,16 +654,18 @@ export function registerOmnichannelRoutes(app, deps) {
           : (cfg.messenger.pageId || 'me');
         const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(targetNode)}/messages?access_token=${encodeURIComponent(token)}`;
         let lastMsgId = '';
-        // Send text FIRST for instant perceived delivery (no waiting on Meta remote image fetch!)
+        // Send text FIRST for instant perceived delivery (supports Meta official POST_PURCHASE_UPDATE tag after 24h!)
         if (cleanText) {
+          const metaPayload = {
+            recipient: { id: externalUserId },
+            messaging_type: metaTag ? 'MESSAGE_TAG' : 'RESPONSE',
+            ...(metaTag ? { tag: metaTag } : {}),
+            message: { text: cleanText.slice(0, 1950) },
+          };
           const rTxt = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              recipient: { id: externalUserId },
-              messaging_type: 'RESPONSE',
-              message: { text: cleanText.slice(0, 1950) },
-            }),
+            body: JSON.stringify(metaPayload),
           });
           const jTxt = await rTxt.json().catch(() => ({}));
           if (!rTxt.ok) return { ok: false, error: jTxt?.error?.message || `Meta HTTP ${rTxt.status}` };
@@ -732,6 +740,170 @@ export function registerOmnichannelRoutes(app, deps) {
     }
 
     return { ok: false, error: `Unsupported channel: ${channel}` };
+  }
+
+  /**
+   * Cross-Platform Order Lifecycle Notification Dispatcher:
+   * Automatically sends Approve / Processing / Shipped / Delivery Reminder / Delivered / Advance / Cancelled updates
+   * directly to the EXACT platform the customer ordered from (Messenger, Instagram, TikTok, Telegram)!
+   * Uses Meta POST_PURCHASE_UPDATE tag after 24h + Automatic WhatsApp fallback if channel rejects delivery.
+   */
+  async function sendOmnichannelOrderNotification({ order, eventType = '', customMessage = '', force = false } = {}) {
+    if (!order || !order.id) return { ok: false, skipped: true, reason: 'Missing order' };
+    const statusKey = String(eventType || order.status || '').toLowerCase().trim();
+    if (!statusKey) return { ok: false, skipped: true, reason: 'Missing eventType' };
+
+    const dedupeKey = `${order.id}:${statusKey}`;
+    const nowMs = Date.now();
+    for (const [k, ts] of sentOrderLifecycleKeys) {
+      if (nowMs - ts > 6 * 3600 * 1000) sentOrderLifecycleKeys.delete(k);
+    }
+    if (!force && sentOrderLifecycleKeys.has(dedupeKey)) {
+      return { ok: true, skipped: true, reason: 'Already notified recently' };
+    }
+
+    const cfg = getOmniConfig();
+    const settings = getSettings() || {};
+    const brand = resolveStoreBrand();
+    const storeName = settings.storeName || brand.name || 'Store';
+    const domain = brand.domain || '';
+    const custName = String(order.customer?.name || 'সম্মানিত কাস্টমার').trim();
+    const custPhone = cleanBDPhone(order.customer?.phone || '');
+    const itemsStr = (order.items || []).map((i) => `${i.name} ×${i.qty || 1}`).join(', ') || 'আপনার পণ্য';
+    const total = Number(order.total || 0);
+    const courierName = order.courier?.provider || order.courier?.name || '';
+    const trackingCode = order.courier?.consignmentCode || order.courier?.consignment || order.courier?.trackingCode || '';
+    const trackingUrl = order.courier?.trackingUrl || '';
+    const advAmt = Number(order.advanceAmount || order.delivery || 80);
+
+    // Resolve target chat origin (order.chatOrigin first, or match recent omnichannel thread by phone!)
+    let targetChannel = String(order.chatOrigin?.channel || '').toLowerCase();
+    let targetExtId = String(order.chatOrigin?.externalUserId || '').trim();
+    let targetBizId = String(order.chatOrigin?.businessConnectionId || '').trim();
+    let lastInboundMs = order.chatOrigin?.customerLastInboundAt ? new Date(order.chatOrigin.customerLastInboundAt).getTime() : 0;
+
+    const omniStore = loadOmniStore();
+    if (!targetChannel || !targetExtId) {
+      if (custPhone && custPhone.length >= 10) {
+        const last10 = custPhone.slice(-10);
+        const matchedThread = omniStore.threads.find((t) => t && ['messenger', 'instagram', 'telegram', 'tiktok'].includes(t.channel) && cleanBDPhone(t.customerPhone || '').endsWith(last10));
+        if (matchedThread) {
+          targetChannel = matchedThread.channel;
+          targetExtId = matchedThread.externalUserId;
+          targetBizId = matchedThread.businessConnectionId || '';
+          const lastIn = [...(matchedThread.messages || [])].reverse().find((m) => m.direction === 'in');
+          if (lastIn?.at) lastInboundMs = new Date(lastIn.at).getTime();
+        }
+      }
+    } else {
+      const matchedThread = omniStore.threads.find((t) => t.id === `${targetChannel}:${targetExtId}`);
+      if (matchedThread) {
+        if (!targetBizId && matchedThread.businessConnectionId) targetBizId = matchedThread.businessConnectionId;
+        const lastIn = [...(matchedThread.messages || [])].reverse().find((m) => m.direction === 'in');
+        if (lastIn?.at) lastInboundMs = new Date(lastIn.at).getTime();
+      }
+    }
+
+    // Build natural Bangladeshi Bengali lifecycle message
+    let msgText = String(customMessage || '').trim();
+    if (!msgText) {
+      if (statusKey === 'confirmed' || statusKey === 'approved') {
+        msgText = `✅ ধন্যবাদ ${custName}! আপনার অর্ডার #${order.id} কনফার্ম (Approved) করা হয়েছে।\n📦 পণ্য: ${itemsStr}\n💰 মোট বিল: ৳${total} (ক্যাশ অন ডেলিভারি)\n🚚 খুব শীঘ্রই পার্সেলটি প্যাকিং করে কুরিয়ারে হস্তান্তর করা হবে। — ${storeName}`;
+      } else if (statusKey === 'processing') {
+        msgText = `📦 প্রিয় ${custName}, আপনার অর্ডার #${order.id} (${itemsStr}) বর্তমানে প্যাকিং চলছে! কুরিয়ারে হ্যান্ডওভার হলেই ট্র্যাকিং আপডেট জানিয়ে দেব। — ${storeName}`;
+      } else if (statusKey === 'shipped' || statusKey === 'in_transit') {
+        msgText = `🚚 দারুণ খবর ${custName}! আপনার অর্ডার #${order.id} (${itemsStr}) কুরিয়ারে পাঠানো হয়েছে।\n💰 পরিশোধযোগ্য বিল: ৳${total}${courierName ? `\n🏢 কুরিয়ার: ${courierName}` : ''}${trackingCode ? `\n🔎 ট্র্যাকিং কোড: ${trackingCode}` : ''}${trackingUrl ? `\n🔗 ট্র্যাক লিংক: ${trackingUrl}` : ''}\n📞 ডেলিভারি ম্যান কল দিলে অনুগ্রহ করে রিসিভ করবেন!`;
+      } else if (statusKey === 'out_for_delivery' || statusKey === 'delivery_reminder') {
+        msgText = `🔔 ডেলিভারি রিমাইন্ডার (${custName}): আপনার অর্ডার #${order.id} (${itemsStr}, বিল ৳${total}) ডেলিভারির পথে রয়েছে! কুরিয়ার রাইডার কল করলে অনুগ্রহ করে ফোনটি রিসিভ করে পার্সেলটি বুঝে নেবেন। ধন্যবাদ! — ${storeName}`;
+      } else if (statusKey === 'delivered') {
+        msgText = `💖 ধন্যবাদ ${custName}! আপনার অর্ডার #${order.id} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে। প্রোডাক্টটি কেমন লাগলো আমাদের জানাবেন${domain ? ` — আবারো ভিজিট করুন: https://${domain}` : ''}! — ${storeName}`;
+      } else if (statusKey === 'awaiting_advance' || statusKey === 'advance_reminder') {
+        msgText = `💳 প্রিয় ${custName}, আপনার অর্ডার #${order.id} (${itemsStr}, মোট ৳${total}) কনফার্ম করে পাঠানোর জন্য শুধু ৳${advAmt} অগ্রিম ডেলিভারি চার্জ প্রযোজ্য (বাকি ৳${Math.max(0, total - advAmt)} পণ্য হাতে পেয়ে দেবেন)। অগ্রিম পাঠিয়ে স্ক্রিনশট বা শেষ ৪ ডিজিট দিলেই আমরা সাথে সাথে পার্সেল পাঠিয়ে দেব! — ${storeName}`;
+      } else if (statusKey === 'cancelled' || statusKey === 'canceled') {
+        msgText = `ℹ️ প্রিয় ${custName}, আপনার অর্ডার #${order.id} বাতিল (Cancelled) করা হয়েছে। পুনরায় অর্ডার করতে বা যেকোনো সহায়তার জন্য আমাদের মেসেজ করুন। — ${storeName}`;
+      } else {
+        return { ok: false, skipped: true, reason: `Unsupported notification status: ${statusKey}` };
+      }
+    }
+
+    // Only auto-dispatch non-WhatsApp channels here (WhatsApp already has its own dedicated Baileys status triggers unless manually forced!)
+    if (!targetChannel || !targetExtId || (targetChannel === 'whatsapp' && !force)) {
+      return { ok: false, skipped: true, reason: 'No omnichannel origin or handled by WhatsApp triggers' };
+    }
+
+    sentOrderLifecycleKeys.set(dedupeKey, nowMs);
+
+    if (targetChannel === 'whatsapp' && force && typeof sendBaileysMessage === 'function' && custPhone) {
+      const waRes = await sendBaileysMessage(custPhone, msgText, order.id, `order_lifecycle_${statusKey}`);
+      return { ok: Boolean(waRes?.sent), channel: 'whatsapp', fallbackUsed: false, error: waRes?.reason || '' };
+    }
+
+    if (!['messenger', 'instagram', 'telegram', 'tiktok'].includes(targetChannel)) {
+      return { ok: false, skipped: true, reason: `Channel ${targetChannel} not push-capable` };
+    }
+
+    // For Messenger / Instagram: automatically use Meta official POST_PURCHASE_UPDATE tag when >23h since customer's last inbound message!
+    const isMetaCh = targetChannel === 'messenger' || targetChannel === 'instagram';
+    const outside24h = isMetaCh && (!lastInboundMs || (nowMs - lastInboundMs) > 23 * 3600 * 1000);
+    let sendRes = await sendChannelOutbound({
+      channel: targetChannel,
+      externalUserId: targetExtId,
+      text: msgText,
+      cfg,
+      businessConnectionId: targetBizId,
+      metaTag: outside24h ? 'POST_PURCHASE_UPDATE' : '',
+    });
+
+    // If Messenger/IG failed with RESPONSE (e.g. window closed), retry immediately once with POST_PURCHASE_UPDATE tag!
+    if (!sendRes.ok && isMetaCh && !outside24h) {
+      sendRes = await sendChannelOutbound({
+        channel: targetChannel,
+        externalUserId: targetExtId,
+        text: msgText,
+        cfg,
+        businessConnectionId: targetBizId,
+        metaTag: 'POST_PURCHASE_UPDATE',
+      });
+    }
+
+    let fallbackUsed = false;
+    // Smart Automatic WhatsApp Fallback: if Messenger/IG/TikTok blocks delivery (e.g. >48h TikTok window), send via WhatsApp so ZERO reminders are missed!
+    if (!sendRes.ok && custPhone && typeof sendBaileysMessage === 'function') {
+      try {
+        const waFallback = await sendBaileysMessage(custPhone, msgText, order.id, `omni_fallback_${statusKey}`);
+        if (waFallback?.sent) {
+          fallbackUsed = true;
+          sendRes = { ok: true, externalMsgId: 'wa_fallback' };
+        }
+      } catch (_) {}
+    }
+
+    // Record notification into Omnichannel Inbox thread so staff can see it in the conversation!
+    try {
+      const freshStore = loadOmniStore();
+      const th = freshStore.threads.find((t) => t.id === `${targetChannel}:${targetExtId}`);
+      if (th) {
+        const atIso = new Date().toISOString();
+        th.messages.push({
+          id: `omn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          externalMsgId: sendRes.externalMsgId || '',
+          direction: 'out',
+          senderType: 'ai',
+          senderName: fallbackUsed ? 'Order Alert (WA Fallback)' : 'Order Alert (Auto)',
+          text: msgText,
+          delivered: Boolean(sendRes.ok),
+          deliveryError: sendRes.ok ? '' : (sendRes.error || ''),
+          at: atIso,
+        });
+        th.lastMessage = msgText.slice(0, 120);
+        th.lastMessageAt = atIso;
+        th.lastDirection = 'out';
+        th.updatedAt = atIso;
+        saveOmniStore(freshStore);
+      }
+    } catch (_) {}
+
+    return { ok: Boolean(sendRes.ok), channel: fallbackUsed ? 'whatsapp_fallback' : targetChannel, fallbackUsed, error: sendRes.ok ? '' : (sendRes.error || '') };
   }
 
   async function generateSaikaOmnichannelReply(thread, userText, cfg, incomingImageUrl = '', incomingAudioUrl = '') {
@@ -811,22 +983,32 @@ export function registerOmnichannelRoutes(app, deps) {
     const orderIdMatch = String(userText || '').match(/\b(DOT-[A-Z0-9]{4,12})\b/i);
     const asksOrderOrApprove = /অর্ডার|পার্সেল|ডেলিভারি|কুরিয়ার|ট্র্যাক|কবে\s*পাব|কোথায়|কনফার্ম|এপ্রুভ|অ্যাপ্রুভ|পেন্ডিং|রিসিভ|যোগ|অ্যাড|এড|২\s*টা|দুইটা|দুটি|কম্বো|কম্ভো|জ্বি|জি|হ্যাঁ|হ্যা|order|parcel|track|status|delivery|confirm|approve|pending|receive|add|both|combo/i.test(userText);
     let recentModifiableOrder = null;
-    // Repeat customer saved profile (from previous order) so "আগের ঠিকানাতেই পাঠাও" works immediately!
-    let savedCustomerProfile = null;
-    if (thread.customerPhone) {
-      const last10 = cleanBDPhone(thread.customerPhone).slice(-10);
+    // Repeat customer saved profile & Cross-Channel Anti-Fraud Identity Intelligence (FB / IG / TikTok / TG / WA)
+    const fdEarly = settings.fraudDetector || {};
+    const identityIntel = resolveCustomerIdentityIntelligence({
+      channel: thread.channel,
+      externalUserId: thread.externalUserId,
+      phone: thread.customerPhone || extractPhoneFromText(userText) || '',
+      orders: allOrders,
+      deliveryInside: delIn,
+      deliveryOutside: delOut,
+      maxOrdersPerDay: Number(fdEarly.maxOrdersPerDay) || 2,
+    });
+    const savedCustomerProfile = identityIntel.hasSavedProfile
+      ? {
+          name: identityIntel.savedName,
+          phone: identityIntel.savedPhone,
+          address: identityIntel.savedAddress,
+          area: identityIntel.savedArea,
+        }
+      : null;
+
+    if (thread.customerPhone || identityIntel.savedPhone) {
+      const last10 = cleanBDPhone(thread.customerPhone || identityIntel.savedPhone).slice(-10);
       if (last10.length === 10) {
         const custSorted = allOrders
           .filter((o) => cleanBDPhone(o.customer?.phone).endsWith(last10))
           .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-        if (custSorted[0]?.customer?.address) {
-          savedCustomerProfile = {
-            name: String(custSorted[0].customer.name || thread.customerName || '').trim(),
-            phone: cleanBDPhone(custSorted[0].customer.phone || thread.customerPhone),
-            address: String(custSorted[0].customer.address || '').trim(),
-            area: custSorted[0].customer.area || '',
-          };
-        }
         recentModifiableOrder = custSorted.find((o) => {
           const st = String(o.status || '').toLowerCase();
           const ageMs = Date.now() - new Date(o.createdAt || 0).getTime();
@@ -920,7 +1102,7 @@ export function registerOmnichannelRoutes(app, deps) {
 Channel: ${thread.channel.toUpperCase()} (TEXT CHAT ONLY — there are NO clickable buttons or product cards!)
 Customer: ${thread.customerName || 'Customer'}${thread.customerPhone ? ` | Phone: ${thread.customerPhone}` : ''}
 Delivery: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). 100% Cash on Delivery across Bangladesh.
-${savedCustomerProfile ? `REPEAT CUSTOMER SAVED PROFILE (USE IF CUSTOMER SAYS "আগের ঠিকানাতেই দাও" / "তোমার কাছেই আছে"): Name="${savedCustomerProfile.name}", Phone="${savedCustomerProfile.phone}", Address="${savedCustomerProfile.address}"` : ''}
+${identityIntel.aiPromptBlock ? `${identityIntel.aiPromptBlock}` : (savedCustomerProfile ? `REPEAT CUSTOMER SAVED PROFILE (USE IF CUSTOMER SAYS "আগের ঠিকানাতেই দাও" / "তোমার কাছেই আছে"): Name="${savedCustomerProfile.name}", Phone="${savedCustomerProfile.phone}", Address="${savedCustomerProfile.address}"` : '')}
 ${lastDiscussedProds.length > 0 ? `RECENTLY DISCUSSED PRODUCTS IN THIS CHAT:\n${lastDiscussedProds.map((p, i) => `${i + 1}) id="${p.id}", name="${p.name}", price=৳${Number(p.salePrice || p.price || 0)}`).join('\n')}\n(If customer wants BOTH / multiple discussed products together, include ALL of them in "createOrder.items" or "sendProductImageIds"!)` : ''}
 ${recentUnavailablePhotoActive ? `RECENT PHOTO CONTEXT: Less than 5 minutes ago, the customer sent a photo of a product that is NOT available in our catalog (${thread.lastPhotoUnavailableSummary || 'unavailable item'}). If they ask "এই প্রডাক্ট টা কি আছে?" or follow up about that photo, confirm politely that the photo's product is NOT in stock — NEVER pretend an unrelated catalog product is the one from their photo!` : ''}
 ${trackedOrder ? `MATCHED LIVE ORDER TO REPORT EXACTLY: Order ID=#${trackedOrder.id}, Status="${trackedStatusBn}" (raw: ${trackedOrder.status}), Items="${(trackedOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", TOTAL_PAYABLE_INCLUDING_DELIVERY=৳${trackedOrder.total} (Delivery=৳${trackedOrder.delivery || 0}), Courier="${trackedOrder.courier?.provider || 'কুরিয়ার অ্যাসাইন হয়নি'}". IMPORTANT: Quote ONLY TOTAL_PAYABLE_INCLUDING_DELIVERY (৳${trackedOrder.total}) and exact Status "${trackedStatusBn}"!` : ''}
@@ -1391,15 +1573,33 @@ or when adding missing item(s) to an existing unshipped order:
         }
       }
 
-      // 3. Safe Chat-to-Order Creation (Single OR Multi-Product Combo + Auto-Merge into recent unshipped order if adding a new product!)
+      // 3. Safe Chat-to-Order Creation (Single OR Multi-Product Combo + Identity Anti-Fraud Shield + Auto-Merge!)
       if (!approvedOrder && !updatedOrder && parsed.createOrder && typeof addOrder === 'function') {
         const co = parsed.createOrder;
-        const cleanCoPhone = cleanBDPhone(toAsciiDigits(co.phone || thread.customerPhone || extractPhoneFromText(userText) || ''));
-        const cleanAddr = String(co.address || '').trim();
-        const cleanName = String(co.name || thread.customerName || 'Customer').trim();
+        const cleanCoPhone = cleanBDPhone(toAsciiDigits(co.phone || thread.customerPhone || extractPhoneFromText(userText) || identityIntel.savedPhone || ''));
+        const cleanAddr = String(co.address || identityIntel.savedAddress || '').trim();
+        const cleanName = String(co.name || identityIntel.savedName || thread.customerName || 'Customer').trim();
         const fakeCheck = typeof isFakeBDPhone === 'function' ? isFakeBDPhone(cleanCoPhone) : { fake: false };
 
-        if (!/^01[3-9]\d{8}$/.test(cleanCoPhone) || fakeCheck?.fake) {
+        // Re-evaluate identity shield WITH the newly supplied phone number (catches phone-switching after a returned order!)
+        const orderIdentityIntel = resolveCustomerIdentityIntelligence({
+          channel: thread.channel,
+          externalUserId: thread.externalUserId,
+          phone: cleanCoPhone,
+          orders: allOrders,
+          deliveryInside: delIn,
+          deliveryOutside: delOut,
+          maxOrdersPerDay: Number(settings.fraudDetector?.maxOrdersPerDay) || 1,
+        });
+
+        if (orderIdentityIntel.blacklisted) {
+          orderAttemptBlocked = true;
+          replyImageUrls = [];
+          replyImageProdIds = [];
+          replyText = preferEnglish
+            ? 'Sorry, new Cash on Delivery orders are currently restricted for this account. Please contact our support team for assistance.'
+            : 'দুঃখিত, এই অ্যাকাউন্ট থেকে বর্তমানে নতুন ক্যাশ অন ডেলিভারি অর্ডার নেওয়া সম্ভব হচ্ছে না। প্রয়োজনে আমাদের সাপোর্ট টিমের সাথে যোগাযোগ করুন।';
+        } else if (!/^01[3-9]\d{8}$/.test(cleanCoPhone) || fakeCheck?.fake) {
           orderAttemptBlocked = true;
           replyImageUrls = [];
           replyImageProdIds = [];
@@ -1478,8 +1678,8 @@ or when adding missing item(s) to an existing unshipped order:
                     .replace(/from\s+this\s+device/gi, 'from your number');
                   if (sameCount >= maxSameProd) {
                     fraudBlockedMsg = `${cleanChatNotice(fd.sameProductNoticeBn, 'আপনার নম্বর থেকে ইতিমধ্যে এই পণ্যটির একটি অর্ডার রয়েছে।')}${existingRef}`;
-                  } else if (dayCount >= maxPerDay) {
-                    fraudBlockedMsg = `${cleanChatNotice(fd.maxOrdersNoticeBn, 'আপনার নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।')}${existingRef}`;
+                  } else if (dayCount >= maxPerDay || orderIdentityIntel.isIdDailyLimitReached) {
+                    fraudBlockedMsg = `${cleanChatNotice(fd.maxOrdersNoticeBn, 'আপনার আইডি বা নম্বর থেকে আজকের সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে।')}${existingRef}`;
                   }
                 }
               }
@@ -1503,17 +1703,28 @@ or when adding missing item(s) to an existing unshipped order:
                   evaluateAdvancePolicy,
                 });
                 const advPolicy = ver.advPolicy || { required: false, advanceAmount: 0 };
-                const finalStatus = ver.status || 'pending';
-                const finalPayment = ver.payment || 'cash_on_delivery';
+                // Identity Anti-Fraud Override: If this Facebook/IG/TikTok/TG ID has a previous unreceived/returned order or Multi-SIM abuse, FORCE delivery charge advance!
+                const forceIdentityAdvance = Boolean(orderIdentityIntel.mustRequireAdvance);
+                const effectiveAdvanceRequired = Boolean(advPolicy.required || forceIdentityAdvance);
+                const effectiveAdvanceAmount = effectiveAdvanceRequired ? Math.max(Number(advPolicy.advanceAmount || 0), delivery) : 0;
+                const finalStatus = effectiveAdvanceRequired ? 'awaiting_advance' : (ver.status || 'pending');
+                const finalPayment = effectiveAdvanceRequired ? 'advance_required' : (ver.payment || 'cash_on_delivery');
                 const finalGeo = ver.geo || geoPreview;
                 const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
                 const nowIso = new Date().toISOString();
+                const lastInMsg = [...(thread.messages || [])].reverse().find((m) => m.direction === 'in');
                 createdOrder = addOrder({
                   id: newOrderId,
                   createdAt: nowIso,
                   status: finalStatus,
                   payment: finalPayment,
                   source: `omnichannel_${thread.channel}`,
+                  chatOrigin: {
+                    channel: thread.channel,
+                    externalUserId: thread.externalUserId,
+                    businessConnectionId: thread.businessConnectionId || '',
+                    customerLastInboundAt: lastInMsg?.at || nowIso,
+                  },
                   customer: {
                     name: cleanName,
                     phone: cleanCoPhone,
@@ -1522,23 +1733,39 @@ or when adding missing item(s) to an existing unshipped order:
                     area: finalGeo.area,
                     district: finalGeo.district || (finalGeo.area === 'inside' ? 'Dhaka' : ''),
                     thana: finalGeo.thana || '',
-                    note: `Created via Saika AI (${thread.channel.toUpperCase()}) · ${ver.verificationRecord?.reasonBn || ''}`,
+                    note: `Created via Saika AI (${thread.channel.toUpperCase()}) · ${forceIdentityAdvance ? `Identity Shield: ${orderIdentityIntel.riskReasonsBn.join('; ')}` : (ver.verificationRecord?.reasonBn || '')}`,
                   },
                   items: resolvedItems,
                   itemsTotal,
                   delivery,
                   discount: 0,
                   total,
-                  advanceRequired: Boolean(advPolicy?.required),
-                  advanceAmount: Number(advPolicy?.advanceAmount || 0),
+                  advanceRequired: effectiveAdvanceRequired,
+                  advanceAmount: effectiveAdvanceAmount,
                   saikaVerification: ver.verificationRecord,
+                  identityTrustTier: orderIdentityIntel.trustTier,
                   history: [{
                     status: finalStatus,
                     at: nowIso,
-                    by: finalStatus === 'confirmed' ? `Saika AI Auto-Approved (${thread.channel})` : `Saika AI (${thread.channel})`,
-                    note: ver.verificationRecord?.reasonBn || '',
+                    by: finalStatus === 'confirmed' ? `Saika AI Auto-Approved (${thread.channel})` : (forceIdentityAdvance ? `Identity Shield Advance Hold (${thread.channel})` : `Saika AI (${thread.channel})`),
+                    note: forceIdentityAdvance ? orderIdentityIntel.riskReasonsBn.join('; ') : (ver.verificationRecord?.reasonBn || ''),
                   }],
                 });
+                // Permanently remember this customer's Facebook/IG/TikTok/TG ID ↔ Name + Phone + Address for future 1-step repeat orders & fraud detection!
+                try {
+                  recordCustomerIdentity({
+                    channel: thread.channel,
+                    externalUserId: thread.externalUserId,
+                    businessConnectionId: thread.businessConnectionId || '',
+                    name: cleanName,
+                    phone: cleanCoPhone,
+                    address: finalGeo.normalizedAddress || cleanAddr,
+                    area: finalGeo.area,
+                    district: finalGeo.district || '',
+                    thana: finalGeo.thana || '',
+                    orderId: newOrderId,
+                  });
+                } catch (_) {}
                 thread.customerPhone = cleanCoPhone;
                 if (cleanName && cleanName !== 'Customer') thread.customerName = cleanName;
                 replyImageUrls = [];
@@ -1546,10 +1773,13 @@ or when adding missing item(s) to an existing unshipped order:
                 const isAutoApproved = finalStatus === 'confirmed';
                 const addrDisplay = finalGeo.normalizedAddress || cleanAddr;
                 const itemsSummaryShort = resolvedItems.map((i) => `${i.name} ×${i.qty}`).join(' + ');
-                if (advPolicy?.required) {
+                if (effectiveAdvanceRequired) {
+                  const politePrefix = forceIdentityAdvance
+                    ? `${preferEnglish ? orderIdentityIntel.politeReturnReminderEn : orderIdentityIntel.politeReturnReminderBn}\n\n`
+                    : '';
                   replyText = preferEnglish
-                    ? `⚠️ Thank you ${cleanName}! Your order #${newOrderId} has been placed.\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total: ৳${total} (Advance ৳${advPolicy.advanceAmount} required)\n📍 Address: ${addrDisplay}`
-                    : `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ)\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।\n📍 ঠিকানা: ${addrDisplay}`;
+                    ? `${politePrefix}⚠️ Thank you ${cleanName}! Your order #${newOrderId} has been placed.\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total: ৳${total} (Advance delivery charge ৳${effectiveAdvanceAmount} required; remaining ৳${Math.max(0, total - effectiveAdvanceAmount)} COD)\n📍 Address: ${addrDisplay}`
+                    : `${politePrefix}⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ)\n💳 কনফার্ম করার জন্য শুধু ৳${effectiveAdvanceAmount} ডেলিভারি চার্জ অগ্রিম প্রযোজ্য (বাকি ৳${Math.max(0, total - effectiveAdvanceAmount)} হাতে পেয়ে দেবেন)।\n📍 ঠিকানা: ${addrDisplay}`;
                 } else if (isAutoApproved) {
                   replyText = preferEnglish
                     ? `✅ Thank you ${cleanName}! Your order is verified & confirmed.\n🧾 Order ID: #${newOrderId}\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total Payable: ৳${total} (incl. ৳${delivery} delivery — Cash on Delivery)\n📍 Address: ${addrDisplay}`
@@ -2763,19 +2993,21 @@ or when adding missing item(s) to an existing unshipped order:
         }));
         const waPaused = Boolean(typeof isWaAiPausedForChat === 'function' && isWaAiPausedForChat(waJid, extId));
         const ordInfo = enrichCustomerOrders(extId);
+        const identityIntel = resolveCustomerIdentityIntelligence({ channel: 'whatsapp', externalUserId: waJid || extId, phone: extId, orders: getOrders ? (getOrders() || []) : [] });
         return res.json({
           thread: {
             id: threadId,
             channel: 'whatsapp',
             externalUserId: extId,
             remoteJid: waJid,
-            customerName: extId,
-            customerPhone: extId,
+            customerName: identityIntel.savedName || extId,
+            customerPhone: identityIntel.savedPhone || extId,
             aiEnabled: getOmniConfig().whatsapp.aiAutoReply !== false && !waPaused,
             humanTakeover: waPaused,
             staffNote: '',
           },
           messages,
+          identityIntel,
           ...ordInfo,
         });
       }
@@ -2798,6 +3030,7 @@ or when adding missing item(s) to an existing unshipped order:
           at: toIsoTimestamp(m.at || m.ts || ws.updatedAt || ws.createdAt),
         }));
         const ordInfo = enrichCustomerOrders(ws.visitorPhone);
+        const identityIntel = resolveCustomerIdentityIntelligence({ channel: 'web_chat', externalUserId: ws.visitorId || extId, phone: ws.visitorPhone || '', orders: getOrders ? (getOrders() || []) : [] });
         return res.json({
           thread: {
             id: threadId,
@@ -2812,11 +3045,12 @@ or when adding missing item(s) to an existing unshipped order:
             staffNote: ws.productContext ? `Viewing: ${ws.productContext}` : '',
           },
           messages,
+          identityIntel,
           ...ordInfo,
         });
       }
 
-      // Messenger / Instagram / Telegram
+      // Messenger / Instagram / Telegram / TikTok
       const store = loadOmniStore();
       const thread = store.threads.find((t) => t.id === threadId);
       if (!thread) return res.status(404).json({ error: 'Thread not found' });
@@ -2825,9 +3059,16 @@ or when adding missing item(s) to an existing unshipped order:
         saveOmniStore(store);
       }
       const ordInfo = enrichCustomerOrders(thread.customerPhone);
+      const identityIntel = resolveCustomerIdentityIntelligence({
+        channel: thread.channel,
+        externalUserId: thread.externalUserId,
+        phone: thread.customerPhone || '',
+        orders: getOrders ? (getOrders() || []) : [],
+      });
       return res.json({
         thread,
         messages: thread.messages || [],
+        identityIntel,
         ...ordInfo,
       });
     } catch (err) {
@@ -3056,4 +3297,48 @@ or when adding missing item(s) to an existing unshipped order:
       res.status(500).json({ error: err?.message || 'Simulation failed' });
     }
   });
+
+  // 1-Click Admin Customer Identity Trust / Blacklist Flag (FB / IG / TikTok / Telegram / WhatsApp / Web)
+  app.post('/api/admin/omnichannel/identity/flag', adminAuth, (req, res) => {
+    try {
+      const channel = String(req.body?.channel || '').trim().toLowerCase();
+      const externalUserId = String(req.body?.externalUserId || '').trim();
+      const phone = String(req.body?.phone || '').trim();
+      const blacklisted = typeof req.body?.blacklisted === 'boolean' ? req.body.blacklisted : undefined;
+      const trustedOverride = typeof req.body?.trustedOverride === 'boolean'
+        ? req.body.trustedOverride
+        : (typeof req.body?.vipOverride === 'boolean' ? req.body.vipOverride : undefined);
+      const blacklistReason = String(req.body?.blacklistReason || '').trim();
+      const updated = setCustomerIdentityFlag({ channel, externalUserId, phone, blacklisted, blacklistReason, trustedOverride });
+      if (!updated) return res.status(400).json({ error: 'Could not resolve customer identity' });
+      const identityIntel = resolveCustomerIdentityIntelligence({
+        channel,
+        externalUserId,
+        phone,
+        orders: getOrders ? (getOrders() || []) : [],
+      });
+      res.json({ ok: true, profile: updated, identityIntel });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Flag update failed' });
+    }
+  });
+
+  // 1-Click Manual Cross-Platform Order Reminder / Status Notification (sends to customer's exact FB/IG/TikTok/TG/WA!)
+  app.post('/api/admin/omnichannel/order-notify', adminAuth, async (req, res) => {
+    try {
+      const orderId = String(req.body?.orderId || '').trim();
+      const eventType = String(req.body?.eventType || 'delivery_reminder').trim();
+      const customMessage = String(req.body?.customMessage || '').trim();
+      const targetOrder = (getOrders ? (getOrders() || []) : []).find((o) => String(o.id || '').toUpperCase() === orderId.toUpperCase());
+      if (!targetOrder) return res.status(404).json({ error: 'Order not found' });
+      const result = await sendOmnichannelOrderNotification({ order: targetOrder, eventType, customMessage, force: true });
+      res.json({ ok: Boolean(result.ok), ...result });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Notification send failed' });
+    }
+  });
+
+  return {
+    notifyOrderLifecycle: sendOmnichannelOrderNotification,
+  };
 }

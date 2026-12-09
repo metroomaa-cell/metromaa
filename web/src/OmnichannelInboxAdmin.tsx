@@ -184,6 +184,9 @@ export function OmnichannelInboxAdmin() {
   const [messages, setMessages] = useState<OmniMsg[]>([]);
   const [custOrders, setCustOrders] = useState<any[]>([]);
   const [orderStats, setOrderStats] = useState({ orderCount: 0, deliveredCount: 0, cancelCount: 0 });
+  const [identityIntel, setIdentityIntel] = useState<any>(null);
+  const [flagBusy, setFlagBusy] = useState(false);
+  const [notifyBusyKey, setNotifyBusyKey] = useState('');
 
   const [draft, setDraft] = useState('');
   const [draftImage, setDraftImage] = useState('');
@@ -277,11 +280,16 @@ export function OmnichannelInboxAdmin() {
       });
       setCustOrders(Array.isArray(d.orders) ? d.orders : []);
       setOrderStats({ orderCount: d.orderCount || 0, deliveredCount: d.deliveredCount || 0, cancelCount: d.cancelCount || 0 });
+      setIdentityIntel(d.identityIntel || null);
       if (syncFormInputs) {
-        setEditPhone(d.thread?.customerPhone || '');
+        const savedPh = d.thread?.customerPhone || d.identityIntel?.savedPhone || '';
+        const savedNm = d.thread?.customerName || d.identityIntel?.savedName || '';
+        const savedAd = d.identityIntel?.savedAddress || '';
+        setEditPhone(savedPh);
         setEditNote(d.thread?.staffNote || '');
-        setOrdName(d.thread?.customerName || '');
-        setOrdPhone(d.thread?.customerPhone || '');
+        setOrdName(savedNm);
+        setOrdPhone(savedPh);
+        setOrdAddr(savedAd);
       }
     } catch (_) {}
   }, []);
@@ -425,10 +433,65 @@ export function OmnichannelInboxAdmin() {
       setActiveId('');
       setActiveThread(null);
       setMessages([]);
+      setIdentityIntel(null);
       flash('ok', L('Thread deleted', 'থ্রেড মুছে ফেলা হয়েছে'));
       loadInbox(true);
     } catch (e: any) {
       flash('err', e.message || L('Delete failed', 'মুছা যায়নি'));
+    }
+  };
+
+  const handleIdentityFlag = async (patch: { blacklisted?: boolean; trustedOverride?: boolean }) => {
+    if (!activeThread || flagBusy) return;
+    setFlagBusy(true);
+    try {
+      const extId = activeThread.externalUserId || activeThread.remoteJid || activeThread.id;
+      const d = await omniFetch('/api/admin/omnichannel/identity/flag', {
+        method: 'POST',
+        body: JSON.stringify({
+          channel: activeThread.channel,
+          externalUserId: extId,
+          phone: editPhone || activeThread.customerPhone || identityIntel?.savedPhone || '',
+          ...patch,
+        }),
+      });
+      if (d?.identityIntel) setIdentityIntel(d.identityIntel);
+      flash('ok', patch.blacklisted === true
+        ? L('Customer ID blacklisted (auto-order blocked)', 'কাস্টমার আইডি ব্ল্যাকলিস্ট করা হয়েছে')
+        : patch.blacklisted === false
+        ? L('Removed from blacklist', 'ব্ল্যাকলিস্ট থেকে সরানো হয়েছে')
+        : patch.trustedOverride === true
+        ? L('Marked as VIP trusted customer', 'VIP ট্রাস্টেড কাস্টমার হিসেবে মার্ক করা হয়েছে')
+        : L('VIP override removed', 'VIP স্ট্যাটাস সরানো হয়েছে'));
+      loadThread(activeId, activeThread.remoteJid);
+    } catch (e: any) {
+      flash('err', e.message || L('Failed to update trust status', 'ট্রাস্ট স্ট্যাটাস আপডেট করা যায়নি'));
+    } finally {
+      setFlagBusy(false);
+    }
+  };
+
+  const handleSendOrderNotify = async (orderId: string, eventType: string) => {
+    const busyKey = `${orderId}:${eventType}`;
+    if (notifyBusyKey) return;
+    setNotifyBusyKey(busyKey);
+    try {
+      const d = await omniFetch('/api/admin/omnichannel/order-notify', {
+        method: 'POST',
+        body: JSON.stringify({ orderId, eventType, force: true }),
+      });
+      if (d?.ok) {
+        const chLabel = String(d.channel || activeThread?.channel || 'chat').toUpperCase();
+        const fbNote = d.fallbackUsed ? L(' (via WhatsApp fallback)', ' (WhatsApp ফলব্যাকে পাঠানো হয়েছে)') : '';
+        flash('ok', L(`Sent ${eventType} update via ${chLabel}${fbNote}`, `${chLabel}-এ আপডেট পাঠানো হয়েছে${fbNote}`));
+        loadThread(activeId, activeThread?.remoteJid);
+      } else {
+        flash('err', d?.error || d?.reason || L('Notification could not be delivered', 'মেসেজ পাঠানো যায়নি'));
+      }
+    } catch (e: any) {
+      flash('err', e.message || L('Failed to send notification', 'নোটিফিকেশন পাঠানো যায়নি'));
+    } finally {
+      setNotifyBusyKey('');
     }
   };
 
@@ -1321,6 +1384,108 @@ export function OmnichannelInboxAdmin() {
               </div>
             ) : rightTab === 'intel' ? (
               <>
+                {/* Customer Identity Memory & Anti-Fraud Shield Card */}
+                {identityIntel && (() => {
+                  const tier = String(identityIntel.trustTier || 'neutral');
+                  const tierCfg = tier === 'blacklisted'
+                    ? { bg: 'rgba(239,68,68,0.14)', border: 'rgba(248,113,113,0.45)', color: '#fca5a5', label: L('⛔ Blacklisted', '⛔ ব্ল্যাকলিস্টেড') }
+                    : tier === 'high_risk'
+                    ? { bg: 'rgba(245,158,11,0.14)', border: 'rgba(251,191,36,0.45)', color: '#fcd34d', label: L('🔴 High-Risk Returner', '🔴 হাই-রিস্ক / রিটার্নার') }
+                    : tier === 'vip'
+                    ? { bg: 'rgba(16,185,129,0.14)', border: 'rgba(52,211,153,0.45)', color: '#6ee7b7', label: L('🟢 VIP Trusted', '🟢 VIP বিশ্বস্ত কাস্টমার') }
+                    : { bg: 'rgba(148,163,184,0.1)', border: 'rgba(148,163,184,0.28)', color: '#cbd5e1', label: L('🟡 New / Normal', '🟡 সাধারণ / নতুন') };
+                  const linkedPhones: string[] = Array.isArray(identityIntel.allPhones) ? identityIntel.allPhones : (Array.isArray(identityIntel.phones) ? identityIntel.phones : []);
+                  const riskReasons: string[] = Array.isArray(isEn ? identityIntel.riskReasonsEn : identityIntel.riskReasonsBn)
+                    ? (isEn ? identityIntel.riskReasonsEn : identityIntel.riskReasonsBn)
+                    : (Array.isArray(identityIntel.riskReasons) ? identityIntel.riskReasons : []);
+                  const isVipOverride = Boolean(identityIntel.trustedOverride || identityIntel.vipOverride);
+                  return (
+                    <div style={{ padding: 10, borderRadius: 12, background: tierCfg.bg, border: `1px solid ${tierCfg.border}`, display: 'flex', flexDirection: 'column', gap: 7 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11, fontWeight: 800, color: tierCfg.color }}>{tierCfg.label}</span>
+                        {(identityIntel.returnedCount || 0) > 0 && (
+                          <span style={{ fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 999, background: 'rgba(239,68,68,0.22)', color: '#fecaca' }}>
+                            {L(`Returned: ${identityIntel.returnedCount}`, `রিটার্ন: ${identityIntel.returnedCount} বার`)}
+                          </span>
+                        )}
+                      </div>
+
+                      {identityIntel.hasSavedProfile && (
+                        <div style={{ fontSize: 11, color: '#e2e8f0', lineHeight: 1.45, background: 'rgba(9,11,18,0.45)', borderRadius: 8, padding: '7px 8px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                          <div style={{ fontSize: 9.5, fontWeight: 800, color: '#f6dc93', marginBottom: 3, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                            {L('Saved Identity Memory', 'সেভড কাস্টমার প্রোফাইল')}
+                          </div>
+                          {identityIntel.savedName && <div>👤 {identityIntel.savedName}</div>}
+                          {identityIntel.savedPhone && <div>📞 {identityIntel.savedPhone}</div>}
+                          {identityIntel.savedAddress && <div>📍 {identityIntel.savedAddress}</div>}
+                        </div>
+                      )}
+
+                      {linkedPhones.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                          {linkedPhones.length >= 2 && (
+                            <span style={{ fontSize: 9.5, fontWeight: 800, padding: '2px 6px', borderRadius: 6, background: 'rgba(245,158,11,0.22)', color: '#fde68a' }}>
+                              {L(`⚠️ ${linkedPhones.length} SIMs Used`, `⚠️ ${linkedPhones.length}টি নম্বর ব্যবহার`)}
+                            </span>
+                          )}
+                          {linkedPhones.slice(0, 4).map((ph) => (
+                            <span key={ph} style={{ fontSize: 10, padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.08)', color: '#f1f5f9', fontFamily: 'monospace' }}>
+                              {ph}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {riskReasons.length > 0 && (
+                        <div style={{ fontSize: 10.5, color: '#fecaca', lineHeight: 1.4 }}>
+                          {riskReasons.map((r, idx) => (
+                            <div key={idx}>• {r}</div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 2 }}>
+                        <button
+                          type="button"
+                          disabled={flagBusy}
+                          onClick={() => handleIdentityFlag({ blacklisted: tier !== 'blacklisted' })}
+                          style={{
+                            padding: '6px 8px',
+                            borderRadius: 8,
+                            border: tier === 'blacklisted' ? '1px solid rgba(52,211,153,0.4)' : '1px solid rgba(248,113,113,0.4)',
+                            background: tier === 'blacklisted' ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.16)',
+                            color: tier === 'blacklisted' ? '#6ee7b7' : '#fca5a5',
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            opacity: flagBusy ? 0.6 : 1,
+                          }}
+                        >
+                          {tier === 'blacklisted' ? L('Unblock ID', 'আনব্লক করুন') : L('Blacklist ID', 'ব্ল্যাকলিস্ট করুন')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={flagBusy}
+                          onClick={() => handleIdentityFlag({ trustedOverride: !isVipOverride })}
+                          style={{
+                            padding: '6px 8px',
+                            borderRadius: 8,
+                            border: '1px solid rgba(232,197,104,0.4)',
+                            background: isVipOverride ? 'rgba(232,197,104,0.22)' : 'rgba(255,255,255,0.05)',
+                            color: '#f6dc93',
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            opacity: flagBusy ? 0.6 : 1,
+                          }}
+                        >
+                          {isVipOverride ? L('Remove VIP', 'VIP সরান') : L('Mark VIP', 'VIP মার্ক করুন')}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                   <div style={{ padding: 9, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', textAlign: 'center' }}>
                     <div style={{ fontSize: 16, fontWeight: 800, color: '#fff' }}>{orderStats.orderCount}</div>
@@ -1380,6 +1545,38 @@ export function OmnichannelInboxAdmin() {
                           </div>
                           <div style={{ color: '#cbd5e1', marginTop: 2 }}>{o.items}</div>
                           <div style={{ color: '#94a3b8', fontSize: 10, marginTop: 2 }}>{o.status} · {fmtRelTime(o.createdAt, isEn)}</div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4, marginTop: 7 }}>
+                            {[
+                              { ev: 'confirmed', label: L('Confirm', 'কনফার্ম'), bg: 'rgba(16,185,129,0.14)', border: 'rgba(52,211,153,0.3)', color: '#6ee7b7' },
+                              { ev: 'delivery_reminder', label: L('Delivery', 'ডেলিভারি'), bg: 'rgba(56,189,248,0.14)', border: 'rgba(56,189,248,0.32)', color: '#7dd3fc' },
+                              { ev: 'advance_reminder', label: L('Advance', 'অ্যাডভান্স'), bg: 'rgba(245,158,11,0.14)', border: 'rgba(251,191,36,0.32)', color: '#fcd34d' },
+                            ].map((btn) => {
+                              const k = `${o.id}:${btn.ev}`;
+                              const busy = notifyBusyKey === k;
+                              return (
+                                <button
+                                  key={btn.ev}
+                                  type="button"
+                                  disabled={Boolean(notifyBusyKey)}
+                                  onClick={() => handleSendOrderNotify(o.id, btn.ev)}
+                                  title={L(`Send ${btn.label} notification to customer's platform`, `কাস্টমারের প্ল্যাটফর্মে ${btn.label} মেসেজ পাঠান`)}
+                                  style={{
+                                    padding: '4px 4px',
+                                    borderRadius: 6,
+                                    border: `1px solid ${btn.border}`,
+                                    background: btn.bg,
+                                    color: btn.color,
+                                    fontSize: 9.5,
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    opacity: notifyBusyKey && !busy ? 0.5 : 1,
+                                  }}
+                                >
+                                  {busy ? '…' : btn.label}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       ))}
                     </div>
