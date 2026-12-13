@@ -220,6 +220,7 @@ export function OmnichannelInboxAdmin() {
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [showMarketingModal, setShowMarketingModal] = useState(false);
   const [optInBusy, setOptInBusy] = useState(false);
+  const [syncHistoryBusy, setSyncHistoryBusy] = useState(false);
   const [setupTab, setSetupTab] = useState<'telegram' | 'meta' | 'tiktok' | 'ai' | 'comments'>('telegram');
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupMsg, setSetupMsg] = useState('');
@@ -259,11 +260,12 @@ export function OmnichannelInboxAdmin() {
       const d = await omniFetch(`/api/admin/omnichannel/inbox?${qs.toString()}`);
       setThreads(Array.isArray(d.threads) ? d.threads : []);
       if (d.counts) setCounts(d.counts);
-    } catch (_) {
+    } catch (e: any) {
+      if (!silent) flash('err', e?.message || L('Could not load inbox messages', 'ইনবক্স মেসেজ লোড করা যায়নি'));
     } finally {
       if (!silent) setLoadingInbox(false);
     }
-  }, [channelFilter, statusFilter, searchQ]);
+  }, [channelFilter, statusFilter, searchQ, flash, L]);
 
   const loadThread = useCallback(async (id: string, remoteJid?: string, syncFormInputs = false) => {
     if (!id) return;
@@ -495,6 +497,26 @@ export function OmnichannelInboxAdmin() {
       flash('err', e.message || L('Failed to send notification', 'নোটিফিকেশন পাঠানো যায়নি'));
     } finally {
       setNotifyBusyKey('');
+    }
+  };
+
+  const handleSyncMetaHistory = async () => {
+    if (syncHistoryBusy) return;
+    setSyncHistoryBusy(true);
+    try {
+      const d = await omniFetch('/api/admin/omnichannel/meta/sync-history', {
+        method: 'POST',
+        body: JSON.stringify({ maxPages: 8 }),
+      });
+      flash('ok', L(
+        `Synced ${d.syncedThreads || 0} FB/IG chats (${d.syncedMessages || 0} new messages)!`,
+        `${d.syncedThreads || 0}টি FB/IG চ্যাট সিংক হয়েছে (${d.syncedMessages || 0}টি নতুন মেসেজ লোড)!`
+      ));
+      await loadInbox(false);
+    } catch (e: any) {
+      flash('err', e.message || L('Could not sync Facebook/Instagram messages', 'Facebook/Instagram মেসেজ সিংক করা যায়নি'));
+    } finally {
+      setSyncHistoryBusy(false);
     }
   };
 
@@ -824,6 +846,25 @@ export function OmnichannelInboxAdmin() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            disabled={syncHistoryBusy}
+            onClick={handleSyncMetaHistory}
+            title={L('Pull all historical & latest Messenger and Instagram conversations from Facebook Page', 'Facebook Page ও Instagram-এর সব পুরনো ও নতুন মেসেজ সিংক করুন')}
+            style={{
+              padding: '8px 13px',
+              borderRadius: 10,
+              border: '1px solid rgba(96,165,250,0.45)',
+              background: 'rgba(59,130,246,0.16)',
+              color: '#93c5fd',
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+              opacity: syncHistoryBusy ? 0.65 : 1,
+            }}
+          >
+            {syncHistoryBusy ? L('Syncing…', 'সিংক হচ্ছে…') : L('🔄 Sync All FB/IG Chats', '🔄 সব FB/IG মেসেজ আনুন')}
+          </button>
           <button
             type="button"
             onClick={() => setShowMarketingModal(true)}

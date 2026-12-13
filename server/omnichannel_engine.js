@@ -2935,11 +2935,218 @@ or when adding missing item(s) to an existing unshipped order:
       }
 
       const updated = saveOmniConfigPatch(patch);
+      // Kick off background sync of historical Messenger & Instagram conversations cleanly!
+      if (report.messenger?.ok || report.instagram?.ok) {
+        syncMetaConversationsHistory({ maxPages: 4, messagesPerThread: 20 }).catch(() => {});
+      }
       res.json({ ok: Boolean(report.messenger?.ok || report.instagram?.ok), report, config: updated });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Meta health check failed' });
     }
   });
+
+  /**
+   * Full Meta Graph API Historical Inbox Sync (Facebook Messenger + Instagram DMs)
+   * Pulls existing conversations & message history from connected Facebook Page / IG Business Account
+   * directly into omnichannel_inbox.json so ALL past & active customer messages appear in Total Message Dashboard
+   * AND are immediately reachable for Marketing Campaigns & Customer Identity Memory!
+   */
+  let metaHistorySyncBusy = false;
+  async function syncMetaConversationsHistory({ maxPages = 6, messagesPerThread = 25 } = {}) {
+    if (metaHistorySyncBusy) return { ok: true, busy: true, message: 'Sync already in progress' };
+    metaHistorySyncBusy = true;
+    try {
+      const cfg = getOmniConfig();
+      const fbToken = String(cfg?.messenger?.pageAccessToken || '').trim();
+      const fbPageId = String(cfg?.messenger?.pageId || 'me').trim();
+      const igToken = String(cfg?.instagram?.accessToken || fbToken || '').trim();
+      const igId = String(cfg?.instagram?.igAccountId || '').trim();
+      if (!fbToken && !igToken) {
+        return { ok: false, error: 'Facebook বা Instagram Access Token সেট করা নেই (Channel Setup → Facebook/Instagram)' };
+      }
+
+      const store = loadOmniStore();
+      let syncedThreads = 0;
+      let syncedMessages = 0;
+      const errors = [];
+
+      const syncPlatform = async (platformName, targetNode, token, selfIds) => {
+        if (!token) return;
+        const fields = encodeURIComponent(`id,updated_time,participants,messages.limit(${messagesPerThread}){id,message,from,created_time,attachments{image_data,mime_type,file_url,video_data}}`);
+        let nextUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(targetNode)}/conversations?platform=${platformName}&limit=25&fields=${fields}&access_token=${encodeURIComponent(token)}`;
+        let pageCount = 0;
+
+        while (nextUrl && pageCount < maxPages) {
+          pageCount++;
+          const r = await fetch(nextUrl);
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            errors.push(`${platformName}: ${j?.error?.message || `HTTP ${r.status}`}`);
+            break;
+          }
+          const convs = Array.isArray(j.data) ? j.data : [];
+          for (const conv of convs) {
+            const participants = Array.isArray(conv?.participants?.data) ? conv.participants.data : [];
+            const customerPart = participants.find((p) => p?.id && !selfIds.has(String(p.id))) || participants[0];
+            if (!customerPart?.id) continue;
+            const extId = String(customerPart.id).trim();
+            const threadId = `${platformName}:${extId}`;
+            const custName = String(customerPart.name || customerPart.username || 'Customer').trim();
+
+            let th = store.threads.find((t) => t.id === threadId);
+            const nowIso = new Date().toISOString();
+            if (!th) {
+              th = {
+                id: threadId,
+                channel: platformName,
+                externalUserId: extId,
+                customerName: custName,
+                customerHandle: customerPart.username ? `@${customerPart.username}` : '',
+                customerPhone: '',
+                avatarUrl: '',
+                aiEnabled: true,
+                humanTakeover: false,
+                assignedAgent: '',
+                staffNote: '',
+                unreadCount: 0,
+                lastMessage: '',
+                lastMessageAt: conv.updated_time ? new Date(conv.updated_time).toISOString() : nowIso,
+                lastDirection: 'in',
+                messages: [],
+                createdAt: conv.updated_time ? new Date(conv.updated_time).toISOString() : nowIso,
+                updatedAt: conv.updated_time ? new Date(conv.updated_time).toISOString() : nowIso,
+              };
+              store.threads.push(th);
+            } else if (custName && (th.customerName === 'Customer' || th.customerName === 'Facebook Customer' || !th.customerName)) {
+              th.customerName = custName;
+            }
+
+            const existingIds = new Set((th.messages || []).map((m) => String(m.externalMsgId || '')).filter(Boolean));
+            const rawMsgs = Array.isArray(conv?.messages?.data) ? [...conv.messages.data].reverse() : [];
+            let addedHere = 0;
+
+            for (const rm of rawMsgs) {
+              const mid = String(rm?.id || '').trim();
+              if (!mid || existingIds.has(mid)) continue;
+              const fromId = String(rm?.from?.id || '').trim();
+              const isOut = Boolean(fromId && selfIds.has(fromId));
+              const atIso = rm?.created_time ? new Date(rm.created_time).toISOString() : nowIso;
+              let text = String(rm?.message || '').trim();
+              let imageUrl = '';
+              let audioUrl = '';
+              const atts = Array.isArray(rm?.attachments?.data) ? rm.attachments.data : [];
+              for (const att of atts) {
+                if (!imageUrl && att?.image_data?.url) imageUrl = String(att.image_data.url);
+                else if (!imageUrl && att?.mime_type?.startsWith('image/') && att?.file_url) imageUrl = String(att.file_url);
+                else if (!audioUrl && att?.mime_type?.startsWith('audio/') && att?.file_url) audioUrl = String(att.file_url);
+              }
+              if (!text && imageUrl) text = '📷 ছবি';
+              else if (!text && audioUrl) text = '🎤 ভয়েস মেসেজ';
+              else if (!text && atts.length > 0) text = '📎 অ্যাটাচমেন্ট';
+              if (!text && !imageUrl && !audioUrl) continue;
+
+              // Auto-extract BD phone number from customer messages so Orders & WhatsApp Bridge link automatically!
+              if (!isOut && !th.customerPhone && text) {
+                const phMatch = text.replace(/[০-৯]/g, (d) => '০১২৩৪৫৬৭৮৯'.indexOf(d)).match(/(?:\+?88)?(01[3-9]\d{8})/);
+                if (phMatch && phMatch[1]) th.customerPhone = cleanBDPhone(phMatch[1]);
+              }
+
+              th.messages.push({
+                id: `oms_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                externalMsgId: mid,
+                direction: isOut ? 'out' : 'in',
+                senderType: isOut ? 'staff' : 'customer',
+                senderName: isOut ? (rm?.from?.name || 'Page Staff') : (rm?.from?.name || th.customerName),
+                text,
+                imageUrl,
+                audioUrl,
+                delivered: true,
+                at: atIso,
+              });
+              existingIds.add(mid);
+              addedHere++;
+              syncedMessages++;
+            }
+
+            if (addedHere > 0 || th.messages.length > 0) {
+              th.messages.sort((a, b) => new Date(a.at || 0).getTime() - new Date(b.at || 0).getTime());
+              if (th.messages.length > 120) th.messages = th.messages.slice(-120);
+              const lastM = th.messages[th.messages.length - 1];
+              if (lastM) {
+                th.lastMessage = lastM.text || (lastM.imageUrl ? '📷 Image' : '');
+                th.lastMessageAt = lastM.at || th.lastMessageAt;
+                th.lastDirection = lastM.direction || 'in';
+                th.updatedAt = lastM.at || th.updatedAt;
+              }
+            }
+            syncedThreads++;
+          }
+          nextUrl = j?.paging?.next || '';
+        }
+      };
+
+      const selfIds = new Set([fbPageId, igId].filter((x) => x && x !== 'me'));
+      if (fbToken) {
+        // Resolve exact numeric Page ID if 'me' was stored
+        if (fbPageId === 'me') {
+          try {
+            const meR = await fetch(`https://graph.facebook.com/v21.0/me?fields=id&access_token=${encodeURIComponent(fbToken)}`);
+            const meD = await meR.json().catch(() => ({}));
+            if (meD?.id) selfIds.add(String(meD.id));
+          } catch (_) {}
+        }
+        await syncPlatform('messenger', fbPageId, fbToken, selfIds);
+      }
+      if (igToken && (igId || cfg?.instagram?.enabled)) {
+        await syncPlatform('instagram', fbPageId || 'me', igToken, selfIds);
+      }
+
+      store.threads.sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime());
+      saveOmniStore(store);
+
+      return {
+        ok: true,
+        syncedThreads,
+        syncedMessages,
+        totalThreadsNow: store.threads.length,
+        errors,
+      };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Meta history sync failed' };
+    } finally {
+      metaHistorySyncBusy = false;
+    }
+  }
+
+  // 1-Click Admin Endpoint: Sync ALL Facebook Messenger & Instagram Conversations from Meta!
+  app.post('/api/admin/omnichannel/meta/sync-history', adminAuth, async (req, res) => {
+    try {
+      const maxPages = Math.max(1, Math.min(12, Number(req.body?.maxPages) || 6));
+      const out = await syncMetaConversationsHistory({ maxPages, messagesPerThread: 25 });
+      if (!out.ok) return res.status(400).json(out);
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Sync failed' });
+    }
+  });
+
+  // Auto-sync historical Messenger/IG conversations once on boot if Page is connected & inbox is sparse!
+  const bootSyncTimer = setTimeout(() => {
+    try {
+      const cfg = getOmniConfig();
+      if (!cfg?.messenger?.pageAccessToken && !cfg?.instagram?.accessToken) return;
+      const st = loadOmniStore();
+      const fbCount = (st.threads || []).filter((t) => t.channel === 'messenger' || t.channel === 'instagram').length;
+      if (fbCount < 20) {
+        syncMetaConversationsHistory({ maxPages: 6, messagesPerThread: 25 })
+          .then((r) => {
+            if (r?.ok) console.log(`[Omnichannel Meta Sync] Auto-synced ${r.syncedThreads} FB/IG thread(s), ${r.syncedMessages} new message(s).`);
+          })
+          .catch(() => {});
+      }
+    } catch (_) {}
+  }, 8000);
+  if (typeof bootSyncTimer.unref === 'function') bootSyncTimer.unref();
 
   // Unified Inbox List (Merges Messenger + Instagram + Telegram + WhatsApp + Web Chat)
   app.get('/api/admin/omnichannel/inbox', adminAuth, (req, res) => {
@@ -3067,7 +3274,7 @@ or when adding missing item(s) to an existing unshipped order:
         return true;
       });
 
-      res.json({ threads: filtered.slice(0, 200), counts });
+      res.json({ threads: filtered.slice(0, 400), counts });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Failed to load omnichannel inbox', threads: [], counts: {} });
     }

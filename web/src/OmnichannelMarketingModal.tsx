@@ -19,12 +19,15 @@ const CHANNEL_BADGES: Record<MktChannel, { label: string; color: string; bg: str
 };
 
 async function mktFetch(url: string, opts: RequestInit = {}) {
-  const token = localStorage.getItem('dot_admin_token') || '';
+  const token = localStorage.getItem('dot_admin') || localStorage.getItem('dot_admin_token') || '';
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(opts.headers as Record<string, string> || {}),
   };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (token) {
+    headers['x-admin-token'] = token;
+    headers['Authorization'] = `Bearer ${token}`;
+  }
   const res = await fetch(url, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
