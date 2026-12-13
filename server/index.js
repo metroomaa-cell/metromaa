@@ -30,6 +30,7 @@ import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, 
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js';
 import { registerOmnichannelRoutes } from './omnichannel_engine.js';
+import { registerOmnichannelMarketingRoutes } from './omnichannel_marketing_engine.js';
 import { registerContentStudioRoutes } from './content_studio_engine.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
@@ -4937,6 +4938,32 @@ const omniEngineApi = registerOmnichannelRoutes(app, {
 });
 if (omniEngineApi && typeof omniEngineApi.notifyOrderLifecycle === 'function') {
   omniNotifyOrderLifecycle = omniEngineApi.notifyOrderLifecycle;
+}
+
+// Register Omnichannel Marketing Messages, Manual Broadcast, AI Idea Polisher & 24/7 Auto-Marketing Flows
+const omniMarketingApi = registerOmnichannelMarketingRoutes(app, {
+  adminAuth,
+  getPersistentDataDirectory,
+  uploadsDir: UPLOADS,
+  getSettings,
+  getCatalog,
+  getLandings,
+  getOrders,
+  getIntegrations,
+  getWaInboxThreads,
+  sendBaileysMessage,
+  resolveStoreBrand,
+  cleanBDPhone,
+  getStorefrontChatGeminiKey: () => getStorefrontChatGeminiKey(),
+  getCallCenterGeminiApiKey: () => getCallCenterGeminiApiKey(),
+  sendChannelOutbound: omniEngineApi.sendChannelOutbound,
+  getOmniConfig: omniEngineApi.getOmniConfig,
+  loadOmniStore: omniEngineApi.loadOmniStore,
+  saveOmniStore: omniEngineApi.saveOmniStore,
+  markBotSentMetaMid: omniEngineApi.markBotSentMetaMid,
+});
+if (omniEngineApi && typeof omniEngineApi.setMarketingHooks === 'function') {
+  omniEngineApi.setMarketingHooks(omniMarketingApi);
 }
 
 // Register AI Content Studio & Regular Auto-Publisher (Posters, High-Demand Videos, 5★ Review Cards & Screenshots)

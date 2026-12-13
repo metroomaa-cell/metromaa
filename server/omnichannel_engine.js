@@ -54,6 +54,7 @@ export function registerOmnichannelRoutes(app, deps) {
   const seenExternalMsgIds = new Map(); // dedupe webhook retries
   const recentBotSentMetaIds = new Map(); // avoid treating our own bot messages as staff is_echo
   const sentOrderLifecycleKeys = new Map(); // idempotent dedupe for cross-platform order status notifications
+  let marketingHooks = null;
   const inFlightOmniThreads = new Set(); // active AI generation per thread
   const pendingOmniThreads = new Map(); // non-overwriting merged queue for follow-up messages while AI is busy
   const debounceOmniBuffers = new Map(); // smart 2.2s message batching buffer for rapid split bubbles (photo+text, name+addr+phone)
@@ -804,8 +805,44 @@ export function registerOmnichannelRoutes(app, deps) {
       }
     }
 
-    // Build natural Bangladeshi Bengali lifecycle message
+    // Build natural Bangladeshi Bengali lifecycle message (respects Admin editable templates & ON/OFF toggles!)
+    const tplMap = typeof marketingHooks?.getOrderTemplateConfig === 'function' ? (marketingHooks.getOrderTemplateConfig() || {}) : {};
+    const chEnabledMap = typeof marketingHooks?.getChannelEnabledMap === 'function' ? (marketingHooks.getChannelEnabledMap() || {}) : {};
+    const tplKey = (statusKey === 'confirmed' || statusKey === 'approved') ? 'confirmed'
+      : statusKey === 'processing' ? 'processing'
+      : (statusKey === 'shipped' || statusKey === 'in_transit') ? 'shipped'
+      : (statusKey === 'out_for_delivery' || statusKey === 'delivery_reminder') ? 'out_for_delivery'
+      : statusKey === 'delivered' ? 'delivered'
+      : (statusKey === 'awaiting_advance' || statusKey === 'advance_reminder') ? 'awaiting_advance'
+      : (statusKey === 'cancelled' || statusKey === 'canceled') ? 'cancelled'
+      : '';
+
+    if (!force && tplKey && tplMap[tplKey] && tplMap[tplKey].enabled === false) {
+      return { ok: false, skipped: true, reason: `Trigger ${tplKey} disabled in Marketing/Auto-Message settings` };
+    }
+
     let msgText = String(customMessage || '').trim();
+    if (!msgText && tplKey && tplMap[tplKey]?.template) {
+      const dueAmt = Math.max(0, total - advAmt);
+      const courierLine = courierName ? `\n🏢 কুরিয়ার: ${courierName}` : '';
+      const trackingLine = `${trackingCode ? `\n🔎 ট্র্যাকিং কোড: ${trackingCode}` : ''}${trackingUrl ? `\n🔗 ট্র্যাক লিংক: ${trackingUrl}` : ''}`;
+      const domainLine = domain ? ` — আবারো ভিজিট করুন: https://${domain}` : '';
+      msgText = String(tplMap[tplKey].template).replace(/\{([a-z0-9_]+)\}/gi, (_, k) => ({
+        name: custName,
+        order_id: order.id,
+        items: itemsStr,
+        total,
+        advance_amount: advAmt,
+        due_amount: dueAmt,
+        courier: courierName,
+        consignment: trackingCode,
+        tracking_url: trackingUrl,
+        courier_line: courierLine,
+        tracking_line: trackingLine,
+        domain_line: domainLine,
+        store: storeName,
+      }[k] ?? ''));
+    }
     if (!msgText) {
       if (statusKey === 'confirmed' || statusKey === 'approved') {
         msgText = `✅ ধন্যবাদ ${custName}! আপনার অর্ডার #${order.id} কনফার্ম (Approved) করা হয়েছে।\n📦 পণ্য: ${itemsStr}\n💰 মোট বিল: ৳${total} (ক্যাশ অন ডেলিভারি)\n🚚 খুব শীঘ্রই পার্সেলটি প্যাকিং করে কুরিয়ারে হস্তান্তর করা হবে। — ${storeName}`;
@@ -829,6 +866,9 @@ export function registerOmnichannelRoutes(app, deps) {
     // Only auto-dispatch non-WhatsApp channels here (WhatsApp already has its own dedicated Baileys status triggers unless manually forced!)
     if (!targetChannel || !targetExtId || (targetChannel === 'whatsapp' && !force)) {
       return { ok: false, skipped: true, reason: 'No omnichannel origin or handled by WhatsApp triggers' };
+    }
+    if (!force && chEnabledMap[targetChannel] === false) {
+      return { ok: false, skipped: true, reason: `Auto-messages disabled for channel ${targetChannel}` };
     }
 
     sentOrderLifecycleKeys.set(dedupeKey, nowMs);
@@ -1996,6 +2036,41 @@ or when adding missing item(s) to an existing unshipped order:
       });
     } catch (_) {}
 
+    // Instant Marketing Opt-Out Handling ("STOP" / "বন্ধ") — zero spam risk!
+    if (text && typeof marketingHooks?.isStopOptOutMessage === 'function' && marketingHooks.isStopOptOutMessage(text)) {
+      try {
+        marketingHooks.recordOptOut({ channel, externalUserId, phone: thread.customerPhone || '', reason: `Replied "${text}"` });
+      } catch (_) {}
+      const optReply = 'ধন্যবাদ! আপনার অ্যাকাউন্ট থেকে অফার ও মার্কেটিং মেসেজ বন্ধ করা হয়েছে। তবে যেকোনো প্রয়োজনে আপনি আমাদের মেসেজ করতে পারবেন। 🌸';
+      const sendOpt = await sendChannelOutbound({
+        channel,
+        externalUserId: thread.externalUserId,
+        text: optReply,
+        cfg,
+        businessConnectionId: thread.businessConnectionId || businessConnectionId || '',
+      });
+      const optStore = loadOmniStore();
+      const optTh = optStore.threads.find((t) => t.id === threadId);
+      if (optTh) {
+        const atIso = new Date().toISOString();
+        optTh.messages.push({
+          id: `omo_${Date.now()}`,
+          externalMsgId: sendOpt.externalMsgId || '',
+          direction: 'out',
+          senderType: 'system',
+          senderName: 'Opt-Out Shield',
+          text: optReply,
+          delivered: Boolean(sendOpt.ok),
+          at: atIso,
+        });
+        optTh.lastMessage = optReply;
+        optTh.lastMessageAt = atIso;
+        optTh.lastDirection = 'out';
+        saveOmniStore(optStore);
+      }
+      return { threadId, inMsg, aiReplyMsg: { text: optReply } };
+    }
+
     // Decide whether Saika AI should auto-reply (with Smart 2.2s Message-Batching Debounce + Non-Overwriting Queue + Stale-Reply Guard!)
     const channelAiOn = cfg[channel]?.aiAutoReply !== false;
     const canAiReply = !skipAutoReply && channelAiOn && thread.aiEnabled !== false && !thread.humanTakeover;
@@ -2251,6 +2326,34 @@ or when adding missing item(s) to an existing unshipped order:
           const senderId = String(ev?.sender?.id || '').trim();
           if (!senderId) continue;
           if (senderId === cfg.messenger.pageId || senderId === cfg.instagram.igAccountId) continue;
+
+          // Handle Official Meta Marketing Messages / Recurring Notifications Opt-In Token!
+          if (ev.optin?.notification_messages_token) {
+            try {
+              marketingHooks?.recordMetaMarketingOptIn?.({
+                channel,
+                externalUserId: senderId,
+                token: String(ev.optin.notification_messages_token),
+                title: String(ev.optin.title || 'Offer Alerts'),
+                frequency: String(ev.optin.notification_messages_frequency || 'DAILY'),
+                expiresAt: ev.optin.token_expiry_timestamp ? new Date(Number(ev.optin.token_expiry_timestamp) * 1000).toISOString() : '',
+              });
+              const optStore = loadOmniStore();
+              const optTh = optStore.threads.find((t) => t.id === `${channel}:${senderId}`);
+              if (optTh) {
+                optTh.messages.push({
+                  id: `omopt_${Date.now()}`,
+                  direction: 'in',
+                  senderType: 'system',
+                  senderName: 'Meta Marketing Opt-In',
+                  text: '🔔 কাস্টমার অফার ও ডিসকাউন্ট অ্যালার্ট (Meta Marketing Messages) সাবস্ক্রাইব করেছেন!',
+                  at: new Date().toISOString(),
+                });
+                saveOmniStore(optStore);
+              }
+            } catch (_) {}
+            continue;
+          }
 
           // Handle Messenger Postbacks (e.g. "Get Started" / Quick Button tap)
           if (ev.postback && !ev.message) {
@@ -3340,5 +3443,11 @@ or when adding missing item(s) to an existing unshipped order:
 
   return {
     notifyOrderLifecycle: sendOmnichannelOrderNotification,
+    sendChannelOutbound,
+    getOmniConfig,
+    loadOmniStore,
+    saveOmniStore,
+    markBotSentMetaMid,
+    setMarketingHooks: (hooks) => { marketingHooks = hooks; },
   };
 }

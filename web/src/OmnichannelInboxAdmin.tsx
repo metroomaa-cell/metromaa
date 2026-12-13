@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { WhatsAppIcon } from './icons';
 import { useStoreLanguage } from './language';
 import { CommentAutomationPanel } from './CommentAutomationPanel';
+import { OmnichannelMarketingModal } from './OmnichannelMarketingModal';
 
 type OmniChannel = 'whatsapp' | 'messenger' | 'instagram' | 'telegram' | 'tiktok' | 'web_chat';
 
@@ -217,6 +218,8 @@ export function OmnichannelInboxAdmin() {
   const [webhooks, setWebhooks] = useState<{ metaUrl: string; telegramUrl: string; tiktokUrl?: string; verifyToken: string } | null>(null);
   const [channelHealth, setChannelHealth] = useState<any>({});
   const [showSetupModal, setShowSetupModal] = useState(false);
+  const [showMarketingModal, setShowMarketingModal] = useState(false);
+  const [optInBusy, setOptInBusy] = useState(false);
   const [setupTab, setSetupTab] = useState<'telegram' | 'meta' | 'tiktok' | 'ai' | 'comments'>('telegram');
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupMsg, setSetupMsg] = useState('');
@@ -492,6 +495,26 @@ export function OmnichannelInboxAdmin() {
       flash('err', e.message || L('Failed to send notification', 'নোটিফিকেশন পাঠানো যায়নি'));
     } finally {
       setNotifyBusyKey('');
+    }
+  };
+
+  const handleSendMetaOptIn = async () => {
+    if (!activeThread || activeThread.channel !== 'messenger' || optInBusy) return;
+    setOptInBusy(true);
+    try {
+      const d = await omniFetch('/api/admin/omnichannel/marketing/send-optin', {
+        method: 'POST',
+        body: JSON.stringify({ externalUserId: activeThread.externalUserId }),
+      });
+      if (d?.ok) {
+        flash('ok', L('Official Meta Offer Opt-In card sent to customer!', 'অফিশিয়াল অফার অ্যালার্ট Opt-In কার্ড পাঠানো হয়েছে!'));
+      } else {
+        flash('err', d?.error || L('Could not send Opt-In card', 'Opt-In কার্ড পাঠানো যায়নি'));
+      }
+    } catch (e: any) {
+      flash('err', e.message || L('Opt-In request failed', 'Opt-In পাঠানো যায়নি'));
+    } finally {
+      setOptInBusy(false);
     }
   };
 
@@ -801,6 +824,22 @@ export function OmnichannelInboxAdmin() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setShowMarketingModal(true)}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 10,
+              border: '1px solid rgba(52,211,153,0.48)',
+              background: 'linear-gradient(135deg, rgba(16,185,129,0.24), rgba(5,150,105,0.12))',
+              color: '#6ee7b7',
+              fontSize: 12,
+              fontWeight: 800,
+              cursor: 'pointer',
+            }}
+          >
+            📣 {L('Marketing & Auto Messages', 'মার্কেটিং ও অটো মেসেজ')}
+          </button>
           <button
             type="button"
             onClick={openSimulator}
@@ -1123,7 +1162,28 @@ export function OmnichannelInboxAdmin() {
                 </div>
 
                 {/* 1-Click AI Auto-Reply vs Staff Takeover Control (Works on ALL 5 Channels including WhatsApp!) */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                  {activeThread.channel === 'messenger' && (
+                    <button
+                      type="button"
+                      disabled={optInBusy}
+                      onClick={handleSendMetaOptIn}
+                      title={L('Send official Meta Offer Alerts opt-in card so you can send marketing messages anytime beyond 24h', 'অফিশিয়াল Meta অফার অ্যালার্ট Opt-in কার্ড পাঠান (২৪ ঘণ্টার পরেও মার্কেটিং মেসেজ পাঠাতে)')}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: 999,
+                        border: '1px solid rgba(167,139,250,0.42)',
+                        background: 'rgba(139,92,246,0.16)',
+                        color: '#ddd6fe',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        opacity: optInBusy ? 0.6 : 1,
+                      }}
+                    >
+                      🔔 {optInBusy ? '…' : L('Offer Opt-In', 'অফার Opt-In')}
+                    </button>
+                  )}
                   {activeThread.humanTakeover ? (
                       <button
                         type="button"
@@ -2148,6 +2208,13 @@ export function OmnichannelInboxAdmin() {
           </div>
         </div>
       )}
+      <OmnichannelMarketingModal
+        open={showMarketingModal}
+        onClose={() => setShowMarketingModal(false)}
+        isEn={isEn}
+        catalogProducts={catalogProducts}
+        onFlash={flash}
+      />
     </div>
   );
 }
