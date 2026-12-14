@@ -8,6 +8,7 @@ import {
   resolveCustomerIdentityIntelligence,
   setCustomerIdentityFlag,
 } from './customer_identity_shield.js';
+import { extractLiveLandingProducts } from './landing_product_extractor.js';
 
 const DEFAULT_QUICK_REPLIES = [
   { id: 'qr_price', shortcut: '/price', label: 'দাম ও অফার', text: 'আসসালামু আলাইকুম! আমাদের বর্তমান অফার প্রাইস ও বিস্তারিত নিচে দিচ্ছি। অর্ডার করতে আপনার নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা দিন।' },
@@ -169,6 +170,7 @@ export function registerOmnichannelRoutes(app, deps) {
     saveIntegrations,
     getSettings,
     getCatalog,
+    getLandings,
     resolveStoreBrand,
     resolveOmniGeminiKey: () => resolveOmniGeminiKey(),
     getOmniConfig: () => getOmniConfig(),
@@ -205,7 +207,7 @@ export function registerOmnichannelRoutes(app, deps) {
     const tokens = q.split(/[\s,।?!.:;()\-_/]+/).filter((w) => w.length >= 2);
     const wantsAdult = hasMedia || EXPLICIT_ADULT_QUERY_RE.test(q);
     const scored = allProducts.map((p, idx) => {
-      const hay = `${p.name || ''} ${p.category || ''} ${p.slug || ''} ${p.brand || ''} ${p.shortDescription || ''}`.toLowerCase();
+      const hay = `${p.name || ''} ${p.category || ''} ${p.slug || ''} ${p.brand || ''} ${p.shortDescription || ''} ${p.searchText || ''}`.toLowerCase();
       let score = 0;
       for (const tk of tokens) {
         if (hay.includes(tk)) score += tk.length >= 4 ? 3 : 1;
@@ -956,32 +958,9 @@ export function registerOmnichannelRoutes(app, deps) {
     const preferEnglish = detectCustomerEnglish(userText, thread);
 
     const catalogProds = (getCatalog()?.products || []).filter((p) => p && !p.archived && p.status !== 'draft' && !p.soldOut);
-    const landings = (getLandings ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 18);
-    // Unify live Landing Pages as first-class products (with hero/package images & prices!) so landing-only stores can send photos & take orders!
-    const landingAsProducts = landings.map((l) => {
-      const pkgs = Array.isArray(l.packages) ? l.packages : [];
-      const firstPkg = pkgs.find((pk) => pk && Number(pk.salePrice ?? pk.price ?? 0) > 0) || pkgs[0] || {};
-      const imgList = [l.heroImage, ...pkgs.map((pk) => pk?.image), l.usageImage].map((x) => String(x || '').trim()).filter(Boolean);
-      // Prefer JPG/PNG before WEBP because Meta Messenger/Instagram Graph API rejects some WEBP attachments!
-      const uniqueImgs = [...new Set(imgList)].sort((a, b) => (/\.webp(?:\?|$)/i.test(a) ? 1 : 0) - (/\.webp(?:\?|$)/i.test(b) ? 1 : 0));
-      return {
-        id: `lp_${String(l.slug || l.id || '').trim()}`,
-        name: String(l.title || l.productTitle || l.slug || 'Offer Product').trim(),
-        slug: String(l.slug || '').trim(),
-        isLanding: true,
-        price: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
-        salePrice: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
-        image: uniqueImgs[0] || '',
-        images: uniqueImgs,
-        category: 'Landing Offer',
-        variations: pkgs.map((pk) => ({
-          name: String(pk.title || pk.name || pk.sku || '').trim(),
-          price: Number(pk.salePrice ?? pk.price ?? 0),
-          salePrice: Number(pk.salePrice ?? pk.price ?? 0),
-          image: String(pk.image || '').trim(),
-        })),
-      };
-    }).filter((lp) => lp.name && !catalogProds.some((cp) => String(cp.slug || '').toLowerCase() === lp.slug.toLowerCase()));
+    const landings = (getLandings ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 25);
+    // Unify ALL live Landing Pages (BOTH Custom HTML `mode: 'html'` AND Builder) as first-class products with full extracted HTML knowledge, offers, variants & images!
+    const landingAsProducts = extractLiveLandingProducts(landings, catalogProds);
     const allActiveProducts = [...catalogProds, ...landingAsProducts];
 
     // If customer just sent an unavailable photo < 5 min ago, do NOT wrongly suggest an older unrelated product!
@@ -1119,21 +1098,24 @@ export function registerOmnichannelRoutes(app, deps) {
         ? ` [${p.variations.slice(0, 4).map((v) => `${v.name || v.label || v.title || v.size || ''}:৳${Number(v.salePrice ?? v.price ?? price)}`).join(',')}]`
         : '';
       let kbNote = '';
-      if (asksDeepKb && idx < 2 && typeof getCachedProductKnowledge === 'function') {
+      if (p.htmlKnowledge && idx < 6) {
+        kbNote = ` {${String(p.htmlKnowledge).slice(0, idx < 2 ? 750 : 280)}}`;
+      } else if (asksDeepKb && idx < 2 && typeof getCachedProductKnowledge === 'function') {
         const kb = getCachedProductKnowledge(p);
         if (kb) {
           const bits = [kb.benefits || kb.summaryBn, kb.howToUse, kb.safetyNotes].filter(Boolean).join(' | ').slice(0, 200);
           if (bits) kbNote = ` {${bits}}`;
         }
       }
-      return `${p.id}|${String(p.name || '').slice(0, 62)}|৳${price}${vars}${kbNote}`;
+      return `${p.id}|${String(p.name || '').slice(0, 72)}|৳${price}${vars}${kbNote}`;
     }).join('\n');
 
-    const landingLines = landings.map((l) => {
-      const pkgs = Array.isArray(l.packages)
-        ? l.packages.map((pk) => `${pk.title || pk.name} ৳${pk.salePrice ?? pk.price}`).join(', ')
-        : '';
-      return `- ${l.title || l.slug}${pkgs ? `: ${pkgs}` : ''}`;
+    const landingLines = landingAsProducts.map((lp) => {
+      const vars = Array.isArray(lp.variations) && lp.variations.length > 0
+        ? lp.variations.slice(0, 6).map((v) => `${v.name} ৳${v.salePrice ?? v.price}`).join(', ')
+        : (lp.price > 0 ? `৳${lp.price}` : '');
+      const details = lp.htmlKnowledge ? ` — Details: ${String(lp.htmlKnowledge).slice(0, 520)}` : '';
+      return `- [id=${lp.id}] ${lp.name} (/page/${lp.slug})${vars ? ` | Price/Options: ${vars}` : ''}${lp.freeDelivery ? ' | FREE DELIVERY' : ''}${details}`;
     }).join('\n');
 
     const sfTrainBlock = typeof buildStorefrontTrainingPromptBlock === 'function' ? String(buildStorefrontTrainingPromptBlock() || '').slice(0, 900) : '';

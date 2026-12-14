@@ -21,6 +21,7 @@ import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { getActiveVisionCatalog } from './whatsapp_vision_bot.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
+import { extractLiveLandingProducts } from './landing_product_extractor.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dir, 'data');
@@ -751,25 +752,8 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
     if (!Array.isArray(memory.sentImageIds)) memory.sentImageIds = [];
 
     const catalogActive = getActiveVisionCatalog().filter((p) => p && !p.archived && p.status !== 'draft');
-    const liveWaLandings = (typeof getLandings === 'function' ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 18);
-    const waLandingProducts = liveWaLandings.map((l) => {
-      const pkgs = Array.isArray(l.packages) ? l.packages : [];
-      const firstPkg = pkgs.find((pk) => pk && Number(pk.salePrice ?? pk.price ?? 0) > 0) || pkgs[0] || {};
-      const imgs = [...new Set([l.heroImage, ...pkgs.map((pk) => pk?.image), l.usageImage].map((x) => String(x || '').trim()).filter(Boolean))]
-        .sort((a, b) => (/\.webp(?:\?|$)/i.test(a) ? 1 : 0) - (/\.webp(?:\?|$)/i.test(b) ? 1 : 0));
-      return {
-        id: `lp_${String(l.slug || l.id || '').trim()}`,
-        name: String(l.title || l.productTitle || l.slug || '').trim(),
-        slug: String(l.slug || '').trim(),
-        isLanding: true,
-        price: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
-        salePrice: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
-        image: imgs[0] || '',
-        images: imgs,
-        category: 'Landing Offer',
-        variations: pkgs.map((pk) => ({ name: String(pk.title || pk.name || pk.sku || '').trim(), price: Number(pk.salePrice ?? pk.price ?? 0), salePrice: Number(pk.salePrice ?? pk.price ?? 0) })),
-      };
-    }).filter((lp) => lp.name && !catalogActive.some((cp) => String(cp.slug || '').toLowerCase() === lp.slug.toLowerCase()));
+    const liveWaLandings = (typeof getLandings === 'function' ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 25);
+    const waLandingProducts = extractLiveLandingProducts(liveWaLandings, catalogActive);
     const allActiveCatalog = [...catalogActive, ...waLandingProducts];
 
     const rememberedProds = memory.discussedProducts
@@ -784,8 +768,8 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
     // CRITICAL: NEVER demote ANY product when a photo or audio is attached (otherwise Vision misses in-stock products like Love Lock Condom!)
     const wantsAdultItems = hasMedia || EXPLICIT_ADULT_QUERY_RE.test(`${trimmedText} ${quotedContextText}`);
     const rankedRaw = [...allActiveCatalog].sort((a, b) => {
-      const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''}`.toLowerCase();
-      const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''}`.toLowerCase();
+      const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''} ${a.searchText || ''}`.toLowerCase();
+      const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''} ${b.searchText || ''}`.toLowerCase();
       let sa = 0; let sb = 0;
       for (const w of qWords) {
         if (ha.includes(w)) sa += w.length >= 4 ? 3 : 1;
@@ -823,7 +807,9 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
           variations: Array.isArray(p.variations) ? p.variations.map((v) => ({ name: v.name || v.label || v.title || v.size || '', price: Number(v.salePrice ?? v.price ?? p.salePrice ?? p.price ?? 0), stock: v.stock ?? p.stock ?? null, soldOut: p.soldOut === true || v.soldOut === true })) : [],
           deliveryInside: Number(p.customDeliveryInside ?? deliveryInside),
           deliveryOutside: Number(p.customDeliveryOutside ?? deliveryOutside),
+          freeDelivery: Boolean(p.freeDelivery),
           category: p.category || '',
+          ...(p.htmlKnowledge ? { fullPageDetails: String(p.htmlKnowledge).slice(0, 1200) } : {}),
           ...(kb ? {
             benefits: kb.benefits || kb.summaryBn || '',
             howToUse: kb.howToUse || '',

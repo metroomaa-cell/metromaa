@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
+import { extractLiveLandingProducts } from './landing_product_extractor.js';
 
 const DEFAULT_BLACKLIST_WORDS = [
   'ফেইক', 'ভুয়া', 'বাটপার', 'প্রতারক', 'চোর', 'ধান্দাবাজ', 'নকল মাল', 'scam', 'fraud', 'fake page', 'cheat',
@@ -33,6 +34,7 @@ export function createCommentAutomationEngine(deps) {
     saveIntegrations,
     getSettings,
     getCatalog,
+    getLandings,
     resolveStoreBrand,
     resolveOmniGeminiKey,
     getOmniConfig,
@@ -252,7 +254,7 @@ export function createCommentAutomationEngine(deps) {
     const tokens = query.split(/[\s,।?!.:;()\-_/|@#]+/).filter((w) => w.length >= 3);
     if (!tokens.length) return { products: allActiveProducts.slice(0, 6), pinned: false, customOfferNote: '' };
     const scored = allActiveProducts.map((p, idx) => {
-      const hay = `${p.name || ''} ${p.slug || ''} ${p.brand || ''} ${p.category || ''}`.toLowerCase();
+      const hay = `${p.name || ''} ${p.slug || ''} ${p.brand || ''} ${p.category || ''} ${p.searchText || ''}`.toLowerCase();
       let sc = 0;
       for (const tk of tokens) {
         if (hay.includes(tk)) sc += tk.length >= 5 ? 4 : 2;
@@ -291,9 +293,11 @@ export function createCommentAutomationEngine(deps) {
 
   async function callGeminiCommentDecision({ apiKey, storeName, domain, delIn, delOut, priceMode, postCaption, customOfferNote, candidateProducts, commenterName, commentText }) {
     if (!apiKey) return null;
-    const prodLines = candidateProducts.slice(0, 10).map((p) =>
-      `${p.id}|${String(p.name || '').slice(0, 60)}|৳${Number(p.salePrice || p.price || 0)}|https://${domain}/product/${p.slug || p.id}`
-    ).join('\n');
+    const prodLines = candidateProducts.slice(0, 10).map((p) => {
+      const pathType = p.isLanding ? 'page' : 'product';
+      const extra = p.shortDescription ? ` | ${String(p.shortDescription).slice(0, 180)}` : '';
+      return `${p.id}|${String(p.name || '').slice(0, 70)}|৳${Number(p.salePrice || p.price || 0)}|https://${domain}/${pathType}/${p.slug || p.id}${extra}`;
+    }).join('\n');
 
     const systemPrompt = `You are Saika (সাইকা), the smart social media & sales specialist for "${storeName}" in Bangladesh.
 A customer commented on our Facebook/Instagram post. Generate a natural, varied, warm Bangladeshi Bengali public comment reply AND (when relevant) a high-converting Private Inbox DM!
@@ -465,7 +469,10 @@ STRICT RULES:
     const domain = brand.domain || 'metrroma.com';
     const delIn = Number(settings.deliveryInside ?? settings.deliveryInsideDhaka ?? 80);
     const delOut = Number(settings.deliveryOutside ?? settings.deliveryOutsideDhaka ?? 130);
-    const allActiveProducts = (getCatalog()?.products || []).filter((p) => p && !p.archived && p.status !== 'draft' && !p.soldOut);
+    const catalogOnly = (getCatalog()?.products || []).filter((p) => p && !p.archived && p.status !== 'draft' && !p.soldOut);
+    const liveLandings = typeof getLandings === 'function' ? (getLandings() || []) : [];
+    const landingProds = extractLiveLandingProducts(liveLandings, catalogOnly);
+    const allActiveProducts = [...catalogOnly, ...landingProds];
 
     const postCtx = postCaptionOverride
       ? { caption: postCaptionOverride, permalink: '', imageUrl: '' }

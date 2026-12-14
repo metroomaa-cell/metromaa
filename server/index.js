@@ -34,6 +34,7 @@ import { registerOmnichannelMarketingRoutes } from './omnichannel_marketing_engi
 import { registerContentStudioRoutes } from './content_studio_engine.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
+import { extractLiveLandingProducts, extractLandingAsProduct } from './landing_product_extractor.js';
 
 let omniNotifyOrderLifecycle = null;
 
@@ -10844,37 +10845,26 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const storeName = settings.storeName || brand.name || 'Secrate';
     const catalog = getCatalog();
     const baseProducts = Array.isArray(catalog?.products) ? catalog.products.filter((p) => p && !p.archived && p.status !== 'draft') : [];
-    const liveLandings = (getLandings() || []).filter((l) => l && l.status === 'live').slice(0, 18);
-    // Unify live Landing Pages as full products so landing-only stores render product cards & accept orders!
-    const landingAsWebProducts = liveLandings.map((l) => {
-      const pkgs = Array.isArray(l.packages) ? l.packages : [];
-      const firstPkg = pkgs.find((pk) => pk && Number(pk.salePrice ?? pk.price ?? 0) > 0) || pkgs[0] || {};
-      const imgs = [...new Set([l.heroImage, ...pkgs.map((pk) => pk?.image), l.usageImage].map((x) => String(x || '').trim()).filter(Boolean))];
-      return {
-        id: `lp_${String(l.slug || l.id || '').trim()}`,
-        name: String(l.title || l.productTitle || l.slug || 'Offer Product').trim(),
-        slug: String(l.slug || '').trim(),
-        isLanding: true,
-        price: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
-        salePrice: Number(firstPkg.salePrice ?? firstPkg.price ?? 0),
-        image: imgs[0] || '',
-        images: imgs,
-        category: 'Landing Offer',
-      };
-    }).filter((lp) => lp.name && !baseProducts.some((cp) => String(cp.slug || '').toLowerCase() === lp.slug.toLowerCase()));
+    const liveLandings = (getLandings() || []).filter((l) => l && l.status === 'live').slice(0, 25);
+    // Unify ALL live Landing Pages (BOTH Custom HTML `mode: 'html'` AND Builder) as full AI-rich products!
+    const landingAsWebProducts = extractLiveLandingProducts(liveLandings, baseProducts);
     const allProducts = [...baseProducts, ...landingAsWebProducts];
     const activeProduct = productSlug
       ? allProducts.find((p) => String(p.slug || '').toLowerCase() === productSlug.toLowerCase() || String(p.id) === productSlug)
       : (productName ? allProducts.find((p) => String(p.name || '').toLowerCase().includes(productName.toLowerCase())) : null);
 
-    // Live Landing Pages & Packages context (so AI knows /page/<slug> bundle offers!)
+    // Live Landing Pages & Custom HTML Knowledge context (so AI knows EVERY detail on /page/<slug> HTML pages!)
     const pageSlugMatch = String(pageUrl || '').match(/\/(?:page|lp|offer)\/([a-zA-Z0-9_-]+)/i);
-    const activeLanding = pageSlugMatch
+    const activeLandingRaw = pageSlugMatch
       ? liveLandings.find((l) => String(l.slug || '').toLowerCase() === pageSlugMatch[1].toLowerCase()) || null
       : null;
-    const landingSummaryLines = liveLandings.map((l) => {
-      const pkgs = Array.isArray(l.packages) ? l.packages.map((pk) => `${pk.title || pk.name}: ৳${pk.salePrice ?? pk.price}`).join(', ') : '';
-      return `- ${l.title || l.slug} (/page/${l.slug})${pkgs ? ` => ${pkgs}` : ''}`;
+    const activeLanding = activeLandingRaw ? extractLandingAsProduct(activeLandingRaw) : null;
+    const landingSummaryLines = landingAsWebProducts.map((lp) => {
+      const vars = Array.isArray(lp.variations) && lp.variations.length > 0
+        ? lp.variations.slice(0, 6).map((v) => `${v.name}: ৳${v.salePrice ?? v.price}`).join(', ')
+        : (lp.price > 0 ? `৳${lp.price}` : '');
+      const htmlInfo = lp.htmlKnowledge ? ` | Page Details: ${String(lp.htmlKnowledge).slice(0, 600)}` : '';
+      return `- [id=${lp.id}] ${lp.name} (/page/${lp.slug})${vars ? ` => ${vars}` : ''}${lp.freeDelivery ? ' (Free Delivery)' : ''}${htmlInfo}`;
     }).join('\n');
 
     // Check if user sent an Order ID to track
@@ -10898,8 +10888,8 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       if (activeProduct && String(a.id) === String(activeProduct.id)) return -1;
       if (activeProduct && String(b.id) === String(activeProduct.id)) return 1;
       let sa = 0; let sb = 0;
-      const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''} ${a.brand || ''}`.toLowerCase();
-      const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''} ${b.brand || ''}`.toLowerCase();
+      const ha = `${a.name || ''} ${a.category || ''} ${a.slug || ''} ${a.brand || ''} ${a.searchText || ''}`.toLowerCase();
+      const hb = `${b.name || ''} ${b.category || ''} ${b.slug || ''} ${b.brand || ''} ${b.searchText || ''}`.toLowerCase();
       for (const tk of qTokens) {
         if (ha.includes(tk)) sa += tk.length >= 4 ? 3 : 1;
         if (hb.includes(tk)) sb += tk.length >= 4 ? 3 : 1;
@@ -10960,7 +10950,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const sysPrompt = `You are "Saika" (সাইকা), the warm, fast, smart Bangladeshi shopping & skincare/wellness consultant for "${storeName}".
 Delivery: Inside Dhaka ৳${insideDhakaFee} (24-48h), Outside Dhaka ৳${outsideDhakaFee} (2-3 days). Cash on Delivery (COD) all over Bangladesh.
 ${chatProductForKb ? `Active Product Focus: id="${chatProductForKb.id}", name="${chatProductForKb.name}", price=৳${chatProductForKb.salePrice || chatProductForKb.price}${resolvedKb ? `, summary="${resolvedKb.summaryBn}", benefits="${resolvedKb.benefits}", howToUse="${resolvedKb.howToUse}", ingredients="${resolvedKb.ingredients}", suitableFor="${resolvedKb.suitableFor}", timeline="${resolvedKb.resultsTimeline || ''}", layering="${resolvedKb.layeringGuide || ''}", safety="${resolvedKb.safetyNotes || ''}", origin="${resolvedKb.brandOrigin || ''}", bestPair="${resolvedKb.bestStorePair || ''}"` : ''}.` : ''}
-${activeLanding ? `Active Landing Page Focus: "${activeLanding.title || activeLanding.slug}" — Packages: ${Array.isArray(activeLanding.packages) ? activeLanding.packages.map((pk) => `${pk.title || pk.name} (৳${pk.salePrice ?? pk.price})`).join(', ') : 'Standard Offer'}.` : ''}
+${activeLanding ? `Active Landing Page Focus: id="${activeLanding.id}", name="${activeLanding.name}", price=৳${activeLanding.price}${activeLanding.freeDelivery ? ' (Free Delivery)' : ''} — Options: ${Array.isArray(activeLanding.variations) && activeLanding.variations.length ? activeLanding.variations.map((v) => `${v.name} (৳${v.salePrice ?? v.price})`).join(', ') : `৳${activeLanding.price}`}${activeLanding.htmlKnowledge ? `\nFull Page Details: ${String(activeLanding.htmlKnowledge).slice(0, 1400)}` : ''}.` : ''}
 ${trackedOrderCard ? `Matched Order: #${trackedOrderCard.id}, status="${trackedOrderCard.statusLabelBn}", total=৳${trackedOrderCard.total}, courier="${trackedOrderCard.courierName || 'Processing'}".` : ''}
 Products (${catalogSummary.length} active items): ${JSON.stringify(catalogSummary)}
 ${landingSummaryLines ? `Special Landing Page Offers:\n${landingSummaryLines}` : ''}
