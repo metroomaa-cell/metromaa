@@ -162,11 +162,26 @@ export function extractLandingAsProduct(landing) {
     .sort((a, b) => (/\.webp(?:\?|$)/i.test(a) ? 1 : 0) - (/\.webp(?:\?|$)/i.test(b) ? 1 : 0))
     .slice(0, 10);
 
-  // Build concise, accurate Display Name (enrich short/typo titles with HTML headline!)
+  // Build concise, clean Display Name (avoid long ad slogans; prefer clean product title!)
   const rawTitle = String(landing.title || landing.productTitle || slug).trim();
+  let cleanHeadline = htmlHeadline;
+  if (cleanHeadline) {
+    // Trim long Bangla marketing slogans after first clean phrase (e.g. "Saffron Love Forever দাম্পত্য..." -> "Saffron Love Forever")
+    const engBrandMatch = cleanHeadline.match(/^([A-Za-z0-9][A-Za-z0-9\s&+'-]{3,40}?)(?=\s+[\u0980-\u09FF])/);
+    if (engBrandMatch && engBrandMatch[1].trim().length >= 5) {
+      cleanHeadline = engBrandMatch[1].trim();
+    } else if (cleanHeadline.length > 48) {
+      cleanHeadline = cleanHeadline.split(/[|।–—\-]/)[0].trim().slice(0, 48);
+    }
+  }
   let displayName = rawTitle;
-  if (htmlHeadline && htmlHeadline.length >= 4 && !rawTitle.toLowerCase().includes(htmlHeadline.toLowerCase().slice(0, 10))) {
-    displayName = `${rawTitle} — ${htmlHeadline}`.slice(0, 95);
+  if (cleanHeadline && cleanHeadline.length >= 4 && !rawTitle.toLowerCase().includes(cleanHeadline.toLowerCase().slice(0, 8))) {
+    // If rawTitle looks like a short typo of cleanHeadline (e.g. "Saffran" vs "Saffron Love Forever"), prefer cleanHeadline!
+    if (rawTitle.length <= 16 && /^[A-Za-z0-9\s-]+$/.test(rawTitle) && /^[A-Za-z0-9\s-]+$/.test(cleanHeadline)) {
+      displayName = cleanHeadline;
+    } else {
+      displayName = `${rawTitle} (${cleanHeadline})`.slice(0, 72);
+    }
   }
 
   // Build rich human-readable knowledge digest!
@@ -260,4 +275,47 @@ export function extractLiveLandingProducts(landings = [], existingCatalogProduct
     .slice(0, 25)
     .map((l) => extractLandingAsProduct(l))
     .filter((lp) => lp && lp.name && !existingSlugs.has(lp.slug.toLowerCase()));
+}
+
+/**
+ * Resolve the BEST public URL for any product — ALWAYS prioritizing a live Landing Page (`/page/<slug>`)
+ * whenever one exists for that product, falling back to `/product/<slug>` only if no landing page matches!
+ */
+export function resolvePreferredProductUrl(product, landings = [], domain = '') {
+  const cleanDomain = String(domain || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim();
+  const base = cleanDomain ? `https://${cleanDomain}` : '';
+  if (!product) return base;
+
+  const pSlug = String(product.slug || '').trim().toLowerCase();
+  const pId = String(product.id || '').trim().toLowerCase();
+  const pName = String(product.name || product.rawTitle || '').trim().toLowerCase();
+
+  // 1. If product itself IS a landing page, ALWAYS return /page/<slug>
+  if (product.isLanding || pId.startsWith('lp_')) {
+    const slugOut = String(product.slug || pId.replace(/^lp_/, '')).trim();
+    return slugOut ? `${base}/page/${slugOut}` : base;
+  }
+
+  // 2. Check if ANY live landing page corresponds to this catalog product (by slug, aliases, productId, or strong title overlap)
+  const live = (Array.isArray(landings) ? landings : []).filter((l) => l && l.status === 'live' && l.slug);
+  for (const l of live) {
+    const lSlug = String(l.slug || '').trim().toLowerCase();
+    const lAliases = (Array.isArray(l.aliases) ? l.aliases : String(l.aliases || '').split(','))
+      .map((a) => String(a || '').trim().toLowerCase())
+      .filter(Boolean);
+    if (pSlug && (lSlug === pSlug || lAliases.includes(pSlug))) {
+      return `${base}/page/${String(l.slug).trim()}`;
+    }
+    const lTitle = String(l.title || l.productTitle || '').trim().toLowerCase();
+    if (pName && pName.length >= 6 && lTitle && lTitle.length >= 6 && (lTitle === pName || lTitle.includes(pName) || pName.includes(lTitle))) {
+      return `${base}/page/${String(l.slug).trim()}`;
+    }
+    if (Array.isArray(l.packages) && l.packages.some((pk) => pk && String(pk.id || '').toLowerCase() === pId)) {
+      return `${base}/page/${String(l.slug).trim()}`;
+    }
+  }
+
+  // 3. Fallback to standard product page URL
+  const prodSlug = String(product.slug || product.id || '').trim();
+  return prodSlug ? `${base}/product/${prodSlug}` : base;
 }

@@ -2,6 +2,7 @@ import { downloadMediaMessage } from '@whiskeysockets/baileys';
 import { getCatalog, getSettings, getOrders, getLandings, getIntegrations, getTelephonySettings, resolveStoreBrand } from './store.js';
 import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { inFlightOrderDrafts, matchProductFromText } from './whatsapp_order_bot.js';
+import { extractLiveLandingProducts, resolvePreferredProductUrl } from './landing_product_extractor.js';
 
 // Cache for recent inquiries so follow-up order texts ("১টা চাই, ঠিকানা মিরপুর") know the product
 export const recentProductInquiries = new Map();
@@ -14,36 +15,17 @@ export const recentCustomerPhotos = new Map();
 export const recentAskPhotoPrompts = new Map();
 
 /**
- * Returns complete unified catalog combining database products, landing packages, and wellness items
+ * Returns complete unified catalog combining database products and extracted live HTML/Builder landing pages
  */
 export function getActiveVisionCatalog() {
-  const prods = getCatalog()?.products || [];
-  const list = [...prods];
-  const seenIds = new Set(prods.map((p) => p.id));
-
+  const prods = (getCatalog()?.products || []).filter((p) => p && !p.archived && p.status !== 'draft');
   try {
     const landings = getLandings() || [];
-    for (const L of landings) {
-      if (Array.isArray(L.packages)) {
-        for (const pkg of L.packages) {
-          if (pkg && pkg.id && !seenIds.has(pkg.id)) {
-            seenIds.add(pkg.id);
-            list.unshift({
-              id: pkg.id,
-              name: String(pkg.title || L.productTitle || L.title || '').trim(),
-              price: pkg.price,
-              sku: pkg.sku || '',
-              image: pkg.image || L.heroImage || '',
-              slug: L.slug || '',
-              category: 'Adult Wellness / Magic Condom',
-            });
-          }
-        }
-      }
-    }
-  } catch (_) {}
-
-  return list;
+    const landingProds = extractLiveLandingProducts(landings, prods);
+    return [...landingProds, ...prods];
+  } catch (_) {
+    return [...prods];
+  }
 }
 
 function getProductImage(product) {
@@ -71,9 +53,12 @@ function formatProductReply(product, { storeName, delInside, delOutside, lead = 
     ? `\nঅপশনসমূহ: ${variations.map((v) => `${v.name || v.label || v.title || 'Option'}${v.price != null && Number.isFinite(Number(v.price)) && Number(v.price) > 0 ? ` — ৳${Number(v.price)}` : ''}${v.soldOut === true || Number(v.stock) === 0 ? ' (স্টক শেষ)' : ''}`).join(', ')}`
     : '';
   const storeDomain = resolveStoreBrand().domain || 'secrate.shop';
-  const link = `https://${storeDomain}/product/${product?.slug || product?.id}`;
-  const priceText = product?.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0 ? `৳${Number(product.salePrice || product.price)}` : 'দাম জানতে ইনবক্স করুন';
-  return `${lead ? `${lead}\n` : ''}🛍️ ${product.name}\n💰 দাম: ${priceText}\n📦 স্টক: ${getProductStockText(product)}${optionText}${description ? `\n📝 বিবরণ: ${description}` : ''}\n🚚 ডেলিভারি: ঢাকার ভেতরে ৳${delInside}, ঢাকার বাইরে ৳${delOutside} (ক্যাশ অন ডেলিভারি)\n🔗 ${link}\n\nঅর্ডার করতে আপনার নাম, ফোন নম্বর ও সম্পূর্ণ ঠিকানা লিখে পাঠিয়ে দিন!\n— ${storeName}`;
+  const link = resolvePreferredProductUrl(product, getLandings() || [], storeDomain);
+  const priceText = product?.price != null && Number.isFinite(Number(product.price)) && Number(product.price) > 0 ? `*৳${Number(product.salePrice || product.price)}*` : 'দাম জানতে ইনবক্স করুন';
+  const deliveryLine = product?.freeDelivery
+    ? '🚚 ডেলিভারি: *সম্পূর্ণ ফ্রি হোম ডেলিভারি* (ক্যাশ অন ডেলিভারি)'
+    : `🚚 ডেলিভারি: ঢাকার ভেতরে ৳${delInside}, ঢাকার বাইরে ৳${delOutside} (ক্যাশ অন ডেলিভারি)`;
+  return `${lead ? `${lead}\n\n` : ''}✨ *${product.name}*\n💰 অফার মূল্য: ${priceText}\n📦 স্টক: ${getProductStockText(product)}${optionText}${description ? `\n📝 বিস্তারিত: ${description}` : ''}\n${deliveryLine}\n🔗 বিস্তারিত ও অর্ডার: ${link}\n\nঅর্ডার কনফার্ম করতে আপনার *নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা* লিখে পাঠিয়ে দিন। 🌸\n— ${storeName}`;
 }
 
 function getCatalogForAudience(catalog, audience) {
@@ -86,8 +71,9 @@ function getCatalogForAudience(catalog, audience) {
 function formatCatalogListReply(products, { audience, storeName, delInside, delOutside }) {
   if (!products.length) return `আমি catalog-এ ${audience === 'women' ? 'women’s' : 'men’s'} বিভাগে নির্ভরযোগ্য পণ্য খুঁজে পাইনি। পণ্যের নাম বা ছবি পাঠালে আমি মিলিয়ে দেখব।\n— ${storeName}`;
   const storeDomain = resolveStoreBrand().domain || 'secrate.shop';
-  const rows = products.slice(0, 6).map((p) => `• ${p.name} — ${p.price != null && Number.isFinite(Number(p.price)) && Number(p.price) > 0 ? `৳${Number(p.price)}` : 'Price needs confirmation'} · ${getProductStockText(p)}\n  https://${storeDomain}/product/${p.slug || p.id}`).join('\n');
-  return `Catalog-এ পাওয়া ${audience === 'women' ? 'women’s' : 'men’s'} items:\n${rows}\n\nDelivery: Inside Dhaka ৳${delInside}; outside Dhaka ৳${delOutside}. Stock status may need confirmation when the catalog has no stock count.\n— ${storeName}`;
+  const liveLandings = getLandings() || [];
+  const rows = products.slice(0, 6).map((p) => `• *${p.name}* — ${p.price != null && Number.isFinite(Number(p.price)) && Number(p.price) > 0 ? `৳${Number(p.salePrice || p.price)}` : 'দাম জানতে ইনবক্স করুন'} · ${getProductStockText(p)}\n  🔗 ${resolvePreferredProductUrl(p, liveLandings, storeDomain)}`).join('\n');
+  return `✨ আমাদের জনপ্রিয় কালেকশন:\n\n${rows}\n\n🚚 ডেলিভারি: ঢাকার ভেতরে ৳${delInside}, ঢাকার বাইরে ৳${delOutside} (ক্যাশ অন ডেলিভারি)\n— ${storeName}`;
 }
 
 /**

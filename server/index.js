@@ -34,7 +34,7 @@ import { registerOmnichannelMarketingRoutes } from './omnichannel_marketing_engi
 import { registerContentStudioRoutes } from './content_studio_engine.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
-import { extractLiveLandingProducts, extractLandingAsProduct } from './landing_product_extractor.js';
+import { extractLiveLandingProducts, extractLandingAsProduct, resolvePreferredProductUrl } from './landing_product_extractor.js';
 
 let omniNotifyOrderLifecycle = null;
 
@@ -10863,8 +10863,9 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       const vars = Array.isArray(lp.variations) && lp.variations.length > 0
         ? lp.variations.slice(0, 6).map((v) => `${v.name}: ৳${v.salePrice ?? v.price}`).join(', ')
         : (lp.price > 0 ? `৳${lp.price}` : '');
+      const lpUrl = resolvePreferredProductUrl(lp, liveLandings, brand.domain || '');
       const htmlInfo = lp.htmlKnowledge ? ` | Page Details: ${String(lp.htmlKnowledge).slice(0, 600)}` : '';
-      return `- [id=${lp.id}] ${lp.name} (/page/${lp.slug})${vars ? ` => ${vars}` : ''}${lp.freeDelivery ? ' (Free Delivery)' : ''}${htmlInfo}`;
+      return `- [id=${lp.id}] ${lp.name} | LANDING_URL: ${lpUrl}${vars ? ` => ${vars}` : ''}${lp.freeDelivery ? ' (Free Delivery)' : ''}${htmlInfo}`;
     }).join('\n');
 
     // Check if user sent an Order ID to track
@@ -10957,9 +10958,9 @@ ${landingSummaryLines ? `Special Landing Page Offers:\n${landingSummaryLines}` :
 ${sfTrainBlock}
 ${webIdentityIntel?.aiPromptBlock ? `\n${webIdentityIntel.aiPromptBlock}\n` : ''}
 STRICT RULES:
-1. LANGUAGE PRIORITY: ${preferEnglish ? 'The customer wrote clearly in English, so reply concisely in polite English.' : 'FIRST PRIORITY IS BANGLA (বাংলা)! Always reply in natural, warm, polite Bangladeshi Bengali (বাংলা), even if the user wrote Banglish or short English words.'}
-2. GENDER-NEUTRAL RESPECTFUL ADDRESS: NEVER assume customer gender! Do NOT call any customer "আপু" or "ভাইয়া" unless they explicitly identify themselves. Always use polite gender-neutral "আপনি" / "স্যার/ম্যাম".
-3. Be VERY concise (1-3 short natural sentences max). Never repeat product IDs or raw JSON in the reply text. Quote exact prices ONLY from the Products/Landing Pages above.
+1. PREMIUM BOUTIQUE TONE & LANGUAGE: ${preferEnglish ? 'The customer wrote clearly in English, so reply concisely in refined, polite English.' : 'FIRST PRIORITY IS REFINED BANGLA (বাংলা)! Always reply like a premium luxury Bangladeshi boutique concierge — warm, polished, concise, scannable, never robotic or repetitive.'}
+2. GENDER-NEUTRAL RESPECTFUL ADDRESS: NEVER assume customer gender! Do NOT call any customer "আপু" or "ভাইয়া" unless they explicitly identify themselves. Always use polite gender-neutral "আপনি". NEVER use "**bold**" double asterisks!
+3. Be crisp & executive (2-4 short clean lines max). Quote exact prices & FREE DELIVERY ONLY from the Products/Landing Pages above (if a product has Free Delivery, NEVER say ৳${insideDhakaFee}/৳${outsideDhakaFee}!). Always share the LANDING_URL (/page/...) first when a product has a landing page.
 4. When user asks for products, best-sellers, prices, offers, or sends a product image, put 1-3 exact matching product "id" strings into "productIds" so product cards with "অর্ডার করুন" buttons render below your reply.
 5. Only set "createOrder" if user gave Name + 11-digit BD phone (01...) + Full Address + Product; otherwise set "createOrder": null.
 6. Output ONLY valid JSON: {"reply":"...","productIds":["..."],"createOrder":null}`;

@@ -21,7 +21,7 @@ import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { getActiveVisionCatalog } from './whatsapp_vision_bot.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
-import { extractLiveLandingProducts } from './landing_product_extractor.js';
+import { extractLiveLandingProducts, resolvePreferredProductUrl } from './landing_product_extractor.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dir, 'data');
@@ -645,7 +645,11 @@ export async function handleSmartWhatsAppAI({
     const firstQueuedAt = existingBuf?.firstQueuedAt || Date.now();
     if (existingBuf?.timer) clearTimeout(existingBuf.timer);
     const elapsed = Date.now() - firstQueuedAt;
-    const waitMs = Math.max(250, Math.min(2200, 4500 - elapsed));
+    // Wait 4.2s when customer sends a photo without caption (customers usually type "এটা আছে?" / "দাম কত?" 3-4s right after sending a photo!)
+    const isCaptionlessPhoto = Boolean(mergedPayload.isImage && !String(mergedPayload.rawText || '').trim());
+    const targetDebounceMs = isCaptionlessPhoto ? 4200 : 2200;
+    const maxBatchMs = isCaptionlessPhoto ? 6500 : 4500;
+    const waitMs = Math.max(250, Math.min(targetDebounceMs, maxBatchMs - elapsed));
     const timer = setTimeout(() => {
       const ready = debounceWaBuffers.get(chatKey);
       debounceWaBuffers.delete(chatKey);
@@ -747,9 +751,10 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
       ? sfTrain.faqEntries.slice(0, 30).map((f) => ({ q: f.question, a: f.answer }))
       : [];
 
-    const memory = chatMemory.get(chatKey) || { turns: [], lastAiReplies: [], discussedProducts: [], sentImageIds: [] };
+    const memory = chatMemory.get(chatKey) || { turns: [], lastAiReplies: [], discussedProducts: [], sentImageIds: [], sentLinkIds: [] };
     if (!Array.isArray(memory.discussedProducts)) memory.discussedProducts = [];
     if (!Array.isArray(memory.sentImageIds)) memory.sentImageIds = [];
+    if (!Array.isArray(memory.sentLinkIds)) memory.sentLinkIds = [];
 
     const catalogActive = getActiveVisionCatalog().filter((p) => p && !p.archived && p.status !== 'draft');
     const liveWaLandings = (typeof getLandings === 'function' ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 25);
@@ -789,17 +794,21 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
       const vars = Array.isArray(p.variations) && p.variations.length > 0
         ? ` [${p.variations.slice(0, 4).map((v) => `${v.name || v.label || v.title || v.size || ''}:৳${Number(v.salePrice ?? v.price ?? pr)}`).join(',')}]`
         : '';
-      return `${p.id}|${String(p.name || '').slice(0, 62)}|৳${pr}${p.soldOut ? '|SOLD_OUT' : ''}${vars}`;
+      const delTag = p.freeDelivery ? '|FREE_DELIVERY' : '';
+      return `${p.id}|${String(p.name || '').slice(0, 68)}|৳${pr}${delTag}${p.soldOut ? '|SOLD_OUT' : ''}${vars}`;
     }).join('\n');
 
     const catalog = rankedCatalog
       .slice(0, 20)
       .map((p) => {
         const kb = productKbMap[String(p.id || '')] || productKbMap[String(p.slug || '')] || null;
+        const preferredUrl = resolvePreferredProductUrl(p, liveWaLandings, brand.domain || '');
         return {
           id: p.id,
           name: p.name,
           slug: p.slug || '',
+          url: preferredUrl,
+          isLanding: Boolean(p.isLanding || preferredUrl.includes('/page/')),
           image: p.image || (Array.isArray(p.images) && p.images[0]) || '',
           price: Number(p.salePrice || p.price || 0),
           stock: p.stock ?? null,
@@ -895,9 +904,20 @@ ${JSON.stringify(memory.lastAiReplies)}
 NEVER repeat the same opening, phrasing, or canned sentence twice! Vary your wording naturally every single time.` : ''}
 
 CAPABILITIES & RULES:
-0. GENDER-NEUTRAL, NO WEIRD NICKNAMES & NO DOUBLE-STAR MARKDOWN: NEVER guess customer gender! Never call a customer "আপু", "ভাই", "ভাইয়া", or "ভাই/বোন" — always use respectful "আপনি". NEVER call a customer by a shop/joke/emoji nickname (only use real human name or just "আপনি"). NEVER use "**bold**" double-asterisks (on WhatsApp use single *bold* or plain text). If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polite English; otherwise reply in natural Bangladeshi Bengali.
-1. Answer product questions (price, availability, recommendations, delivery fee) using ONLY the LIVE PRODUCT CATALOG & FAQ KNOWLEDGE BASE above. Never invent products, fake prices, or fake policies.
-2. PRODUCT PHOTOS (MULTI-PHOTO SUPPORT — UP TO 3): Set "sendProductImageIds": ["id1", "id2"] whenever the customer asks for photos ("ছবি", "২ টার ছবি", "pic", "photo", "দেখান") OR asks about specific IN-STOCK product(s) for the FIRST time. When setting "sendProductImageIds", say you are sending the photo(s) right here — NEVER say "ওয়েবসাইটে গিয়ে ছবি দেখুন"! Leave "sendProductImageIds": [] on greetings, order confirmations, and tracking.
+0. PREMIUM LUXURY BRAND STYLE, GENDER-NEUTRAL & CLEAN FORMATTING:
+   - Sound like a refined, trustworthy, premium Bangladeshi boutique concierge — NEVER robotic, NEVER repetitive, NEVER salesy spam!
+   - NEVER assume customer gender ("আপু", "ভাই", "ভাইয়া" forbidden — always respectful "আপনি"). NEVER use weird shop/joke nicknames. NEVER use "**bold**" double-asterisks (on WhatsApp use single *bold* cleanly).
+   - FIRST TIME presenting a product (inquiry/price/photo match), format it cleanly & scannably like a luxury boutique card:
+     • Warm 1-line greeting/confirmation
+     • ✨ *Exact Full Product Name* (e.g. *Saffron Love Forever*, NOT typos!) + key offer/combo highlight from fullPageDetails (e.g. ১+১ ফ্রি / ২ প্যাকেট)
+     • 💰 অফার মূল্য: *৳price*
+     • 🚚 ডেলিভারি: If product has freeDelivery=true → write "*সম্পূর্ণ ফ্রি হোম ডেলিভারি* (ক্যাশ অন ডেলিভারি)" (NEVER quote ৳80/৳130 for a FREE_DELIVERY item!!); otherwise quote exact inside/outside Dhaka charge.
+     • 🔗 Include the exact url from catalog (ALWAYS prefer Landing Page /page/... link when available!)
+     • 1 polite closing line inviting Name, Mobile Number & Full Address to order.
+   - SHORT FOLLOW-UP QUESTIONS (e.g. "নাম কি?", "কত দিন লাগবে?", "অরিজিনাল?"): Answer directly, crisply & warmly in 1–2 short lines WITHOUT repeating the whole pitch or spamming the link again!
+   - If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polished polite English; otherwise reply in refined natural Bangladeshi Bengali.
+1. Answer product questions (price, offers, combo deals, variants, benefits, usage, delivery fee) using ONLY LIVE PRODUCT CATALOG (including fullPageDetails for HTML Landing Products!) & FAQ KNOWLEDGE BASE above. Never invent products or fake prices.
+2. PRODUCT PHOTOS (NO REDUNDANT ECHO!): Set "sendProductImageIds": ["id1"] when the customer explicitly asks for photos ("ছবি", "পিক", "দেখান") OR asks about an in-stock product in TEXT for the first time. IMPORTANT: If the customer JUST sent us a photo of that product in THIS message and did NOT ask for more photos, leave "sendProductImageIds": [] (do NOT send their own product photo right back to them!). Leave "sendProductImageIds": [] on greetings, short follow-ups ("নাম কি?"), order confirmations, and tracking.
 3. ORDER TRACKING & VERIFIED PENDING ORDER APPROVAL:
    - Use THIS CUSTOMER'S RECENT ORDERS above to quote exact status and total.
    - If the customer asks to approve/confirm an existing pending order ("এপ্রুভ করো", "কনফার্ম করো", "approve"), NEVER claim it is approved or say "সিস্টেমে আপডেট হতে সময় লাগবে"! Set "approvePendingOrderId": "${recentPendingOrder ? recentPendingOrder.id : ''}" so the server runs live Fraud Check & BD Address verification first!
@@ -1489,27 +1509,65 @@ Return STRICT JSON ONLY:
 
     const curMem = chatMemory.get(chatKey) || memory;
     const sentImgIds = Array.isArray(curMem.sentImageIds) ? curMem.sentImageIds : [];
+    const sentLinkIds = Array.isArray(curMem.sentLinkIds) ? curMem.sentLinkIds : [];
     const waImageSources = [];
     const linksToAdd = [];
-    for (const ip of selectedImgProds.slice(0, 3)) {
-      if (explicitPhotoAsk || !sentImgIds.includes(String(ip.id))) {
-        const rawImg = ip.image || (Array.isArray(ip.images) && ip.images[0]) || '';
-        const src = resolveWaProductImageSource(rawImg, brand);
-        if (src) {
-          waImageSources.push(src);
-          if (!sentImgIds.includes(String(ip.id))) sentImgIds.push(String(ip.id));
-          if (ip.slug && brand.domain && !replyText.includes(ip.slug)) {
-            const pathPrefix = ip.isLanding ? 'page' : 'product';
-            linksToAdd.push(`🔗 https://${brand.domain}/${pathPrefix}/${ip.slug}`);
+    const explicitLinkAsk = /লিংক|link|ওয়েবসাইট|ওয়েবসাইট|website|পেজ|page|বিস্তারিত|details/i.test(waEffectiveIntentText);
+    const customerJustSentPhotoWithoutAsk = imageParts.length > 0 && !explicitPhotoAsk;
+
+    // 1. Resolve product photos (skip redundant echo when customer JUST sent us a photo and didn't ask for more photos!)
+    if (!customerJustSentPhotoWithoutAsk) {
+      for (const ip of selectedImgProds.slice(0, 3)) {
+        if (explicitPhotoAsk || !sentImgIds.includes(String(ip.id))) {
+          const rawImg = ip.image || (Array.isArray(ip.images) && ip.images[0]) || '';
+          const src = resolveWaProductImageSource(rawImg, brand);
+          if (src) {
+            waImageSources.push(src);
+            if (!sentImgIds.includes(String(ip.id))) sentImgIds.push(String(ip.id));
           }
         }
       }
     }
+
+    // 2. Always attach preferred Landing Page link FIRST (once per product per chat, or if customer explicitly asks for link — ZERO link spam!)
+    const linkCandidateProds = [];
+    for (const ip of selectedImgProds) {
+      if (!linkCandidateProds.some((x) => String(x.id) === String(ip.id))) linkCandidateProds.push(ip);
+    }
+    if (linkCandidateProds.length === 0 && !waPhotoNotAvail) {
+      const replyLow2 = replyText.toLowerCase();
+      for (const p of rankedCatalog.slice(0, 15)) {
+        const pn = String(p.name || '').toLowerCase();
+        const rt = String(p.rawTitle || '').toLowerCase();
+        if ((pn.length >= 4 && replyLow2.includes(pn.slice(0, Math.min(pn.length, 16)))) || (rt.length >= 4 && replyLow2.includes(rt))) {
+          linkCandidateProds.push(p);
+          break;
+        }
+      }
+    }
+    for (const lp of linkCandidateProds.slice(0, 2)) {
+      const prefUrl = resolvePreferredProductUrl(lp, liveWaLandings, brand.domain || '');
+      if (!prefUrl || !brand.domain) continue;
+      // Fix any /product/<landingSlug> URL the LLM accidentally wrote into the true /page/<landingSlug> URL!
+      if (prefUrl.includes('/page/') && lp.slug) {
+        replyText = replyText.replace(new RegExp(`https?://${brand.domain.replace(/\./g, '\\.')}/product/${lp.slug}\\b`, 'gi'), prefUrl);
+      }
+      const alreadyInReply = replyText.includes(prefUrl);
+      const alreadySentBefore = sentLinkIds.includes(String(lp.id));
+      if (!alreadyInReply && (explicitLinkAsk || !alreadySentBefore)) {
+        linksToAdd.push(`🔗 বিস্তারিত ও অর্ডার: ${prefUrl}`);
+        if (!alreadySentBefore) sentLinkIds.push(String(lp.id));
+      } else if (alreadyInReply && !alreadySentBefore) {
+        sentLinkIds.push(String(lp.id));
+      }
+    }
+
     curMem.sentImageIds = sentImgIds.slice(-20);
+    curMem.sentLinkIds = sentLinkIds.slice(-20);
     chatMemory.set(chatKey, curMem);
 
     if (linksToAdd.length > 0) {
-      replyText = `${replyText}\n${linksToAdd.join('\n')}`.trim();
+      replyText = `${replyText}\n\n${linksToAdd.join('\n')}`.trim();
     }
 
     await simulateHumanTypingAndSend(remoteJid, replyText);

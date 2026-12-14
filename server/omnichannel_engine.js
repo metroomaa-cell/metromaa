@@ -8,7 +8,7 @@ import {
   resolveCustomerIdentityIntelligence,
   setCustomerIdentityFlag,
 } from './customer_identity_shield.js';
-import { extractLiveLandingProducts } from './landing_product_extractor.js';
+import { extractLiveLandingProducts, resolvePreferredProductUrl } from './landing_product_extractor.js';
 
 const DEFAULT_QUICK_REPLIES = [
   { id: 'qr_price', shortcut: '/price', label: 'দাম ও অফার', text: 'আসসালামু আলাইকুম! আমাদের বর্তমান অফার প্রাইস ও বিস্তারিত নিচে দিচ্ছি। অর্ডার করতে আপনার নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা দিন।' },
@@ -1107,15 +1107,18 @@ export function registerOmnichannelRoutes(app, deps) {
           if (bits) kbNote = ` {${bits}}`;
         }
       }
-      return `${p.id}|${String(p.name || '').slice(0, 72)}|৳${price}${vars}${kbNote}`;
+      const prefUrl = resolvePreferredProductUrl(p, landings, brand.domain || '');
+      const delTag = p.freeDelivery ? '|FREE_DELIVERY' : '';
+      return `${p.id}|${String(p.name || '').slice(0, 72)}|৳${price}${delTag}${prefUrl ? `|${prefUrl}` : ''}${vars}${kbNote}`;
     }).join('\n');
 
     const landingLines = landingAsProducts.map((lp) => {
       const vars = Array.isArray(lp.variations) && lp.variations.length > 0
         ? lp.variations.slice(0, 6).map((v) => `${v.name} ৳${v.salePrice ?? v.price}`).join(', ')
         : (lp.price > 0 ? `৳${lp.price}` : '');
+      const lpUrl = resolvePreferredProductUrl(lp, landings, brand.domain || '');
       const details = lp.htmlKnowledge ? ` — Details: ${String(lp.htmlKnowledge).slice(0, 520)}` : '';
-      return `- [id=${lp.id}] ${lp.name} (/page/${lp.slug})${vars ? ` | Price/Options: ${vars}` : ''}${lp.freeDelivery ? ' | FREE DELIVERY' : ''}${details}`;
+      return `- [id=${lp.id}] ${lp.name} | LANDING_URL: ${lpUrl}${vars ? ` | Price/Options: ${vars}` : ''}${lp.freeDelivery ? ' | FREE DELIVERY' : ''}${details}`;
     }).join('\n');
 
     const sfTrainBlock = typeof buildStorefrontTrainingPromptBlock === 'function' ? String(buildStorefrontTrainingPromptBlock() || '').slice(0, 900) : '';
@@ -1136,10 +1139,19 @@ ${sfTrainBlock ? `\n${sfTrainBlock}` : ''}
 ${cfg.aiSystemPromptExtra ? `\nOwner Instructions:\n${cfg.aiSystemPromptExtra}` : ''}
 
 STRICT RULES:
-1. LANGUAGE: ${preferEnglish ? 'Customer wrote English — reply concisely in polite English.' : 'Reply in warm, concise Bangladeshi Bengali (বাংলা), 2-3 short lines max.'}
-2. GENDER-NEUTRAL & EXACT NAME: NEVER assume gender! Do NOT call any customer "আপু", "ভাই", or "ভাইয়া". Always use respectful "আপনি". NEVER shorten, alter, or guess a customer's name (e.g. NEVER turn "Saidul" into "সাঈদ" or invent nicknames) — either use their exact name or simply address them as "আপনি"!
+1. PREMIUM LUXURY BRAND STYLE & LANGUAGE:
+   - ${preferEnglish ? 'Customer wrote English — reply in polished, refined, concise English.' : 'Reply in refined, warm, executive Bangladeshi Bengali (বাংলা) — sound like a premium boutique concierge, NEVER robotic or repetitive!'}
+   - FIRST TIME presenting a product (inquiry/price/photo match), format cleanly & scannably:
+     • Warm 1-line greeting/confirmation
+     • ✨ Full Product Name + key offer/combo highlight (e.g. ১+১ ফ্রি / ২ প্যাকেট)
+     • 💰 অফার মূল্য: ৳price
+     • 🚚 ডেলিভারি: If product has FREE_DELIVERY → write "সম্পূর্ণ ফ্রি হোম ডেলিভারি (ক্যাশ অন ডেলিভারি)" (NEVER quote ৳${delIn}/৳${delOut} for a FREE_DELIVERY item!); otherwise quote ঢাকার ভেতরে ৳${delIn} ও বাইরে ৳${delOut}.
+     • 🔗 Always give the LANDING_URL (/page/...) FIRST whenever a product has a landing page!
+     • Polite 1-line CTA asking for Name, Mobile Number & Full Address to order.
+   - SHORT FOLLOW-UPS (e.g. "নাম কি?", "কত দিন লাগবে?"): Reply crisply in 1–2 polite lines WITHOUT repeating the whole pitch or spamming the link again!
+2. GENDER-NEUTRAL & EXACT NAME: NEVER assume gender! Do NOT call any customer "আপু", "ভাই", or "ভাইয়া". Always use respectful "আপনি". NEVER shorten, alter, or guess a customer's name — either use their exact name or simply address them as "আপনি"! NEVER use "**bold**" double-asterisks!
 3. CHANNEL-AWARE: On ${thread.channel.toUpperCase()}, NEVER say "প্রোডাক্টটি সিলেক্ট করুন" or "নিচের বাটনে ক্লিক করুন" — there are no UI buttons!
-4. PRODUCT PHOTOS (MULTI-PHOTO SUPPORT — NO SPAM): Set "sendProductImageIds": ["id1", "id2"] (up to 3 IDs!) whenever the customer asks for photos ("ছবি", "২ টার ছবি", "pic", "photo", "দেখান") OR asks about specific IN-STOCK product(s) for the FIRST time. When setting "sendProductImageIds", say you are sending the photo(s) right here — NEVER tell them "ছবি দেখতে ওয়েবসাইটে ভিজিট করুন"! Leave "sendProductImageIds": [] on greetings, unavailable photo products, order confirmations, order tracking, and when the photo was already sent!
+4. PRODUCT PHOTOS (NO REDUNDANT ECHO!): Set "sendProductImageIds": ["id1", "id2"] when customer explicitly asks for photos ("ছবি", "পিক", "দেখান") OR asks about specific in-stock product(s) in text for the FIRST time. If customer JUST sent us a photo of that product in THIS turn and did NOT ask for more photos, leave "sendProductImageIds": []! Leave "sendProductImageIds": [] on greetings, short follow-ups, order confirmations, and tracking.
 5. VOICE / PHOTO INPUT (STRICT HONESTY & TRANSCRIPT): ${incomingImageUrl ? 'A photo IS attached to THIS message — inspect it carefully! If the exact product in the photo IS in Active Products above, quote its exact price. If it is NOT in Active Products, politely say it is not available, set "photoProductNotAvailable": true, and ALWAYS leave "sendProductImageIds": [] (NEVER attach an unrelated product photo!).' : 'NO photo is attached to THIS message — NEVER pretend or claim you inspected a photo in this turn!'} ${incomingAudioUrl ? 'A voice note IS attached to THIS message — transcribe what the customer said concisely inside "transcript" (e.g. "ম্যাজিক লাভ লক কনডমের ছবি দেখাও"), and if they asked to see a product photo in the voice note, ALWAYS put its exact product ID in "sendProductImageIds"!' : ''}
 6. ORDER CREATION, MULTI-PRODUCT COMBOS & ORDER MODIFICATION (CRITICAL — ZERO HALLUCINATION):
    - NEW SINGLE OR COMBO ORDER: When customer wants to order 1 OR MORE products (e.g. "২টাই অর্ডার করবো" / combo!) AND you have Name + 11-digit BD phone (01... or ০১...) + Full Delivery Address (or customer confirms using REPEAT CUSTOMER SAVED PROFILE above!), fill "createOrder" with ALL requested products inside "items": [{"productId":"...","productName":"...","qty":1}, ...] (ASCII digits in "phone"). In "reply", write ONLY "ধন্যবাদ! আপনার অর্ডারটি প্রসেস করছি..." — NEVER claim "অর্ডার কনফার্ম/এপ্রুভ হয়েছে" yourself!
@@ -1237,6 +1249,7 @@ or when adding missing item(s) to an existing unshipped order:
     let voiceTranscript = '';
     let replyImageUrls = [];
     let replyImageProdIds = [];
+    let newlySentLinkIds = [];
     let createdOrder = null;
     let approvedOrder = null;
     let updatedOrder = null;
@@ -1454,26 +1467,43 @@ or when adding missing item(s) to an existing unshipped order:
         }
       }
 
-      // Strict anti-spam multi-image guard (supports up to 3 photos in one turn for combos & landing pages!)
-      if (selectedImgProds.length > 0 && !photoNotAvailable && !trackedOrder && !isSimpleGreeting && !isOrderIntentOnly && !parsed.createOrder && !parsed.updateExistingOrder) {
+      // Strict anti-spam multi-image & Landing-Page-First link attachment guard!
+      const customerSentPhotoNoAsk = Boolean(incomingImageUrl && !explicitPhotoAsk);
+      const explicitLinkAsk = /লিংক|link|ওয়েবসাইট|ওয়েবসাইট|website|পেজ|page|বিস্তারিত|details/i.test(effectiveQueryForIntent);
+      const alreadySentLinks = Array.isArray(thread.sentProductLinkIds) ? thread.sentProductLinkIds : [];
+      if (!photoNotAvailable && !trackedOrder && !isSimpleGreeting && !isOrderIntentOnly && !parsed.createOrder && !parsed.updateExistingOrder) {
         const linksToAppend = [];
-        for (const ip of selectedImgProds.slice(0, 3)) {
-          const alreadySentThis = alreadySentImgs.includes(String(ip.id));
-          if (explicitPhotoAsk || !alreadySentThis) {
-            const rawImg = ip.image || (Array.isArray(ip.images) && ip.images[0]) || '';
-            const resolvedImg = resolvePublicImageUrl(rawImg, brand);
-            if (resolvedImg && !replyImageUrls.includes(resolvedImg)) {
-              replyImageUrls.push(resolvedImg);
-              replyImageProdIds.push(String(ip.id));
-              if (ip.slug && brand.domain && !replyText.includes(ip.slug)) {
-                const pathPrefix = ip.isLanding ? 'page' : 'product';
-                linksToAppend.push(`🔗 https://${brand.domain}/${pathPrefix}/${ip.slug}`);
+        if (selectedImgProds.length > 0 && !customerSentPhotoNoAsk) {
+          for (const ip of selectedImgProds.slice(0, 3)) {
+            const alreadySentThis = alreadySentImgs.includes(String(ip.id));
+            if (explicitPhotoAsk || !alreadySentThis) {
+              const rawImg = ip.image || (Array.isArray(ip.images) && ip.images[0]) || '';
+              const resolvedImg = resolvePublicImageUrl(rawImg, brand);
+              if (resolvedImg && !replyImageUrls.includes(resolvedImg)) {
+                replyImageUrls.push(resolvedImg);
+                replyImageProdIds.push(String(ip.id));
               }
             }
           }
         }
+        const linkTargets = selectedImgProds.length > 0 ? selectedImgProds : discussedProducts.slice(-1);
+        for (const lp of linkTargets.slice(0, 2)) {
+          const prefUrl = resolvePreferredProductUrl(lp, landings, brand.domain || '');
+          if (!prefUrl || !brand.domain) continue;
+          if (prefUrl.includes('/page/') && lp.slug) {
+            replyText = replyText.replace(new RegExp(`https?://${brand.domain.replace(/\./g, '\\.')}/product/${lp.slug}\\b`, 'gi'), prefUrl);
+          }
+          const alreadyInText = replyText.includes(prefUrl);
+          const alreadySentLink = alreadySentLinks.includes(String(lp.id));
+          if (!alreadyInText && (explicitLinkAsk || !alreadySentLink)) {
+            linksToAppend.push(`🔗 বিস্তারিত ও অর্ডার: ${prefUrl}`);
+            newlySentLinkIds.push(String(lp.id));
+          } else if (alreadyInText && !alreadySentLink) {
+            newlySentLinkIds.push(String(lp.id));
+          }
+        }
         if (linksToAppend.length > 0) {
-          replyText = `${replyText}\n${linksToAppend.join('\n')}`.trim();
+          replyText = `${replyText}\n\n${linksToAppend.join('\n')}`.trim();
         }
       }
 
@@ -1866,6 +1896,7 @@ or when adding missing item(s) to an existing unshipped order:
       imageUrls: replyImageUrls,
       imageProdId: replyImageProdIds[0] || '',
       imageProdIds: replyImageProdIds,
+      sentLinkIds: newlySentLinkIds,
       createdOrder,
       approvedOrder,
       updatedOrder,
@@ -2154,6 +2185,13 @@ or when adding missing item(s) to an existing unshipped order:
             }
             freshThread.sentProductImageIds = prevImgs.slice(-20);
           }
+          if (Array.isArray(aiResult?.sentLinkIds) && aiResult.sentLinkIds.length > 0) {
+            const prevLinks = Array.isArray(freshThread.sentProductLinkIds) ? [...freshThread.sentProductLinkIds] : [];
+            for (const lid of aiResult.sentLinkIds) {
+              if (!prevLinks.includes(lid)) prevLinks.push(lid);
+            }
+            freshThread.sentProductLinkIds = prevLinks.slice(-20);
+          }
           freshThread.lastMessage = replyText || '📷 Photo';
           freshThread.lastMessageAt = aiAt;
           freshThread.lastDirection = 'out';
@@ -2210,8 +2248,11 @@ or when adding missing item(s) to an existing unshipped order:
         const firstQueuedAt = existingBuf?.firstQueuedAt || Date.now();
         if (existingBuf?.timer) clearTimeout(existingBuf.timer);
         const elapsed = Date.now() - firstQueuedAt;
-        // Wait 2200ms after the latest bubble, capped at 4500ms total wait from the first bubble
-        const waitMs = Math.max(250, Math.min(2200, 4500 - elapsed));
+        // Wait 4200ms when customer sends a photo without caption (so follow-up "এটা আছে?" merges into ONE reply!)
+        const isCaptionlessImg = Boolean(mergedPayload.imageUrl && (!mergedPayload.text || MEDIA_PLACEHOLDER_RE.test(String(mergedPayload.text).trim())));
+        const targetDebounceMs = isCaptionlessImg ? 4200 : 2200;
+        const maxBatchMs = isCaptionlessImg ? 6500 : 4500;
+        const waitMs = Math.max(250, Math.min(targetDebounceMs, maxBatchMs - elapsed));
         const timer = setTimeout(() => {
           const ready = debounceOmniBuffers.get(threadId);
           debounceOmniBuffers.delete(threadId);

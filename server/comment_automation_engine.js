@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { extractLiveLandingProducts } from './landing_product_extractor.js';
+import { extractLiveLandingProducts, resolvePreferredProductUrl } from './landing_product_extractor.js';
 
 const DEFAULT_BLACKLIST_WORDS = [
   'ফেইক', 'ভুয়া', 'বাটপার', 'প্রতারক', 'চোর', 'ধান্দাবাজ', 'নকল মাল', 'scam', 'fraud', 'fake page', 'cheat',
@@ -291,28 +291,29 @@ export function createCommentAutomationEngine(deps) {
     return { isSpam: false, reason: '' };
   }
 
-  async function callGeminiCommentDecision({ apiKey, storeName, domain, delIn, delOut, priceMode, postCaption, customOfferNote, candidateProducts, commenterName, commentText }) {
+  async function callGeminiCommentDecision({ apiKey, storeName, domain, delIn, delOut, priceMode, postCaption, customOfferNote, candidateProducts, liveLandings = [], commenterName, commentText }) {
     if (!apiKey) return null;
     const prodLines = candidateProducts.slice(0, 10).map((p) => {
-      const pathType = p.isLanding ? 'page' : 'product';
+      const prefUrl = resolvePreferredProductUrl(p, liveLandings, domain);
+      const delTag = p.freeDelivery ? ' | FREE_DELIVERY' : '';
       const extra = p.shortDescription ? ` | ${String(p.shortDescription).slice(0, 180)}` : '';
-      return `${p.id}|${String(p.name || '').slice(0, 70)}|৳${Number(p.salePrice || p.price || 0)}|https://${domain}/${pathType}/${p.slug || p.id}${extra}`;
+      return `${p.id}|${String(p.name || '').slice(0, 70)}|৳${Number(p.salePrice || p.price || 0)}${delTag}|${prefUrl}${extra}`;
     }).join('\n');
 
-    const systemPrompt = `You are Saika (সাইকা), the smart social media & sales specialist for "${storeName}" in Bangladesh.
-A customer commented on our Facebook/Instagram post. Generate a natural, varied, warm Bangladeshi Bengali public comment reply AND (when relevant) a high-converting Private Inbox DM!
+    const systemPrompt = `You are Saika (সাইকা), the refined, premium social media & sales concierge for "${storeName}" in Bangladesh.
+A customer commented on our Facebook/Instagram post. Generate a polished, warm, varied Bangladeshi Bengali public comment reply AND (when relevant) a premium, high-converting Private Inbox DM!
 
 STORE INFO:
-- Delivery: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). 100% Cash on Delivery.
-- PRICE MODE: ${priceMode === 'public_and_inbox' ? 'PUBLIC_AND_INBOX (mention exact price in BOTH public reply AND private DM!)' : 'INBOX_FIRST (in public reply, politely invite them to check Inbox without writing price; send exact price + details + order prompt in private DM!)'}
+- Delivery: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). If a product is marked FREE_DELIVERY, quote "সম্পূর্ণ ফ্রি হোম ডেলিভারি". 100% Cash on Delivery.
+- PRICE MODE: ${priceMode === 'public_and_inbox' ? 'PUBLIC_AND_INBOX (mention exact price in BOTH public reply AND private DM!)' : 'INBOX_FIRST (in public reply, politely invite them to check Inbox without writing price; send exact price + details + Landing Page/Product link + order prompt in private DM!)'}
 ${postCaption ? `- POST CAPTION: "${postCaption.slice(0, 400)}"` : ''}
 ${customOfferNote ? `- PINNED OFFER NOTE FOR THIS POST: "${customOfferNote}"` : ''}
-- RELEVANT CATALOG PRODUCTS (id|name|price|link):
+- RELEVANT CATALOG & LANDING PRODUCTS (id|name|price|preferred_url — ALWAYS share the preferred_url /page/... link in privateDm!):
 ${prodLines}
 
 STRICT RULES:
-1. GENDER-NEUTRAL & EXACT NAME: NEVER call anyone "আপু", "ভাই", or "ভাইয়া". Use respectful "আপনি". Never shorten/alter commenter's name.
-2. NATURAL & VARIED BENGALI: Keep publicReply short (1-2 warm lines, varied phrasing so Facebook never flags copy-paste spam!). Keep privateDm clear, polite, with exact product name, price, delivery fee, and ask for Name, 11-digit Phone & Full Address to order.
+1. GENDER-NEUTRAL & EXACT NAME: NEVER call anyone "আপু", "ভাই", or "ভাইয়া". Use respectful "আপনি". Never shorten/alter commenter's name. NEVER use "**bold**" double asterisks!
+2. PREMIUM BOUTIQUE STYLE: Keep publicReply graceful & varied (1-2 warm lines). Format privateDm cleanly with product name, exact offer price, delivery info, the exact preferred_url (Landing Page /page/... first!), and a polite invitation to share Name, Mobile Number & Full Address to order.
 3. CLASSIFY ACTION:
    - "reply_and_dm": customer asks price/pp/details/order/availability/delivery (e.g. "pp", "দাম কত", "অর্ডার করবো", "লাগবে", "কীভাবে পাবো", "available?"). Set shouldLike=true!
    - "reply_only": customer praises ("nice", "সুন্দর") or asks a general non-buying question. Set shouldLike=true for positive comments!
@@ -577,6 +578,7 @@ STRICT RULES:
       priceMode: cfg.priceMode,
       postCaption: postCtx.caption,
       customOfferNote: matched.customOfferNote,
+      liveLandings,
       candidateProducts: matched.products,
       commenterName,
       commentText: cleanText,
