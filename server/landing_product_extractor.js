@@ -151,14 +151,11 @@ export function extractLandingAsProduct(landing) {
   const htmlExtractedPrice = (!firstVarPrice && !directPrice && htmlReadable) ? extractPriceFromText(htmlReadable) : 0;
   const resolvedPrice = Number(firstVarPrice?.salePrice ?? firstVarPrice?.price ?? (directPrice > 0 ? directPrice : htmlExtractedPrice));
 
-  // Collect & prioritize images (heroImage, package/variant images, usageImage, HTML <img> tags — JPG/PNG before WEBP!)
-  const rawImgs = [
-    landing.heroImage,
-    ...pkgs.map((pk) => pk?.image),
-    ...variants.map((vr) => vr?.image),
-    landing.usageImage,
-    ...htmlImgs,
-  ]
+  // Collect & prioritize images (for mode='html' use HTML <img> + variant/package images ONLY so stale cloned builder heroImage never leaks!)
+  const rawImgs = (isHtmlLanding && htmlImgs.length > 0
+    ? [...htmlImgs, ...variants.map((vr) => vr?.image), ...pkgs.map((pk) => pk?.image)]
+    : [landing.heroImage, ...pkgs.map((pk) => pk?.image), ...variants.map((vr) => vr?.image), landing.usageImage, ...htmlImgs]
+  )
     .map((x) => String(x || '').trim())
     .filter(Boolean);
   const uniqueImgs = [...new Set(rawImgs)]
@@ -172,26 +169,29 @@ export function extractLandingAsProduct(landing) {
     displayName = `${rawTitle} — ${htmlHeadline}`.slice(0, 95);
   }
 
-  // Build rich human-readable knowledge digest (so Saika AI knows EVERYTHING on the HTML/Builder landing page!)
+  // Build rich human-readable knowledge digest!
+  // CRITICAL: For `mode === 'html'` pages, use ONLY `customHtml` text (IGNORE stale cloned builder fields like subtitle/benefits/offerPriceText!)
   const knowledgeParts = [];
-  if (landing.headline) knowledgeParts.push(String(landing.headline).trim());
-  if (landing.subtitle) knowledgeParts.push(String(landing.subtitle).trim());
-  if (landing.productTagline) knowledgeParts.push(String(landing.productTagline).trim());
-  if (landing.offerPriceText) knowledgeParts.push(`অফার: ${String(landing.offerPriceText).trim()}`);
-  if (landing.freeDelivery || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি|free\s*delivery/i.test(`${landing.freeDeliveryText || ''} ${landing.deliveryBannerText || ''} ${htmlReadable.slice(0, 1200)}`)) {
-    knowledgeParts.push('ডেলিভারি: ফ্রি হোম ডেলিভারি সুবিধা');
-  }
-  if (Array.isArray(landing.benefits) && landing.benefits.length > 0) {
-    const bList = landing.benefits.map((b) => (typeof b === 'string' ? b : (b?.title || b?.text || ''))).filter(Boolean).slice(0, 8);
-    if (bList.length) knowledgeParts.push(`উপকারিতা: ${bList.join('; ')}`);
-  }
-  if (Array.isArray(landing.usageSteps) && landing.usageSteps.length > 0) {
-    const uList = landing.usageSteps.map((u) => (typeof u === 'string' ? u : (u?.title || u?.text || ''))).filter(Boolean).slice(0, 6);
-    if (uList.length) knowledgeParts.push(`ব্যবহারবিধি: ${uList.join('; ')}`);
-  }
-  if (landing.guaranteeText) knowledgeParts.push(`গ্যারান্টি: ${String(landing.guaranteeText).trim()}`);
-  if (htmlReadable) {
-    knowledgeParts.push(htmlReadable.slice(0, 1800));
+  if (isHtmlLanding && htmlReadable.length > 50) {
+    knowledgeParts.push(htmlReadable.slice(0, 1950));
+  } else {
+    if (landing.headline) knowledgeParts.push(String(landing.headline).trim());
+    if (landing.subtitle) knowledgeParts.push(String(landing.subtitle).trim());
+    if (landing.productTagline) knowledgeParts.push(String(landing.productTagline).trim());
+    if (landing.offerPriceText) knowledgeParts.push(`অফার: ${String(landing.offerPriceText).trim()}`);
+    if (landing.freeDelivery || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি|free\s*delivery/i.test(`${landing.freeDeliveryText || ''} ${landing.deliveryBannerText || ''}`)) {
+      knowledgeParts.push('ডেলিভারি: ফ্রি হোম ডেলিভারি সুবিধা');
+    }
+    if (Array.isArray(landing.benefits) && landing.benefits.length > 0) {
+      const bList = landing.benefits.map((b) => (typeof b === 'string' ? b : (b?.title || b?.text || ''))).filter(Boolean).slice(0, 8);
+      if (bList.length) knowledgeParts.push(`উপকারিতা: ${bList.join('; ')}`);
+    }
+    if (Array.isArray(landing.usageSteps) && landing.usageSteps.length > 0) {
+      const uList = landing.usageSteps.map((u) => (typeof u === 'string' ? u : (u?.title || u?.text || ''))).filter(Boolean).slice(0, 6);
+      if (uList.length) knowledgeParts.push(`ব্যবহারবিধি: ${uList.join('; ')}`);
+    }
+    if (landing.guaranteeText) knowledgeParts.push(`গ্যারান্টি: ${String(landing.guaranteeText).trim()}`);
+    if (htmlReadable) knowledgeParts.push(htmlReadable.slice(0, 1600));
   }
   const htmlKnowledge = knowledgeParts.filter(Boolean).join(' | ').slice(0, 2000);
 
@@ -209,16 +209,15 @@ export function extractLandingAsProduct(landing) {
     htmlHeadline,
     extraSynonyms,
     variations.map((v) => v.name).join(' '),
-    htmlReadable.slice(0, 1200),
+    htmlReadable.slice(0, 1400),
   ]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
 
-  const freeDeliveryFlag = Boolean(
-    landing.freeDelivery
-    || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি/i.test(`${landing.freeDeliveryText || ''} ${landing.deliveryBannerText || ''}`)
-  );
+  const freeDeliveryFlag = isHtmlLanding
+    ? Boolean(landing.freeDelivery || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি/i.test(htmlReadable.slice(0, 1400)))
+    : Boolean(landing.freeDelivery || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি/i.test(`${landing.freeDeliveryText || ''} ${landing.deliveryBannerText || ''}`));
 
   const productObj = {
     id: `lp_${slug}`,
