@@ -28,7 +28,7 @@ import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, fo
 import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber, setHrInboundWhatsAppHandler } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, pauseAiForChat, resumeAiForChat, isAiPausedForChat, setWhatsAppVerifierDeps } from './whatsapp_ai_agent.js';
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
-import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js';
+import { registerMailRoutes, renderBrandedEmailTemplate, recordSentMailItem } from './mail_engine.js';
 import { registerOmnichannelRoutes } from './omnichannel_engine.js';
 import { registerOmnichannelMarketingRoutes } from './omnichannel_marketing_engine.js';
 import { registerContentStudioRoutes } from './content_studio_engine.js';
@@ -3280,6 +3280,7 @@ app.post('/api/admin/users', adminAuth, requireRole('owner'), async (req, res) =
     const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
     const safeProto = /localhost|127\.0\.0\.1/i.test(host) ? proto : 'https';
     const loginUrl = `${safeProto}://${host}/wp-admin`;
+    const hrEmailAddr = `hr@${brand.domain || 'secrate.shop'}`;
     sendEmail(
       email,
       `Welcome to ${brand.name} Corporate Team — ${designation} (${employeeId})`,
@@ -3291,11 +3292,12 @@ app.post('/api/admin/users', adminAuth, requireRole('owner'), async (req, res) =
           <div><span style="color:#94a3b8;">Login URL:</span> <a href="${loginUrl}" style="color:#c4b5fd;font-weight:600;">${loginUrl}</a></div>
           <div><span style="color:#94a3b8;">Username:</span> <code style="background:rgba(0,0,0,0.4);padding:2px 8px;border-radius:6px;color:#fff;">${username}</code></div>
           <div><span style="color:#94a3b8;">Shift Hours:</span> ${shiftStart} – ${shiftEnd}</div>
+          <div><span style="color:#94a3b8;">HR & Saika Desk:</span> <a href="mailto:${hrEmailAddr}" style="color:#c4b5fd;">${hrEmailAddr}</a></div>
         </div>
         <p style="color:#64748b;font-size:12px;line-height:1.5;">🔒 Your temporary password is shared separately by HR/Owner. Never share your credentials or OTP code.</p>
       </div>
       `,
-      { req, fromName: `${brand.name} HR`, preferResend: true }
+      { req, from: hrEmailAddr, replyTo: hrEmailAddr, fromName: `${brand.name} HR`, forceSmtp: true }
     ).catch(() => {});
   }
 
@@ -5077,23 +5079,27 @@ async function sendEmail(to, subject, html, opts = {}) {
     const secure = port === 465 ? true : !!e.secure;
     const senderAddr = requestedFromAddr ? requestedFromAddr : ((isGmail || !e.fromEmail || e.fromEmail.includes('dot.metromaa.com')) ? (user || `support@${brand.domain || 'secrate.shop'}`) : e.fromEmail);
     try {
+      const mailHostname = `mail.${String(brand.domain || 'secrate.shop').replace(/^www\./i, '')}`;
       const txConfig = {
         host,
         port,
         secure,
+        name: mailHostname,
         tls: { rejectUnauthorized: false }
       };
       if (user && pass) {
         txConfig.auth = { user, pass };
       }
       const tx = nodemailer.createTransport(txConfig);
+      const plainFallback = opts.text || String(finalHtml || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       const mailOptions = {
         from: `"${fromName}" <${senderAddr}>`,
         to,
         subject,
         html: finalHtml,
+        text: plainFallback,
       };
-      if (opts.text) mailOptions.text = opts.text;
+      if (opts.replyTo) mailOptions.replyTo = opts.replyTo;
       if (opts.headers) mailOptions.headers = opts.headers;
       if (opts.cc) mailOptions.cc = opts.cc;
       if (opts.bcc) mailOptions.bcc = opts.bcc;
@@ -5207,19 +5213,24 @@ async function sendEmail(to, subject, html, opts = {}) {
     }
   };
 
-  const providerIsResend = String(e.provider || '').trim().toLowerCase() === 'resend';
-  const isAdminSecurityCode = !!opts.forAdminCode || !!opts.isSecurityOtp || !!opts.preferResend ||
-    (typeof subject === 'string' && /verification code|password reset code|security code|login credentials|staff email verification|official onboarding|corporate team|saika ai hr/i.test(subject)) ||
-    (typeof html === 'string' && /security code|verification code|reset code/i.test(html));
+  // User Rule: Resend API is STRICTLY reserved ONLY for OTP / Verification / Password Reset / Security Codes
+  // so that Resend's free quota NEVER runs out and login OTP always works.
+  // All HR/Staff emails (hr@domain), Saika AI replies, Webmail, and regular business emails go via mail.<domain> (SMTP).
+  const isStrictSecurityOtp = !opts.forceSmtp && (
+    !!opts.forAdminCode || !!opts.isSecurityOtp ||
+    (typeof subject === 'string' && /verification code|password reset code|security code|login code|registration code|staff email verification/i.test(subject)) ||
+    (typeof html === 'string' && /security code|verification code|reset code/i.test(html))
+  );
 
-  // Route via Resend API whenever Resend is configured AND:
-  // - Provider is set to 'resend', OR
-  // - No external authenticated SMTP is configured (prevents raw local Postfix 127.0.0.1 Gmail 550-5.7.1 bounces), OR
-  // - It is an Admin/Staff Security/OTP/Onboarding/HR email.
-  if (hasResend && (providerIsResend || !hasExternalSmtp || isAdminSecurityCode)) {
+  if (!isStrictSecurityOtp) {
+    return await trySmtp();
+  }
+
+  // OTP / Security Codes ONLY: use Resend API for instant delivery, with SMTP fallback
+  if (hasResend) {
     const resendRes = await tryResend();
     if (resendRes.ok) return resendRes;
-    if (hasExternalSmtp) {
+    if (hasSmtp || e.host) {
       const smtpFallback = await trySmtp();
       if (smtpFallback.ok) return smtpFallback;
     }
@@ -5237,6 +5248,14 @@ registerMailRoutes(app, {
   getCustomers,
   getOrders,
   uploadsDir: UPLOADS,
+  resolveStoreBrand,
+  onInboundMail: (mailItem) => {
+    if (corporateHrApi && typeof corporateHrApi.handleInboundStaffEmail === 'function') {
+      corporateHrApi.handleInboundStaffEmail(mailItem).catch((err) => {
+        console.warn('[Saika HR Inbound Email] Handler error:', err?.message || err);
+      });
+    }
+  },
 });
 
 // Wire Live Parallel Fraud Check & Advance Policy into WhatsApp Smart AI Agent
@@ -5352,6 +5371,7 @@ corporateHrApi = registerCorporateHrAndSupervisorRoutes(app, {
   sessions,
   persistAdminSessions,
   getOwnerEmail,
+  recordSentMailItem,
   getStorefrontChatGeminiKey: () => getStorefrontChatGeminiKey(),
   getCallCenterGeminiApiKey: () => getCallCenterGeminiApiKey(),
   getStaffEnterpriseApi: () => staffEnterpriseApi,
@@ -15367,7 +15387,8 @@ app.post('/api/admin/ai-copilot/ask', adminAuth, requireSaikaPermission, async (
           </div>
         `;
         try {
-          await sendEmail(ownerEmail, emailSubject, emailHtml, { req, preferResend: true });
+          const hrSender = `hr@${resolveStoreBrand(req).domain || 'secrate.shop'}`;
+          await sendEmail(ownerEmail, emailSubject, emailHtml, { req, from: hrSender, replyTo: hrSender, forceSmtp: true });
           executedActions.push({ type: 'email_sent', to: ownerEmail, detail: 'Owner Email dispatch sent' });
         } catch (_) {}
       }

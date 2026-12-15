@@ -258,10 +258,13 @@ const DEFAULT_SUPERVISOR_STORE = {
     checkExcessiveBreakIdle: true,
     ownerAlertPhone: '',
     ownerAlertEmail: '',
+    hrEmail: '',
+    autoReplyStaffEmails: true,
   },
   checkIns: {}, // "YYYY-MM-DD" -> { username -> { id, sentAt, channels[], status: 'awaiting_reply'|'replied'|'logged_in'|'escalated', replyText, classification, reason, repliedAt, escalatedAt } }
   mistakeLogs: [], // [{ id, at, username, staffName, severity: 'coach'|'critical', category, title, detail, orderId, notifiedStaff, notifiedOwner }]
   reports: [], // [{ id, at, type: 'morning'|'nightly'|'manual', dateKey, summaryBn, whatsappSent, emailSent }]
+  emailReplies: [], // [{ id, at, staffName, username, fromEmail, toEmail, subject, staffMessage, category, saikaReply, ownerSummary, replyEmailSent, ownerNotified }]
   cooldowns: {}, // "username:key" -> timestampMs
   lastMorningReportDate: '',
   lastNightlyReportDate: '',
@@ -292,6 +295,7 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
     sessions,
     persistAdminSessions,
     getOwnerEmail,
+    recordSentMailItem,
     getStorefrontChatGeminiKey,
     getCallCenterGeminiApiKey,
     getStaffEnterpriseApi,
@@ -318,6 +322,7 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
             checkIns: parsed.checkIns && typeof parsed.checkIns === 'object' ? parsed.checkIns : {},
             mistakeLogs: Array.isArray(parsed.mistakeLogs) ? parsed.mistakeLogs : [],
             reports: Array.isArray(parsed.reports) ? parsed.reports : [],
+            emailReplies: Array.isArray(parsed.emailReplies) ? parsed.emailReplies : [],
             cooldowns: parsed.cooldowns && typeof parsed.cooldowns === 'object' ? parsed.cooldowns : {},
           };
         }
@@ -332,6 +337,7 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
       ...data,
       mistakeLogs: (data.mistakeLogs || []).slice(0, 300),
       reports: (data.reports || []).slice(0, 60),
+      emailReplies: (data.emailReplies || []).slice(0, 150),
     };
     writeFileSync(fp, JSON.stringify(safe, null, 2), 'utf8');
     return safe;
@@ -341,6 +347,15 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
     const st = getSettings ? (getSettings() || {}) : {};
     const br = resolveStoreBrand ? resolveStoreBrand() : { name: 'Store' };
     return (st.storeName && st.storeName !== 'dot.' && st.storeName !== 'Dot Store') ? st.storeName : (br.name || 'Store');
+  }
+
+  function getHrEmailAddress(cfgOverride = null) {
+    const cfg = cfgOverride || loadSupervisorStore().config || {};
+    const custom = String(cfg.hrEmail || '').trim().toLowerCase();
+    if (custom && custom.includes('@')) return custom;
+    const br = resolveStoreBrand ? resolveStoreBrand() : { domain: 'secrate.shop' };
+    const domain = String(br.domain || 'secrate.shop').replace(/^www\./i, '').trim().toLowerCase() || 'secrate.shop';
+    return `hr@${domain}`;
   }
 
   function renderCorporateEmailHtml({ title, badge, bodyHtml, storeName }) {
@@ -373,14 +388,34 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
     }
     if (cfg.sendEmail && email && email.includes('@') && typeof sendEmail === 'function') {
       try {
+        const hrEmail = getHrEmailAddress(cfg);
+        const senderName = `${storeName} HR`;
         const html = renderCorporateEmailHtml({
           title: htmlTitle || subject,
           badge: badge || 'Saika AI HR Supervisor',
           storeName,
-          bodyHtml: textBn.replace(/\n/g, '<br/>'),
+          bodyHtml: `${textBn.replace(/\n/g, '<br/>')}<div style="margin-top:16px;padding-top:12px;border-top:1px dashed rgba(148,163,184,0.25);font-size:12px;color:#94a3b8;">এই মেইলের সরাসরি উত্তর (Reply) দিন <b>${hrEmail}</b>-এ — সাইকা AI সাথে সাথে আপনার উত্তর পড়ে রিপ্লাই দিবে এবং ম্যানেজমেন্টকে জানাবে।</div>`,
         });
-        const er = await sendEmail(email, subject, html, { fromName: `${storeName} HR`, preferResend: true });
+        // Strictly route HR/Staff emails via dedicated official mail.<domain> (forceSmtp: true) — never consume Resend OTP quota
+        const er = await sendEmail(email, subject, html, {
+          from: hrEmail,
+          replyTo: hrEmail,
+          fromName: senderName,
+          text: textBn,
+          forceSmtp: true,
+        });
         emailOk = Boolean(er?.ok);
+        if (typeof recordSentMailItem === 'function') {
+          recordSentMailItem({
+            from: hrEmail,
+            fromName: senderName,
+            to: email,
+            subject,
+            text: textBn,
+            html,
+            category: 'primary',
+          });
+        }
       } catch (_) {}
     }
     return { waOk, emailOk };
@@ -663,6 +698,245 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
       return true;
     } catch (err) {
       console.error('[Saika HR Reply Error]:', err?.message || err);
+      return false;
+    }
+  }
+
+  // ==================== 2B. TWO-WAY STAFF EMAIL AUTO-REPLY & OWNER REPORT (hr@domain -> SAIKA AI) ====================
+
+  function stripQuotedEmailReply(rawText) {
+    const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+    const kept = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (/^On .+ wrote:$/i.test(trimmed)) break;
+      if (/^-{3,}\s*Original Message\s*-{3,}$/i.test(trimmed)) break;
+      if (/^From:\s+.+@/i.test(trimmed) && kept.length > 0) break;
+      if (trimmed.startsWith('>')) continue;
+      kept.push(line);
+    }
+    return kept.join('\n').trim().slice(0, 1200);
+  }
+
+  async function handleInboundStaffEmail(mail) {
+    try {
+      if (!mail || typeof mail !== 'object') return false;
+      const store = loadSupervisorStore();
+      const cfg = store.config || DEFAULT_SUPERVISOR_STORE.config;
+      if (cfg.autoReplyStaffEmails === false) return false;
+
+      const hrEmail = getHrEmailAddress(cfg);
+      const fromEmail = String(mail.fromEmail || '').trim().toLowerCase();
+      const toEmail = String(mail.toEmail || '').trim().toLowerCase();
+      const subject = String(mail.subject || '(No Subject)').trim();
+      const rawText = String(mail.text || mail.body || '').trim();
+
+      if (!fromEmail || !fromEmail.includes('@')) return false;
+      // Strict anti-loop & anti-bounce guards
+      if (
+        fromEmail === hrEmail ||
+        fromEmail.includes('mailer-daemon') ||
+        fromEmail.includes('postmaster@') ||
+        fromEmail.includes('no-reply') ||
+        fromEmail.includes('noreply') ||
+        fromEmail.startsWith('root@') ||
+        fromEmail.startsWith('code@') ||
+        /undelivered mail|delivery status|returned to sender|failure notice|auto-reply|automatic reply|out of office/i.test(subject)
+      ) {
+        return false;
+      }
+
+      const users = getUsers ? (getUsers() || []) : [];
+      const staff = users.find((u) => u && u.role !== 'owner' && String(u.email || '').trim().toLowerCase() === fromEmail);
+      const isToHrDesk = toEmail === hrEmail || /^(hr|saika|team)@/i.test(toEmail);
+
+      // Process if emailed to dedicated HR desk OR from any registered staff member
+      if (!isToHrDesk && !staff) return false;
+
+      const cleanReply = stripQuotedEmailReply(rawText) || rawText.slice(0, 500);
+      if (!cleanReply) return false;
+
+      const storeName = getStoreName();
+      const senderName = staff ? staff.name : (mail.fromName || fromEmail.split('@')[0]);
+      const lower = cleanReply.toLowerCase();
+
+      // Deterministic intent classification
+      let category = 'general';
+      let categoryBn = 'সাধারণ বার্তা / প্রশ্ন';
+      if (/জ্বর|অসুস্থ|ডাক্তার|মাথা|ব্যথা|হাসপাতাল|sick|fever|ill|doctor|hospital|cold/.test(lower)) {
+        category = 'sick_leave';
+        categoryBn = 'অসুস্থতা / সিক লিভ';
+      } else if (/জ্যাম|রাস্তায়|দেরি|পৌঁছা|আসছি|ঢুকছি|বসছি|মিনিট|late|traffic|coming|way/.test(lower)) {
+        category = 'late_arrival';
+        categoryBn = 'অফিস/শিফটে দেরি';
+      } else if (/ছুটি|আসতে পারব না|সমস্যা|জরুরি|বাসায়|family|leave|emergency|absent|off/.test(lower)) {
+        category = 'leave_request';
+        categoryBn = 'জরুরি ছুটি / অনুপস্থিতি';
+      } else if (/ভুল|ঠিক করে|সংশোধন|সরি|sorry|mistake|fixed|corrected|update/.test(lower)) {
+        category = 'mistake_reply';
+        categoryBn = 'কাজের ভুলের ব্যাখ্যা / আপডেট';
+      } else if (/অর্ডার|ডেলিভারি|প্যাকিং|কাজ|order|delivery|done|completed/.test(lower)) {
+        category = 'work_update';
+        categoryBn = 'কাজের আপডেট';
+      }
+
+      // Default warm Bengali reply & owner summary (guaranteed fallback)
+      const fallbackReplies = {
+        sick_leave: `আসসালামু আলাইকুম ${senderName},\n\nআপনার মেইলটি পেয়েছি। আপনার অসুস্থতার বিষয়টি HR রেকর্ডে নোট করে রাখা হয়েছে এবং স্টোর ওনারকে জানিয়ে দেওয়া হয়েছে। দয়া করে বিশ্রাম নিন এবং দ্রুত সুস্থ হয়ে উঠুন।\n\nশুভেচ্ছান্তে,\nSaika AI — HR Desk (${storeName})`,
+        late_arrival: `আসসালামু আলাইকুম ${senderName},\n\nআপনার আপডেটটি পেয়েছি। দেরি হওয়ার কারণটি HR লগে নোট করা হয়েছে এবং ওনারকে জানানো হয়েছে। নিরাপদে এসে দ্রুত কাজে জয়েন করুন।\n\nশুভেচ্ছান্তে,\nSaika AI — HR Desk (${storeName})`,
+        leave_request: `আসসালামু আলাইকুম ${senderName},\n\nআপনার ছুটির/অনুপস্থিতির মেইলটি পেয়েছি। বিষয়টি HR ড্যাশবোর্ডে রেকর্ড করে ওনারের অনুমোদনের জন্য পাঠানো হয়েছে। ওনার অনুমোদন দিলে বা কোনো নির্দেশনা থাকলে আপনাকে জানানো হবে।\n\nশুভেচ্ছান্তে,\nSaika AI — HR Desk (${storeName})`,
+        mistake_reply: `আসসালামু আলাইকুম ${senderName},\n\nআপনার ব্যাখ্যা ও আপডেট দেওয়ার জন্য ধন্যবাদ। বিষয়টি HR অডিট লগে নোট করা হয়েছে এবং স্টোর ওনারকে রিপোর্ট পাঠানো হয়েছে। ভবিষ্যতে অর্ডার ও কাজের মান বজায় রাখার অনুরোধ রইল।\n\nশুভেচ্ছান্তে,\nSaika AI — HR Desk (${storeName})`,
+        work_update: `আসসালামু আলাইকুম ${senderName},\n\nআপনার কাজের আপডেটটি পেয়েছি এবং নোট করে রেখেছি। বিষয়টি ওনারকে রিপোর্ট করা হয়েছে। ভালো কাজ চালিয়ে যান!\n\nশুভেচ্ছান্তে,\nSaika AI — HR Desk (${storeName})`,
+        general: `আসসালামু আলাইকুম ${senderName},\n\nআপনার ইমেইলটি (${hrEmail}) সফলভাবে পেয়েছি। বিষয়টি নোট করে স্টোর ওনারকে জানিয়ে দেওয়া হয়েছে। প্রয়োজন হলে দ্রুত যোগাযোগ করা হবে।\n\nশুভেচ্ছান্তে,\nSaika AI — HR Desk (${storeName})`,
+      };
+
+      let saikaReplyBn = fallbackReplies[category] || fallbackReplies.general;
+      let ownerSummaryBn = cleanReply.slice(0, 220);
+
+      // Polish with Saika AI (Gemini) if API key is available (5s timeout, never blocks)
+      const apiKey = (getStorefrontChatGeminiKey ? getStorefrontChatGeminiKey() : '') || (getCallCenterGeminiApiKey ? getCallCenterGeminiApiKey() : '');
+      if (apiKey) {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 5000);
+          const prompt = `তুমি "${storeName}" কোম্পানির HR AI Assistant "Saika AI" (${hrEmail})।
+${staff ? `এমপ্লয়ি: ${staff.name} (${staff.designation || staff.role}, ID: ${staff.employeeId || staff.username})` : `প্রেরক: ${senderName} (${fromEmail})`}
+ইমেইলের বিষয়: "${subject}"
+ইমেইলের মেসেজ: "${cleanReply}"
+
+নিচের ঠিক এই JSON ফরম্যাটে উত্তর দাও (অন্য কোনো লেখা নয়):
+{
+  "staffReplyBn": "ভদ্র, প্রফেশনাল ও স্পষ্ট বাংলায় ২-৪ লাইনে স্টাফকে দেওয়া রিপ্লাই (শেষে Saika AI — HR Desk, ${storeName} লিখবে)",
+  "ownerSummaryBn": "স্টোর ওনারের জন্য ১-২ লাইনে মূল সারসংক্ষেপ (বাংলায়, সর্বোচ্চ ২৫ শব্দ)"
+}`;
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: { temperature: 0.3, maxOutputTokens: 320, responseMimeType: 'application/json' },
+            }),
+          });
+          clearTimeout(t);
+          if (r.ok) {
+            const j = await r.json();
+            const rawOut = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+            if (rawOut) {
+              const parsed = JSON.parse(rawOut.replace(/^```json\s*|\s*```$/g, '').trim());
+              if (parsed?.staffReplyBn && parsed.staffReplyBn.length > 15) saikaReplyBn = String(parsed.staffReplyBn).trim();
+              if (parsed?.ownerSummaryBn && parsed.ownerSummaryBn.length > 5) ownerSummaryBn = String(parsed.ownerSummaryBn).trim();
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 1. Send polite Saika AI reply back to the staff via dedicated hr@<domain> (mail.<domain>, NEVER Resend!)
+      const replySubject = /^re:/i.test(subject) ? subject : `Re: ${subject}`;
+      let replyEmailSent = false;
+      if (typeof sendEmail === 'function') {
+        try {
+          const replyHtml = renderCorporateEmailHtml({
+            title: replySubject,
+            badge: 'Saika AI · HR Auto-Reply',
+            storeName,
+            bodyHtml: saikaReplyBn.replace(/\n/g, '<br/>'),
+          });
+          const er = await sendEmail(fromEmail, replySubject, replyHtml, {
+            from: hrEmail,
+            replyTo: hrEmail,
+            fromName: `${storeName} HR (Saika AI)`,
+            text: saikaReplyBn,
+            forceSmtp: true,
+          });
+          replyEmailSent = Boolean(er?.ok);
+          if (typeof recordSentMailItem === 'function') {
+            recordSentMailItem({
+              from: hrEmail,
+              fromName: `${storeName} HR (Saika AI)`,
+              to: fromEmail,
+              subject: replySubject,
+              text: saikaReplyBn,
+              html: replyHtml,
+              category: 'primary',
+            });
+          }
+        } catch (_) {}
+      }
+
+      // 2. If staff had an open attendance check-in today, mark it as replied via email!
+      const { dateKey } = getDhakaNowParts();
+      if (staff) {
+        const uname = String(staff.username || '').toLowerCase();
+        const rec = store.checkIns?.[dateKey]?.[uname];
+        if (rec && rec.status === 'awaiting_reply') {
+          rec.status = 'replied';
+          rec.replyText = cleanReply;
+          rec.classification = category;
+          rec.reason = ownerSummaryBn;
+          rec.repliedAt = new Date().toISOString();
+          rec.replyChannel = 'email';
+        }
+      }
+
+      // 3. Immediately report to Store Owner (WhatsApp + Email via mail.<domain> + In-App Bell)
+      const owner = getOwnerContact(cfg);
+      const ownerMsg = `📧 *[${storeName} · Saika AI HR ইমেইল রিপোর্ট]*\n\n` +
+        `👤 প্রেরক: *${senderName}*${staff ? ` (${staff.employeeId || staff.username} · ${staff.designation || staff.role})` : ''}\n` +
+        `✉️ ইমেইল: ${fromEmail}\n` +
+        `🏷️ ধরন: ${categoryBn}\n` +
+        `📌 বিষয়: ${subject}\n\n` +
+        `💬 *স্টাফের বার্তা:*\n"${cleanReply.slice(0, 350)}"\n\n` +
+        `🧠 *সাইকার সারসংক্ষেপ:* ${ownerSummaryBn}\n\n` +
+        `🤖 *সাইকার দেওয়া উত্তর (${hrEmail}):*\n"${saikaReplyBn.slice(0, 350)}"`;
+
+      let ownerNotified = false;
+      try {
+        const ownerDeliv = await deliverMessage({
+          phone: owner.phone,
+          email: owner.email && owner.email.toLowerCase() !== fromEmail ? owner.email : '',
+          subject: `📧 HR রিপোর্ট (${senderName}): ${categoryBn}`,
+          htmlTitle: `স্টাফ ইমেইল ও সাইকা AI রিপোর্ট — ${senderName}`,
+          badge: `Saika AI HR Desk (${hrEmail})`,
+          textBn: ownerMsg,
+          cfg: { sendWhatsApp: true, sendEmail: Boolean(cfg.sendEmail), hrEmail },
+        });
+        ownerNotified = Boolean(ownerDeliv.waOk || ownerDeliv.emailOk);
+      } catch (_) {}
+
+      try {
+        addStaffNotification?.({
+          type: 'hr_email_auto_reply',
+          toUsername: 'owner',
+          fromUsername: staff ? staff.username : 'hr_mail',
+          fromName: `${senderName} (${hrEmail})`,
+          message: `📧 ${senderName} ইমেইল করেছে (${categoryBn}): "${ownerSummaryBn}" — সাইকা উত্তর দিয়েছে।`,
+        });
+      } catch (_) {}
+
+      store.emailReplies = store.emailReplies || [];
+      store.emailReplies.unshift({
+        id: `hrm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        at: new Date().toISOString(),
+        staffName: senderName,
+        username: staff ? staff.username : '',
+        fromEmail,
+        toEmail: toEmail || hrEmail,
+        subject,
+        staffMessage: cleanReply.slice(0, 500),
+        category,
+        categoryBn,
+        saikaReply: saikaReplyBn,
+        ownerSummary: ownerSummaryBn,
+        replyEmailSent,
+        ownerNotified,
+      });
+      saveSupervisorStore(store);
+
+      console.log(`[Saika HR Email] Auto-replied to ${fromEmail} from ${hrEmail} (${category}) & reported to Owner.`);
+      return true;
+    } catch (err) {
+      console.warn('[Saika HR Email] Error:', err?.message || err);
       return false;
     }
   }
@@ -1126,10 +1400,12 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
       res.json({
         ok: true,
         dateKey,
+        hrEmail: getHrEmailAddress(store.config),
         config: store.config,
         todayCheckIns: Object.values(store.checkIns?.[dateKey] || {}),
         mistakeLogs: (store.mistakeLogs || []).slice(0, 80),
         reports: (store.reports || []).slice(0, 20),
+        emailReplies: (store.emailReplies || []).slice(0, 40),
       });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Failed to load supervisor' });
@@ -1176,6 +1452,8 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
   return {
     validateEmployeeAccess,
     handleIncomingStaffWhatsAppReply,
+    handleInboundStaffEmail,
+    getHrEmailAddress,
     runAttendanceSupervisorTick,
     runMistakeDetectorTick,
     generateAndSendExecutiveReport,

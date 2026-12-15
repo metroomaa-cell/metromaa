@@ -107,7 +107,62 @@ import { getMailboxes, saveMailboxes, getMailItems, saveMailItems } from './stor
 let activeBulkCampaign = null;
 let bulkStopRequested = false;
 
-export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, getOrders, uploadsDir }) {
+export function recordSentMailItem({ from, fromName, to, subject, text, html, category = 'primary', cc = null, bcc = null, attachments = [] }) {
+  try {
+    const allMails = getMailItems();
+    const cleanText = String(text || '').trim() || String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const fromAddr = String(from || 'hr@secrate.shop').trim();
+    const senderLabel = String(fromName || fromAddr.split('@')[0] || 'HR').trim();
+    const toAddr = String(to || '').trim();
+    const nowIso = new Date().toISOString();
+    const item = {
+      id: 'mail_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      folder: 'sent',
+      category,
+      from: `"${senderLabel}" <${fromAddr}>`,
+      fromName: senderLabel,
+      fromEmail: fromAddr,
+      to: toAddr,
+      toName: toAddr.split('@')[0] || toAddr,
+      toEmail: toAddr,
+      cc,
+      bcc,
+      subject: String(subject || '(No Subject)'),
+      snippet: cleanText.slice(0, 140),
+      body: cleanText,
+      bodyText: cleanText,
+      bodyHtml: html || `<pre>${cleanText}</pre>`,
+      html: html || `<pre>${cleanText}</pre>`,
+      text: cleanText,
+      date: nowIso,
+      createdAt: nowIso,
+      isRead: true,
+      isStarred: false,
+      attachments: Array.isArray(attachments) ? attachments : [],
+    };
+    allMails.unshift(item);
+    saveMailItems(allMails);
+    return item;
+  } catch (_) {
+    return null;
+  }
+}
+
+export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, getOrders, uploadsDir, resolveStoreBrand, onInboundMail }) {
+  // Auto-ensure dedicated hr@<domain> mailbox exists for Staff HR & Saika AI
+  const ensureDedicatedHrMailbox = (req = null) => {
+    try {
+      const domain = String((resolveStoreBrand ? resolveStoreBrand(req)?.domain : '') || 'secrate.shop').replace(/^www\./i, '').trim().toLowerCase();
+      if (!domain || !domain.includes('.')) return;
+      const hrAddr = `hr@${domain}`;
+      const list = getMailboxes();
+      if (!list.some((m) => String(m.email || '').toLowerCase() === hrAddr)) {
+        list.push({ email: hrAddr, label: 'HR & Saika AI', isDefault: list.length === 0 });
+        saveMailboxes(list);
+      }
+    } catch (_) {}
+  };
+  ensureDedicatedHrMailbox();
   // Public/Secure Inbound Webhook for receiving emails into Webmail Inbox
   app.post('/api/mail/inbound', async (req, res) => {
     try {
@@ -170,6 +225,13 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
       saveMailItems(allMails);
 
       console.log(`[Webmail Inbound API] Received email from ${fromEmail} (Subject: "${subject}")`);
+      if (typeof onInboundMail === 'function') {
+        setImmediate(() => {
+          try {
+            onInboundMail(newMail);
+          } catch (_) {}
+        });
+      }
       res.json({ ok: true, id: newMail.id });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
@@ -177,8 +239,9 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
   });
 
   // 1. Get custom mailboxes / addresses
-  app.get('/api/mail/addresses', adminAuth, (_req, res) => {
+  app.get('/api/mail/addresses', adminAuth, (req, res) => {
     try {
+      ensureDedicatedHrMailbox(req);
       const addresses = getMailboxes();
       res.json({ ok: true, addresses, list: addresses });
     } catch (err) {
