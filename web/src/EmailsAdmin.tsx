@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
+import './EmailsAdmin.css';
 
 const ADMIN_TOKEN_KEY = 'dot_admin';
 
@@ -24,13 +25,166 @@ async function safeJson(res: any) {
     const contentType = res?.headers?.get?.('content-type') || '';
     if (!contentType.includes('application/json')) {
       const txt = await res.text();
-      return { ok: false, error: txt.slice(0, 120) || `Server returned non-JSON response (${res?.status || 500})` };
+      return { ok: false, error: txt.slice(0, 120) || `Server error (${res?.status || 500})` };
     }
     return await res.json();
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Invalid server response' };
+    return { ok: false, error: e?.message || 'Invalid response' };
   }
 }
+
+/* ---------- CRISP MINIMAL SVG ICONS (APPLE / LINEAR STYLE) ---------- */
+const Icon = {
+  Inbox: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </svg>
+  ),
+  Star: ({ filled = false }: { filled?: boolean }) => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill={filled ? '#fbbf24' : 'none'} stroke={filled ? '#fbbf24' : 'currentColor'} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    </svg>
+  ),
+  Send: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="22" y1="2" x2="11" y2="13" />
+      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+    </svg>
+  ),
+  Draft: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="16" y1="13" x2="8" y2="13" />
+      <line x1="16" y1="17" x2="8" y2="17" />
+    </svg>
+  ),
+  Trash: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    </svg>
+  ),
+  Pen: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+    </svg>
+  ),
+  Search: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    </svg>
+  ),
+  Refresh: ({ spin = false }: { spin?: boolean }) => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={spin ? { animation: 'spin 0.8s linear infinite' } : undefined}>
+      <polyline points="23 4 23 10 17 10" />
+      <polyline points="1 20 1 14 7 14" />
+      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+    </svg>
+  ),
+  Reply: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="9 17 4 12 9 7" />
+      <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+    </svg>
+  ),
+  Forward: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="15 17 20 12 15 7" />
+      <path d="M4 18v-2a4 4 0 0 1 4-4h12" />
+    </svg>
+  ),
+  Sparkles: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z" />
+    </svg>
+  ),
+  Clip: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+    </svg>
+  ),
+  Image: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <polyline points="21 15 16 10 5 21" />
+    </svg>
+  ),
+  Settings: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  ),
+  Campaign: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m3 11 18-5v12L3 14v-3z" />
+      <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+    </svg>
+  ),
+  Mail: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+      <polyline points="22,6 12,13 2,6" />
+    </svg>
+  ),
+  Sun: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="5" />
+      <line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" />
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" /><line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+      <line x1="1" y1="12" x2="3" y2="12" /><line x1="21" y1="12" x2="23" y2="12" />
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" /><line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+    </svg>
+  ),
+  Moon: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </svg>
+  ),
+  Printer: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="6 9 6 2 18 2 18 9" />
+      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+      <rect x="6" y="14" width="12" height="8" />
+    </svg>
+  ),
+  MailOpen: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z" />
+      <path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10" />
+    </svg>
+  ),
+  Restore: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="1 4 1 10 7 10" />
+      <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+    </svg>
+  ),
+  Back: () => (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="19" y1="12" x2="5" y2="12" />
+      <polyline points="12 19 5 12 12 5" />
+    </svg>
+  ),
+  Download: () => (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  ),
+  Plus: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  ),
+};
 
 export interface CustomMailAddress {
   email: string;
@@ -66,11 +220,10 @@ export interface EmailItem {
   attachments?: EmailAttachment[];
   isRead: boolean;
   isStarred: boolean;
-  isSnoozed?: boolean;
-  threadId?: string;
-  replyToId?: string | null;
   createdAt: string;
-  via?: string;
+  deliveryStatus?: 'sent' | 'failed';
+  deliveryVia?: string;
+  deliveryError?: string;
   orderInfo?: {
     id: string;
     customerName: string;
@@ -78,147 +231,270 @@ export interface EmailItem {
     status: string;
     total: number;
     totalOrders?: number;
+    totalSpent?: number;
   } | null;
+  staffInfo?: {
+    name: string;
+    username: string;
+    employeeId?: string;
+    designation?: string;
+    department?: string;
+    role?: string;
+    phone?: string;
+  } | null;
+}
+
+export interface MailSignature {
+  enabled: boolean;
+  name: string;
+  title: string;
+  phone: string;
+  website: string;
+  customNote: string;
 }
 
 export interface EmailsAdminProps {
   onUnreadChange?: (unread: number) => void;
 }
 
+const QUICK_TEMPLATES = [
+  {
+    id: 'order_confirm',
+    label: 'Order Confirmation',
+    subject: 'আপনার অর্ডারটি কনফার্ম করা হয়েছে',
+    body: 'আসসালামু আলাইকুম,\n\nআমাদের স্টোর থেকে অর্ডার করার জন্য আন্তরিক ধন্যবাদ। আপনার পার্সেলটি যত্নসহকারে প্যাকিং করা হচ্ছে এবং খুব শীঘ্রই কুরিয়ারের মাধ্যমে ২৪–৪৮ ঘণ্টার মধ্যে ডেলিভারি করা হবে।\n\nযেকোনো প্রয়োজনে আমাদের সাথে যোগাযোগ করুন।',
+  },
+  {
+    id: 'delivery_update',
+    label: 'Delivery Update',
+    subject: 'আপনার পার্সেল কুরিয়ারে হ্যান্ডওভার করা হয়েছে',
+    body: 'আসসালামু আলাইকুম,\n\nআপনার অর্ডারকৃত পণ্যটি কুরিয়ারে হস্তান্তর করা হয়েছে। ডেলিভারি ম্যান কল করলে অনুগ্রহ করে রিসিভ করে পার্সেলটি চেক করে নেবেন।\n\nআমাদের সাথে থাকার জন্য ধন্যবাদ।',
+  },
+  {
+    id: 'staff_notice',
+    label: 'Staff HR Notice',
+    subject: 'অফিশিয়াল টিম ও শিফট নোটিশ',
+    body: 'আসসালামু আলাইকুম,\n\nসকল টিম মেম্বারকে জানানো যাচ্ছে যে নির্ধারিত সময়ে শিফটে উপস্থিত থেকে পেন্ডিং অর্ডার ও কাস্টমার মেসেজ দ্রুত প্রসেস করার অনুরোধ রইল। কোনো জরুরি ছুটির প্রয়োজন হলে এই মেইলে (HR Desk) আগেই জানান।',
+  },
+  {
+    id: 'vip_offer',
+    label: 'VIP Exclusive Offer',
+    subject: 'আপনার জন্য বিশেষ VIP ডিসকাউন্ট অফার!',
+    body: 'আসসালামু আলাইকুম,\n\nআমাদের সম্মানিত কাস্টমার হিসেবে আপনার জন্য থাকছে বিশেষ ডিসকাউন্ট ও ফ্রি ডেলিভারি সুবিধা! অফারটি সীমিত সময়ের জন্য প্রযোজ্য। এখনই ভিজিট করুন আমাদের অফিশিয়াল স্টোর।',
+  },
+];
+
+function formatSmartTime(iso: string) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) {
+    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+}
+
+function formatFileSize(bytes?: number) {
+  if (!bytes || bytes === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+}
+
+function buildSignatureHtml(sig: MailSignature, storeName: string) {
+  if (!sig.enabled) return '';
+  const parts = [
+    sig.name ? `<div style="font-weight:700;color:#0f172a;font-size:13.5px;">${sig.name}</div>` : '',
+    sig.title ? `<div style="color:#64748b;font-size:12px;">${sig.title} · ${storeName}</div>` : '',
+    (sig.phone || sig.website)
+      ? `<div style="color:#475569;font-size:12px;margin-top:4px;">${sig.phone ? `Tel: ${sig.phone}` : ''}${sig.phone && sig.website ? ' &bull; ' : ''}${sig.website ? `<a href="https://${sig.website.replace(/^https?:\/\//, '')}" style="color:#4f46e5;text-decoration:none;">${sig.website}</a>` : ''}</div>`
+      : '',
+    sig.customNote ? `<div style="color:#94a3b8;font-size:11.5px;margin-top:4px;">${sig.customNote}</div>` : '',
+  ].filter(Boolean);
+  if (parts.length === 0) return '';
+  return `<div style="margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">${parts.join('')}</div>`;
+}
+
 export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
+  // Store brand metadata (dynamic for secrate.shop / timingboost.xyz / metrroma.com)
+  const [brand, setBrand] = useState({
+    storeName: 'Store',
+    domain: 'secrate.shop',
+    mailHost: 'mail.secrate.shop',
+    hrEmail: 'hr@secrate.shop',
+    supportEmail: 'support@secrate.shop',
+    logo: '/uploads/logo_secrate_emblem.png',
+  });
+  const [workspaceLogo, setWorkspaceLogo] = useState<string>(() => localStorage.getItem('wm_workspace_logo') || '');
+  const [workspaceTitle, setWorkspaceTitle] = useState<string>(() => localStorage.getItem('wm_workspace_title') || '');
+
+  // Navigation & listing
   const [folder, setFolder] = useState<'inbox' | 'starred' | 'sent' | 'drafts' | 'trash'>('inbox');
   const [inboxTab, setInboxTab] = useState<'primary' | 'orders' | 'updates'>('primary');
-  const [emails, setEmails] = useState<EmailItem[]>([]);
-  const [counts, setCounts] = useState({ inbox: 0, unread: 0, sent: 0, starred: 0, trash: 0 });
-  const [loading, setLoading] = useState(true);
+  const [filterChip, setFilterChip] = useState<'all' | 'unread' | 'starred'>('all');
+  const [activeMailbox, setActiveMailbox] = useState<string>('');
   const [search, setSearch] = useState('');
-  const [filterChip, setFilterChip] = useState<'all' | 'unread' | 'starred' | 'orders'>('all');
+  const [emails, setEmails] = useState<EmailItem[]>([]);
+  const [counts, setCounts] = useState<{
+    inbox: number;
+    unread: number;
+    sent: number;
+    starred: number;
+    draft: number;
+    trash: number;
+    mailboxCounts?: Record<string, { total: number; unread: number }>;
+  }>({ inbox: 0, unread: 0, sent: 0, starred: 0, draft: 0, trash: 0, mailboxCounts: {} });
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Selection & Reader state
   const [selectedEmail, setSelectedEmail] = useState<EmailItem | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [paperMode, setPaperMode] = useState<'light' | 'dark'>('light');
+  const [aiSummary, setAiSummary] = useState('');
+  const [aiSummarizing, setAiSummarizing] = useState(false);
 
-  // Logo & Branding Customization State
-  const [workspaceLogo, setWorkspaceLogo] = useState<string>(() => {
-    return localStorage.getItem('secrate_mail_workspace_logo') || '/uploads/logo_secrate_emblem.png';
-  });
-  const [workspaceTitle, setWorkspaceTitle] = useState<string>(() => {
-    return localStorage.getItem('secrate_mail_workspace_title') || 'Secrate Workspace';
-  });
-  const [logoModalOpen, setLogoModalOpen] = useState(false);
-  const [tempLogoUrl, setTempLogoUrl] = useState('');
-  const [tempTitle, setTempTitle] = useState('');
-  const [logoUploading, setLogoUploading] = useState(false);
-  const [logoSaveSuccess, setLogoSaveSuccess] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  // Inline Reply / Forward state
+  const [replyMode, setReplyMode] = useState<null | 'reply' | 'replyAll' | 'forward'>(null);
+  const [replyTo, setReplyTo] = useState('');
+  const [replyCc, setReplyCc] = useState('');
+  const [replyFrom, setReplyFrom] = useState('');
+  const [replyText, setReplyText] = useState('');
+  const [replySending, setReplySending] = useState(false);
+  const [aiReplying, setAiReplying] = useState(false);
 
-  // Custom Mailbox Addresses
+  // Mailboxes & Signature
   const [customAddresses, setCustomAddresses] = useState<CustomMailAddress[]>([]);
-  const [manageAddressesOpen, setManageAddressesOpen] = useState(false);
-  const [newAddressEmail, setNewAddressEmail] = useState('');
-  const [newAddressLabel, setNewAddressLabel] = useState('');
-  const [addressLoading, setAddressLoading] = useState(false);
-  const [addressError, setAddressError] = useState('');
+  const [signature, setSignature] = useState<MailSignature>({
+    enabled: true,
+    name: '',
+    title: 'Official Business Support',
+    phone: '',
+    website: '',
+    customNote: '',
+  });
 
-  // Floating Compose Window
+  // Floating Compose State
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeMinimized, setComposeMinimized] = useState(false);
   const [composeMaximized, setComposeMaximized] = useState(false);
+  const [composeDraftId, setComposeDraftId] = useState<string>('');
+  const [composeFrom, setComposeFrom] = useState('');
   const [composeTo, setComposeTo] = useState('');
-  const [composeSubject, setComposeSubject] = useState('');
-  const [composeBody, setComposeBody] = useState('');
-  const [composeFrom, setComposeFrom] = useState('shakil@secrate.shop');
-  const [showCc, setShowCc] = useState(false);
   const [composeCc, setComposeCc] = useState('');
-  const [showBcc, setShowBcc] = useState(false);
   const [composeBcc, setComposeBcc] = useState('');
-  const [sending, setSending] = useState(false);
-  const [composeError, setComposeError] = useState('');
-  const [composeSuccess, setComposeSuccess] = useState('');
-
-  // Attachments in Compose
+  const [showCc, setShowCc] = useState(false);
+  const [showBcc, setShowBcc] = useState(false);
+  const [composeSubject, setComposeSubject] = useState('');
+  const [useSignature, setUseSignature] = useState(true);
   const [composeAttachments, setComposeAttachments] = useState<Array<{ id: string; name: string; size: number; type: string; url: string }>>([]);
   const [attachUploading, setAttachUploading] = useState(false);
-  const attachFileInputRef = useRef<HTMLInputElement>(null);
-  const attachImageInputRef = useRef<HTMLInputElement>(null);
+  const [sending, setSending] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [composeError, setComposeError] = useState('');
+  const [aiPromptOpen, setAiPromptOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiTone, setAiTone] = useState<'professional' | 'friendly' | 'firm' | 'sales'>('professional');
+  const [aiWriting, setAiWriting] = useState(false);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const attachFileRef = useRef<HTMLInputElement>(null);
+  const attachImageRef = useRef<HTMLInputElement>(null);
 
-  // Bulk Email Campaign Modal State
+  // Modals: Mailboxes, Bulk Campaign, Settings
+  const [mailboxesModalOpen, setMailboxesModalOpen] = useState(false);
+  const [newAddrEmail, setNewAddrEmail] = useState('');
+  const [newAddrLabel, setNewAddrLabel] = useState('');
+  const [addrBusy, setAddrBusy] = useState(false);
+  const [addrError, setAddrError] = useState('');
+
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkSegment, setBulkSegment] = useState<'all' | 'delivered' | 'pending' | 'manual'>('all');
+  const [bulkSegment, setBulkSegment] = useState<'all' | 'delivered' | 'pending' | 'vip' | 'manual'>('all');
   const [bulkManualEmails, setBulkManualEmails] = useState('');
+  const [bulkFrom, setBulkFrom] = useState('');
+  const [bulkFromName, setBulkFromName] = useState('');
   const [bulkSubject, setBulkSubject] = useState('');
   const [bulkBody, setBulkBody] = useState('');
-  const [bulkFrom, setBulkFrom] = useState('shakil@secrate.shop');
-  const [bulkFromName, setBulkFromName] = useState('Shakil | SECRATE');
-  const [bulkCc, setBulkCc] = useState('');
-  const [bulkBcc, setBulkBcc] = useState('');
-  const [bulkRecipientsCount, setBulkRecipientsCount] = useState(0);
+  const [bulkCount, setBulkCount] = useState(0);
   const [bulkPreviewLoading, setBulkPreviewLoading] = useState(false);
-  const [bulkCampaignStatus, setBulkCampaignStatus] = useState<any>(null);
+  const [bulkStatus, setBulkStatus] = useState<any>(null);
   const [bulkSending, setBulkSending] = useState(false);
   const [bulkError, setBulkError] = useState('');
-  const [bulkSuccess, setBulkSuccess] = useState('');
 
-  // Inline Reply state in reader view
-  const [replyOpen, setReplyOpen] = useState(false);
-  const [replyText, setReplyText] = useState('');
-  const [replyCc, setReplyCc] = useState('');
-  const [showReplyCc, setShowReplyCc] = useState(false);
-  const [replySending, setReplySending] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'signature' | 'branding' | 'server' | 'maintenance'>('signature');
+  const [tempLogo, setTempLogo] = useState('');
+  const [tempTitle, setTempTitle] = useState('');
+  const [logoUploading, setLogoUploading] = useState(false);
+  const logoFileRef = useRef<HTMLInputElement>(null);
 
-  // Setup Guide & Account Info Modals
-  const [guideOpen, setGuideOpen] = useState(false);
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [toast, setToast] = useState('');
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3200);
+  };
 
-  // Refresh & Purge animation state
-  const [refreshing, setRefreshing] = useState(false);
-  const [actionNotice, setActionNotice] = useState('');
-
-  // Fetch store settings for default logo if not set locally
-  useEffect(() => {
-    adminApi('/settings')
-      .then((r) => r.json())
-      .then((data) => {
-        if (data && data.logo && !localStorage.getItem('secrate_mail_workspace_logo')) {
-          setWorkspaceLogo(data.logo);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  // Load custom addresses from backend
-  const loadCustomAddresses = async () => {
+  // Load initial meta, signature & mailboxes
+  const loadMetaAndAddresses = async () => {
     try {
-      const res = await adminApi('/mail/addresses');
-      const data = await safeJson(res);
-      if (data.ok && Array.isArray(data.addresses) && data.addresses.length > 0) {
-        setCustomAddresses(data.addresses);
-        if (!composeFrom || !data.addresses.some((a: CustomMailAddress) => a.email === composeFrom)) {
-          setComposeFrom(data.addresses[0].email);
+      const [metaRes, addrRes] = await Promise.all([adminApi('/mail/meta'), adminApi('/mail/addresses')]);
+      const meta = await safeJson(metaRes);
+      const addr = await safeJson(addrRes);
+      if (meta.ok && meta.brand) {
+        setBrand(meta.brand);
+        if (!bulkFromName) setBulkFromName(`${meta.brand.storeName} Official`);
+      }
+      if (meta.ok && meta.signature) {
+        setSignature(meta.signature);
+      }
+      if (addr.ok && Array.isArray(addr.addresses)) {
+        setCustomAddresses(addr.addresses);
+        const def = addr.addresses.find((a: CustomMailAddress) => a.isDefault)?.email || addr.addresses[0]?.email || meta?.brand?.supportEmail || '';
+        if (def) {
+          setComposeFrom((cur) => cur || def);
+          setBulkFrom((cur) => cur || def);
+          setReplyFrom((cur) => cur || def);
         }
       }
-    } catch (e) {
-      console.error('Failed to load custom mail addresses:', e);
-    }
+    } catch (_) {}
   };
 
   useEffect(() => {
-    loadCustomAddresses();
+    loadMetaAndAddresses();
   }, []);
 
-  // Fetch emails from backend
-  const loadEmails = async (currentFolder = folder, q = search) => {
+  // Load emails cleanly whenever folder / activeMailbox / debounced search changes
+  const loadEmails = async (
+    targetFolder = folder,
+    targetMailbox = activeMailbox,
+    targetQ = search,
+    silent = false
+  ) => {
     try {
-      setLoading(true);
-      const res = await adminApi(`/mail/list?folder=${currentFolder === 'drafts' ? 'draft' : currentFolder}&q=${encodeURIComponent(q)}`);
+      if (!silent) setLoading(true);
+      const apiFolder = targetFolder === 'drafts' ? 'draft' : targetFolder;
+      const qs = new URLSearchParams({ folder: apiFolder });
+      if (targetMailbox) qs.set('mailbox', targetMailbox);
+      if (targetQ.trim()) qs.set('q', targetQ.trim());
+      const res = await adminApi(`/mail/list?${qs.toString()}`);
       const data = await safeJson(res);
       if (data.ok) {
-        setEmails(data.emails || []);
+        const list: EmailItem[] = data.emails || [];
+        setEmails(list);
         if (data.counts) {
           setCounts(data.counts);
           onUnreadChange?.(data.counts.unread || 0);
         }
+        // Keep currently selected email synced if still present
+        setSelectedEmail((prev) => {
+          if (!prev) return null;
+          const fresh = list.find((x) => x.id === prev.id);
+          return fresh || prev;
+        });
       }
-    } catch (e) {
-      console.error('Failed to load emails:', e);
+    } catch (_) {
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -226,173 +502,95 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
   };
 
   useEffect(() => {
-    loadEmails(folder, search);
-  }, [folder]);
+    const t = setTimeout(() => {
+      loadEmails(folder, activeMailbox, search);
+    }, search ? 220 : 0);
+    return () => clearTimeout(t);
+  }, [folder, activeMailbox, search]);
 
-  // Periodic polling for fresh emails
+  // Background auto-sync every 20s
   useEffect(() => {
     const timer = setInterval(() => {
-      loadEmails(folder, search);
-    }, 25000);
+      loadEmails(folder, activeMailbox, search, true);
+    }, 20000);
     return () => clearInterval(timer);
-  }, [folder, search]);
+  }, [folder, activeMailbox, search]);
 
-  // Bulk status polling
+  // Bulk campaign polling & preview
   useEffect(() => {
-    let timer: any;
-    if (bulkOpen || bulkSending) {
-      const checkStatus = async () => {
-        try {
-          const res = await adminApi('/mail/bulk-status');
-          const data = await res.json();
-          if (data.ok && data.campaign) {
-            setBulkCampaignStatus(data.campaign);
-            if (data.campaign.status === 'running') {
-              setBulkSending(true);
-            } else if (data.campaign.status === 'completed' || data.campaign.status === 'stopped' || data.campaign.status === 'failed') {
-              setBulkSending(false);
-            }
-          }
-        } catch (_) {}
-      };
-      checkStatus();
-      timer = setInterval(checkStatus, 1800);
-    }
-    return () => {
-      if (timer) clearInterval(timer);
+    if (!bulkOpen && !bulkSending) return;
+    const poll = async () => {
+      try {
+        const data = await safeJson(await adminApi('/mail/bulk-status'));
+        if (data.ok && data.campaign) {
+          setBulkStatus(data.campaign);
+          setBulkSending(data.campaign.status === 'running' || data.campaign.status === 'sending');
+        }
+      } catch (_) {}
     };
+    poll();
+    const t = setInterval(poll, 1600);
+    return () => clearInterval(t);
   }, [bulkOpen, bulkSending]);
 
-  // Preview recipients count when segment changes
   useEffect(() => {
     if (!bulkOpen) return;
-    const fetchPreview = async () => {
+    const t = setTimeout(async () => {
       try {
         setBulkPreviewLoading(true);
-        const res = await adminApi(`/mail/recipients-preview?segment=${bulkSegment}&manual=${encodeURIComponent(bulkManualEmails)}`);
-        const data = await res.json();
-        if (data.ok) {
-          setBulkRecipientsCount(data.count || 0);
-        }
-      } catch (_) {
+        const data = await safeJson(
+          await adminApi(`/mail/recipients-preview?segment=${bulkSegment}&manual=${encodeURIComponent(bulkManualEmails)}`)
+        );
+        if (data.ok) setBulkCount(data.count || 0);
       } finally {
         setBulkPreviewLoading(false);
       }
-    };
-    const debounce = setTimeout(fetchPreview, 350);
-    return () => clearTimeout(debounce);
+    }, 280);
+    return () => clearTimeout(t);
   }, [bulkOpen, bulkSegment, bulkManualEmails]);
 
-  const handleRefresh = () => {
-    setRefreshing(true);
-    loadEmails(folder, search);
-  };
-
-  // Purge Demo Emails & Switch to 100% Live Mode
-  const handlePurgeDemo = async () => {
-    if (!window.confirm('Clear all demo emails and switch to live mailbox mode?')) return;
-    try {
-      const res = await adminApi('/mail/purge-demo', { method: 'POST' });
-      const data = await res.json();
-      if (data.ok) {
-        setEmails(data.emails || []);
-        if (data.counts) setCounts(data.counts);
-        setSelectedEmail(null);
-        setSelectedIds(new Set());
-        setActionNotice('Demo data cleared! Mailbox is now 100% live.');
-        setTimeout(() => setActionNotice(''), 3500);
-      }
-    } catch (e: any) {
-      alert(e.message || 'Error clearing demo emails');
+  // Filtered emails for Inbox tabs & chips
+  const displayedEmails = useMemo(() => {
+    let list = emails;
+    if (folder === 'inbox' && !activeMailbox && !search.trim()) {
+      list = list.filter((m) => (m.category || 'primary') === inboxTab);
     }
-  };
+    if (filterChip === 'unread') list = list.filter((m) => !m.isRead);
+    if (filterChip === 'starred') list = list.filter((m) => m.isStarred);
+    return list;
+  }, [emails, folder, inboxTab, filterChip, activeMailbox, search]);
 
-  // Logo & Branding Handlers
-  const handleOpenLogoModal = () => {
-    setTempLogoUrl(workspaceLogo);
-    setTempTitle(workspaceTitle);
-    setLogoSaveSuccess(false);
-    setLogoModalOpen(true);
-  };
-
-  const handleLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      setLogoUploading(true);
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const dataUrl = reader.result as string;
-          const res = await adminApi('/upload', {
-            method: 'POST',
-            body: JSON.stringify({ dataUrl })
-          });
-          const data = await res.json();
-          if (data.url) {
-            setTempLogoUrl(data.url);
-          } else {
-            alert(data.error || 'Upload failed');
-          }
-        } catch (err: any) {
-          alert(err.message || 'Error uploading file');
-        } finally {
-          setLogoUploading(false);
-        }
-      };
-      reader.readAsDataURL(file);
-    } catch (err: any) {
-      setLogoUploading(false);
-      alert(err.message || 'File read error');
-    }
-  };
-
-  const handleSaveBranding = async () => {
-    const finalLogo = tempLogoUrl.trim();
-    const finalTitle = tempTitle.trim() || 'Secrate Workspace';
-    setWorkspaceLogo(finalLogo);
-    setWorkspaceTitle(finalTitle);
-    localStorage.setItem('secrate_mail_workspace_logo', finalLogo);
-    localStorage.setItem('secrate_mail_workspace_title', finalTitle);
-
-    // Persist to store settings
-    try {
-      await adminApi('/settings', {
-        method: 'POST',
-        body: JSON.stringify({
-          mailLogo: finalLogo,
-          mailWorkspaceTitle: finalTitle
-        })
+  // Open an email (or re-open a Draft directly inside Compose!)
+  const handleSelectEmail = async (em: EmailItem) => {
+    if (em.folder === 'draft') {
+      openComposeWith({
+        draftId: em.id,
+        from: em.fromEmail || activeMailbox || customAddresses[0]?.email || brand.supportEmail,
+        to: em.toEmail || em.to || '',
+        cc: typeof em.cc === 'string' ? em.cc : '',
+        bcc: typeof em.bcc === 'string' ? em.bcc : '',
+        subject: em.subject === '(No Subject)' ? '' : em.subject,
+        html: em.bodyHtml || (em.bodyText || '').replace(/\n/g, '<br/>'),
+        attachments: (em.attachments || []).map((a, i) => ({
+          id: `draft_att_${i}`,
+          name: a.filename || a.name || 'attachment',
+          size: a.size || 0,
+          type: a.type || '',
+          url: a.url || '',
+        })),
       });
-    } catch (_) {}
+      return;
+    }
 
-    setLogoSaveSuccess(true);
-    setTimeout(() => {
-      setLogoModalOpen(false);
-      setLogoSaveSuccess(false);
-    }, 1000);
-  };
-
-  const handleResetBranding = () => {
-    setWorkspaceLogo('');
-    setWorkspaceTitle('Secrate Workspace');
-    localStorage.removeItem('secrate_mail_workspace_logo');
-    localStorage.removeItem('secrate_mail_workspace_title');
-    setTempLogoUrl('');
-    setTempTitle('Secrate Workspace');
-    setLogoModalOpen(false);
-  };
-
-  const handleOpenEmail = async (em: EmailItem) => {
     setSelectedEmail(em);
-    setReplyOpen(false);
-    setReplyText('');
-    setReplyCc('');
-    setShowReplyCc(false);
+    setReplyMode(null);
+    setAiSummary('');
     if (!em.isRead) {
+      setEmails((prev) => prev.map((x) => (x.id === em.id ? { ...x, isRead: true } : x)));
       try {
-        await adminApi(`/mail/${em.id}`, { method: 'GET' });
-        em.isRead = true;
+        const res = await adminApi(`/mail/${em.id}`);
+        const data = await safeJson(res);
+        if (data.ok && data.email) setSelectedEmail(data.email);
         setCounts((prev) => {
           const nextUnread = Math.max(0, prev.unread - 1);
           onUnreadChange?.(nextUnread);
@@ -402,350 +600,502 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
     }
   };
 
-  const toggleStar = async (e: React.MouseEvent, em: EmailItem) => {
-    e.stopPropagation();
-    const next = !em.isStarred;
-    try {
-      await adminApi(`/mail/${em.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isStarred: next })
-      });
-      setEmails((prev) => prev.map((x) => (x.id === em.id ? { ...x, isStarred: next } : x)));
-      if (selectedEmail?.id === em.id) {
-        setSelectedEmail({ ...selectedEmail, isStarred: next });
+  // Open Compose helper
+  const openComposeWith = (preset?: {
+    draftId?: string;
+    from?: string;
+    to?: string;
+    cc?: string;
+    bcc?: string;
+    subject?: string;
+    html?: string;
+    attachments?: Array<{ id: string; name: string; size: number; type: string; url: string }>;
+  }) => {
+    const defaultFrom = preset?.from || activeMailbox || customAddresses[0]?.email || brand.supportEmail;
+    setComposeDraftId(preset?.draftId || '');
+    setComposeFrom(defaultFrom);
+    setComposeTo(preset?.to || '');
+    setComposeCc(preset?.cc || '');
+    setComposeBcc(preset?.bcc || '');
+    setShowCc(Boolean(preset?.cc));
+    setShowBcc(Boolean(preset?.bcc));
+    setComposeSubject(preset?.subject || '');
+    setComposeAttachments(preset?.attachments || []);
+    setComposeError('');
+    setAiPromptOpen(false);
+    setComposeOpen(true);
+    setComposeMinimized(false);
+    setTimeout(() => {
+      if (editorRef.current) {
+        editorRef.current.innerHTML = preset?.html || '';
       }
-      setCounts((prev) => ({
-        ...prev,
-        starred: next ? prev.starred + 1 : Math.max(0, prev.starred - 1)
-      }));
-    } catch (_) {}
+    }, 30);
   };
 
-  const toggleSelectAll = () => {
-    if (selectedIds.size === displayedEmails.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(displayedEmails.map((e) => e.id)));
-    }
+  // Start inline Reply / Reply All / Forward (FIXED: never replies to yourself on Sent mail!)
+  const openInlineReply = (mode: 'reply' | 'replyAll' | 'forward') => {
+    if (!selectedEmail) return;
+    const isSentMail = selectedEmail.folder === 'sent';
+    const smartTarget = isSentMail ? (selectedEmail.toEmail || selectedEmail.to || '') : (selectedEmail.fromEmail || selectedEmail.from || '');
+    const defaultSender =
+      (isSentMail ? selectedEmail.fromEmail : selectedEmail.toEmail) ||
+      activeMailbox ||
+      customAddresses[0]?.email ||
+      brand.supportEmail;
+    const matchedSender = customAddresses.find((a) => a.email.toLowerCase() === String(defaultSender).toLowerCase())?.email || customAddresses[0]?.email || brand.supportEmail;
+
+    setReplyMode(mode);
+    setReplyFrom(matchedSender);
+    setReplyTo(mode === 'forward' ? '' : smartTarget);
+    setReplyCc(mode === 'replyAll' && typeof selectedEmail.cc === 'string' ? selectedEmail.cc : '');
+    setReplyText(
+      mode === 'forward'
+        ? `\n\n---------- Forwarded message ----------\nFrom: ${selectedEmail.from}\nSubject: ${selectedEmail.subject}\n\n${selectedEmail.bodyText || ''}`
+        : ''
+    );
   };
 
-  const toggleSelectOne = (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    const next = new Set(selectedIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setSelectedIds(next);
-  };
-
-  const handleBatchTrash = async () => {
-    if (selectedIds.size === 0) return;
-    const ids = Array.from(selectedIds);
-    const isTrash = folder === 'trash';
-    if (isTrash) {
-      if (!window.confirm(`Permanently delete ${ids.length} selected email(s)? This cannot be undone.`)) return;
-    }
-    setSelectedIds(new Set());
-    setEmails((prev) => prev.filter((x) => !ids.includes(x.id)));
-    if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
-    try {
-      await adminApi('/mail/batch-delete', {
-        method: 'POST',
-        body: JSON.stringify({ ids, permanent: isTrash })
-      });
-      loadEmails(folder, search);
-    } catch (_) {
-      loadEmails(folder, search);
-    }
-  };
-
-  const handleBatchRestore = async () => {
-    if (selectedIds.size === 0) return;
-    const ids = Array.from(selectedIds);
-    setSelectedIds(new Set());
-    setEmails((prev) => prev.filter((x) => !ids.includes(x.id)));
-    if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
-    for (const id of ids) {
-      try {
-        await adminApi(`/mail/${id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ folder: 'inbox' })
-        });
-      } catch (_) {}
-    }
-    loadEmails(folder, search);
-  };
-
-  const handleEmptyTrash = async () => {
-    if (!window.confirm('Empty entire trash? All trashed emails will be permanently deleted.')) return;
-    setSelectedIds(new Set());
-    setEmails([]);
-    setSelectedEmail(null);
-    try {
-      await adminApi('/mail/empty-trash', { method: 'POST' });
-      loadEmails(folder, search);
-    } catch (_) {
-      loadEmails(folder, search);
-    }
-  };
-
-  const handleBatchMarkRead = async (isRead: boolean) => {
-    if (selectedIds.size === 0) return;
-    const ids = Array.from(selectedIds);
-    setSelectedIds(new Set());
-    for (const id of ids) {
-      try {
-        await adminApi(`/mail/${id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ isRead })
-        });
-      } catch (_) {}
-    }
-    loadEmails(folder, search);
-  };
-
-  const moveToTrash = async (e: React.MouseEvent | null, id: string) => {
-    e?.stopPropagation();
-    if (folder === 'trash') {
-      deletePermanently(e, id);
+  // Send Inline Reply / Forward
+  const handleSendReply = async () => {
+    if (!selectedEmail) return;
+    if (!replyTo.trim() || !replyTo.includes('@')) {
+      showToast('Please enter a valid recipient email');
       return;
     }
-    try {
-      setEmails((prev) => prev.filter((x) => x.id !== id));
-      if (selectedEmail?.id === id) setSelectedEmail(null);
-      await adminApi(`/mail/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ folder: 'trash' })
-      });
-      loadEmails(folder, search);
-    } catch (_) {}
-  };
-
-  const restoreFromTrash = async (e: React.MouseEvent | null, id: string) => {
-    e?.stopPropagation();
-    try {
-      setEmails((prev) => prev.filter((x) => x.id !== id));
-      if (selectedEmail?.id === id) setSelectedEmail(null);
-      await adminApi(`/mail/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ folder: 'inbox' })
-      });
-      loadEmails(folder, search);
-    } catch (_) {}
-  };
-
-  const deletePermanently = async (e: React.MouseEvent | null, id: string) => {
-    e?.stopPropagation();
-    if (!window.confirm('Delete this email permanently from trash?')) return;
-    try {
-      setEmails((prev) => prev.filter((x) => x.id !== id));
-      if (selectedEmail?.id === id) setSelectedEmail(null);
-      await adminApi(`/mail/${id}?permanent=true`, { method: 'DELETE' });
-      loadEmails(folder, search);
-    } catch (_) {}
-  };
-
-  const handleAddCustomAddress = async () => {
-    if (!newAddressEmail.trim() || !newAddressEmail.includes('@')) {
-      setAddressError('Please enter a valid email address (e.g. billing@secrate.shop)');
+    if (!replyText.trim()) {
+      showToast('Please type your message');
       return;
     }
-    setAddressLoading(true);
-    setAddressError('');
+    setReplySending(true);
     try {
-      const res = await adminApi('/mail/addresses', {
+      const prefix = replyMode === 'forward' ? 'Fwd: ' : 'Re: ';
+      const cleanSubj = selectedEmail.subject || '(No Subject)';
+      const subj = cleanSubj.toLowerCase().startsWith(prefix.trim().toLowerCase()) ? cleanSubj : `${prefix}${cleanSubj}`;
+      const sigHtml = useSignature ? buildSignatureHtml(signature, brand.storeName) : '';
+      const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14.5px;color:#111827;line-height:1.65;">${replyText.replace(/\n/g, '<br/>')}</div>${sigHtml}`;
+      const fromLabel = customAddresses.find((a) => a.email === replyFrom)?.label;
+      const fromName = fromLabel ? `${brand.storeName} · ${fromLabel}` : `${brand.storeName} Support`;
+
+      const res = await adminApi('/mail/send', {
         method: 'POST',
         body: JSON.stringify({
-          email: newAddressEmail.trim(),
-          label: newAddressLabel.trim() || newAddressEmail.split('@')[0],
-        })
+          to: replyTo.trim(),
+          cc: replyCc.trim() || undefined,
+          subject: subj,
+          html,
+          text: replyText.trim(),
+          from: replyFrom || customAddresses[0]?.email || brand.supportEmail,
+          fromName,
+        }),
       });
       const data = await safeJson(res);
       if (data.ok) {
-        setCustomAddresses(data.list || []);
-        setNewAddressEmail('');
-        setNewAddressLabel('');
+        setReplyMode(null);
+        setReplyText('');
+        if (data.delivery && data.delivery.ok === false) {
+          showToast(`Saved in Sent, but delivery failed: ${data.delivery.error || 'SMTP error'}`);
+        } else {
+          showToast(`Sent from ${replyFrom} via ${brand.mailHost}`);
+        }
+        loadEmails(folder, activeMailbox, search, true);
       } else {
-        setAddressError(data.error || 'Failed to add address');
+        showToast(data.error || 'Failed to send');
       }
-    } catch (e: any) {
-      setAddressError(e.message || 'Network error');
     } finally {
-      setAddressLoading(false);
+      setReplySending(false);
     }
   };
 
-  const handleRemoveCustomAddress = async (emailToRemove: string) => {
-    // Instant optimistic update with zero lag
-    const previous = customAddresses;
-    const nextList = customAddresses.filter((a) => a.email.toLowerCase() !== emailToRemove.toLowerCase());
-    setCustomAddresses(nextList);
-    setActionNotice(`Deleted "${emailToRemove}"`);
-    setTimeout(() => setActionNotice(''), 3000);
+  // Send Compose
+  const handleSendCompose = async () => {
+    if (!composeTo.trim() || !composeTo.includes('@')) {
+      setComposeError('Please enter a valid recipient email');
+      return;
+    }
+    if (!composeSubject.trim()) {
+      setComposeError('Subject cannot be empty');
+      return;
+    }
+    const rawHtml = editorRef.current?.innerHTML || '';
+    const plainText = editorRef.current?.innerText || '';
+    if (!plainText.trim() && composeAttachments.length === 0) {
+      setComposeError('Message body cannot be empty');
+      return;
+    }
 
+    setSending(true);
+    setComposeError('');
     try {
-      const res = await adminApi(`/mail/addresses/${encodeURIComponent(emailToRemove)}`, {
-        method: 'DELETE'
+      const sigHtml = useSignature ? buildSignatureHtml(signature, brand.storeName) : '';
+      const finalHtml = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14.5px;color:#111827;line-height:1.65;">${rawHtml}</div>${sigHtml}`;
+      const fromLabel = customAddresses.find((a) => a.email === composeFrom)?.label;
+      const fromName = fromLabel ? `${brand.storeName} · ${fromLabel}` : `${brand.storeName} Support`;
+
+      const res = await adminApi('/mail/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          draftId: composeDraftId || undefined,
+          to: composeTo.trim(),
+          cc: showCc && composeCc.trim() ? composeCc.trim() : undefined,
+          bcc: showBcc && composeBcc.trim() ? composeBcc.trim() : undefined,
+          subject: composeSubject.trim(),
+          html: finalHtml,
+          text: plainText.trim(),
+          from: composeFrom || brand.supportEmail,
+          fromName,
+          attachments: composeAttachments.map((a) => ({
+            filename: a.name,
+            name: a.name,
+            url: a.url,
+            size: a.size,
+            type: a.type,
+          })),
+        }),
       });
-      const data = await res.json();
-      if (data.ok && Array.isArray(data.list)) {
-        setCustomAddresses(data.list);
+      const data = await safeJson(res);
+      if (data.ok) {
+        setComposeOpen(false);
+        setComposeDraftId('');
+        if (data.delivery && data.delivery.ok === false) {
+          showToast(`Delivery warning: ${data.delivery.error || 'SMTP error'}`);
+        } else {
+          showToast(`Email sent from ${composeFrom} via ${brand.mailHost}`);
+        }
+        loadEmails(folder, activeMailbox, search, true);
+      } else {
+        setComposeError(data.error || 'Failed to send email');
       }
     } catch (e: any) {
-      setCustomAddresses(previous);
-      alert(e.message || 'Error deleting address');
+      setComposeError(e.message || 'Network error');
+    } finally {
+      setSending(false);
     }
   };
 
-  const formatFileSize = (bytes?: number) => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  // Save Real Draft
+  const handleSaveDraft = async () => {
+    setSavingDraft(true);
+    try {
+      const rawHtml = editorRef.current?.innerHTML || '';
+      const plainText = editorRef.current?.innerText || '';
+      const res = await adminApi('/mail/draft', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: composeDraftId || undefined,
+          from: composeFrom || brand.supportEmail,
+          to: composeTo.trim(),
+          cc: showCc ? composeCc.trim() : '',
+          bcc: showBcc ? composeBcc.trim() : '',
+          subject: composeSubject.trim() || '(No Subject)',
+          html: rawHtml,
+          text: plainText,
+          attachments: composeAttachments.map((a) => ({
+            filename: a.name,
+            name: a.name,
+            url: a.url,
+            size: a.size,
+            type: a.type,
+          })),
+        }),
+      });
+      const data = await safeJson(res);
+      if (data.ok && data.draft) {
+        setComposeDraftId(data.draft.id);
+        if (data.counts) setCounts(data.counts);
+        showToast('Draft saved to Drafts folder');
+        if (folder === 'drafts') loadEmails('drafts', activeMailbox, search, true);
+      }
+    } finally {
+      setSavingDraft(false);
+    }
   };
 
-  const handleFileUpload = async (files: FileList | null, isImage = false) => {
+  // Saika AI Write / Polish inside Compose
+  const handleAiWrite = async () => {
+    const existingText = editorRef.current?.innerText?.trim() || '';
+    const promptToUse = aiPrompt.trim() || existingText;
+    if (!promptToUse) {
+      showToast('Write a short idea first for Saika AI');
+      return;
+    }
+    setAiWriting(true);
+    try {
+      const res = await adminApi('/mail/ai-assist', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: existingText && !aiPrompt.trim() ? 'polish' : 'write',
+          prompt: promptToUse,
+          subject: composeSubject,
+          tone: aiTone,
+        }),
+      });
+      const data = await safeJson(res);
+      if (data.ok) {
+        if (data.subject && !composeSubject.trim()) setComposeSubject(data.subject);
+        else if (data.subject && aiPrompt.trim()) setComposeSubject(data.subject);
+        if (data.body && editorRef.current) {
+          editorRef.current.innerHTML = String(data.body).replace(/\n/g, '<br/>');
+        }
+        setAiPromptOpen(false);
+        setAiPrompt('');
+        showToast('Saika AI drafted your email');
+      }
+    } finally {
+      setAiWriting(false);
+    }
+  };
+
+  // Saika AI Smart Reply inside Reader
+  const handleAiSmartReply = async () => {
+    if (!selectedEmail) return;
+    if (!replyMode) openInlineReply('reply');
+    setAiReplying(true);
+    try {
+      const res = await adminApi('/mail/ai-assist', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'smart_reply',
+          email: selectedEmail,
+          tone: 'professional',
+        }),
+      });
+      const data = await safeJson(res);
+      if (data.ok && data.body) {
+        setReplyText(String(data.body));
+        showToast('Saika AI generated a smart reply');
+      }
+    } finally {
+      setAiReplying(false);
+    }
+  };
+
+  // Saika AI Summarize inside Reader
+  const handleAiSummarize = async () => {
+    if (!selectedEmail) return;
+    setAiSummarizing(true);
+    try {
+      const res = await adminApi('/mail/ai-assist', {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'summarize', email: selectedEmail }),
+      });
+      const data = await safeJson(res);
+      if (data.ok && data.summary) setAiSummary(String(data.summary));
+    } finally {
+      setAiSummarizing(false);
+    }
+  };
+
+  // Attachments upload (FIXED filename preserved!)
+  const handleAttachUpload = async (files: FileList | null, isImg = false) => {
     if (!files || files.length === 0) return;
     setAttachUploading(true);
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         if (file.size > 25 * 1024 * 1024) {
-          alert(`File "${file.name}" is too large (max 25MB).`);
+          showToast(`"${file.name}" exceeds 25MB limit`);
           continue;
         }
-        const reader = new FileReader();
         const dataUrl = await new Promise<string>((resolve, reject) => {
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ''));
+          r.onerror = reject;
+          r.readAsDataURL(file);
         });
-
-        const res = await adminApi('/mail/upload-attachment', {
-          method: 'POST',
-          body: JSON.stringify({
-            dataUrl,
-            filename: file.name,
-            mimeType: file.type || (isImage ? 'image/jpeg' : 'application/octet-stream')
+        const data = await safeJson(
+          await adminApi('/mail/upload-attachment', {
+            method: 'POST',
+            body: JSON.stringify({
+              dataUrl,
+              filename: file.name,
+              name: file.name,
+              mimeType: file.type || (isImg ? 'image/jpeg' : 'application/octet-stream'),
+            }),
           })
-        });
-        const data = await res.json();
+        );
         if (data.ok) {
           setComposeAttachments((prev) => [
             ...prev,
             {
-              id: 'att_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              id: `att_${Date.now()}_${i}`,
               name: data.filename || file.name,
               size: data.size || file.size,
-              type: data.mimeType || file.type,
-              url: data.url
-            }
+              type: data.type || file.type,
+              url: data.url,
+            },
           ]);
         } else {
-          alert(data.error || 'Failed to upload attachment');
+          showToast(data.error || 'Attachment upload failed');
         }
       }
-    } catch (err: any) {
-      alert(err.message || 'Error uploading file');
     } finally {
       setAttachUploading(false);
-      if (attachFileInputRef.current) attachFileInputRef.current.value = '';
-      if (attachImageInputRef.current) attachImageInputRef.current.value = '';
+      if (attachFileRef.current) attachFileRef.current.value = '';
+      if (attachImageRef.current) attachImageRef.current.value = '';
     }
   };
 
-  const handleSendCompose = async () => {
-    if (!composeTo.trim()) {
-      setComposeError('Please enter at least one recipient email');
+  // Row / Reader actions
+  const toggleStar = async (e: React.MouseEvent, em: EmailItem) => {
+    e.stopPropagation();
+    const next = !em.isStarred;
+    setEmails((prev) => prev.map((x) => (x.id === em.id ? { ...x, isStarred: next } : x)));
+    if (selectedEmail?.id === em.id) setSelectedEmail({ ...selectedEmail, isStarred: next });
+    const data = await safeJson(
+      await adminApi(`/mail/${em.id}`, { method: 'PATCH', body: JSON.stringify({ isStarred: next }) })
+    );
+    if (data.ok && data.counts) setCounts(data.counts);
+    if (folder === 'starred' && !next) loadEmails('starred', activeMailbox, search, true);
+  };
+
+  const toggleRead = async (e: React.MouseEvent | null, em: EmailItem) => {
+    e?.stopPropagation();
+    const next = !em.isRead;
+    setEmails((prev) => prev.map((x) => (x.id === em.id ? { ...x, isRead: next } : x)));
+    if (selectedEmail?.id === em.id) setSelectedEmail({ ...selectedEmail, isRead: next });
+    const data = await safeJson(
+      await adminApi(`/mail/${em.id}`, { method: 'PATCH', body: JSON.stringify({ isRead: next }) })
+    );
+    if (data.ok && data.counts) {
+      setCounts(data.counts);
+      onUnreadChange?.(data.counts.unread || 0);
+    }
+  };
+
+  const deleteEmail = async (e: React.MouseEvent | null, em: EmailItem) => {
+    e?.stopPropagation();
+    const perm = em.folder === 'trash' || em.folder === 'draft';
+    if (perm && !window.confirm('Delete permanently?')) return;
+    setEmails((prev) => prev.filter((x) => x.id !== em.id));
+    if (selectedEmail?.id === em.id) setSelectedEmail(null);
+    const data = await safeJson(
+      await adminApi(`/mail/${em.id}${perm ? '?permanent=true' : ''}`, { method: 'DELETE' })
+    );
+    if (data.ok && data.counts) setCounts(data.counts);
+    showToast(perm ? 'Deleted permanently' : 'Moved to Trash');
+  };
+
+  const restoreEmail = async (em: EmailItem) => {
+    setEmails((prev) => prev.filter((x) => x.id !== em.id));
+    if (selectedEmail?.id === em.id) setSelectedEmail(null);
+    const data = await safeJson(
+      await adminApi(`/mail/${em.id}`, { method: 'PATCH', body: JSON.stringify({ folder: 'inbox' }) })
+    );
+    if (data.ok && data.counts) setCounts(data.counts);
+    showToast('Restored to Inbox');
+  };
+
+  const handleBatchTrash = async () => {
+    if (selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    const perm = folder === 'trash' || folder === 'drafts';
+    if (perm && !window.confirm(`Permanently delete ${ids.length} email(s)?`)) return;
+    setSelectedIds(new Set());
+    setEmails((prev) => prev.filter((x) => !ids.includes(x.id)));
+    if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
+    const data = await safeJson(
+      await adminApi('/mail/batch-delete', { method: 'POST', body: JSON.stringify({ ids, permanent: perm }) })
+    );
+    if (data.ok && data.counts) setCounts(data.counts);
+    showToast(perm ? `Deleted ${ids.length} permanently` : `Moved ${ids.length} to Trash`);
+  };
+
+  const handleBatchMarkRead = async (isRead: boolean) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setSelectedIds(new Set());
+    for (const id of ids) {
+      await adminApi(`/mail/${id}`, { method: 'PATCH', body: JSON.stringify({ isRead }) }).catch(() => {});
+    }
+    loadEmails(folder, activeMailbox, search, true);
+  };
+
+  const handleEmptyTrash = async () => {
+    if (!window.confirm('Empty entire Trash permanently?')) return;
+    const data = await safeJson(await adminApi('/mail/empty-trash', { method: 'POST' }));
+    if (data.ok) {
+      setEmails([]);
+      setSelectedEmail(null);
+      if (data.counts) setCounts(data.counts);
+      showToast('Trash emptied');
+    }
+  };
+
+  // Print / Save PDF of opened email
+  const handlePrintEmail = () => {
+    if (!selectedEmail) return;
+    const w = window.open('', '_blank', 'width=820,height=740');
+    if (!w) return;
+    w.document.write(`<!doctype html><html><head><title>${selectedEmail.subject}</title><style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:32px;color:#111827;line-height:1.65;}h2{margin:0 0 8px;}.meta{color:#475569;font-size:13px;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:20px;}</style></head><body><h2>${selectedEmail.subject}</h2><div class="meta"><b>From:</b> ${selectedEmail.from}<br/><b>To:</b> ${selectedEmail.to}<br/><b>Date:</b> ${new Date(selectedEmail.createdAt).toLocaleString()}</div><div>${selectedEmail.bodyHtml || `<pre style="white-space:pre-wrap;font-family:inherit;">${selectedEmail.bodyText || ''}</pre>`}</div></body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 250);
+  };
+
+  // Mailboxes add/remove
+  const handleAddMailbox = async () => {
+    if (!newAddrEmail.trim().includes('@')) {
+      setAddrError(`Enter a valid address (e.g. billing@${brand.domain})`);
       return;
     }
-    if (!composeSubject.trim()) {
-      setComposeError('Subject line cannot be blank');
-      return;
-    }
-    setSending(true);
-    setComposeError('');
-    setComposeSuccess('');
+    setAddrBusy(true);
+    setAddrError('');
     try {
-      const res = await adminApi('/mail/send', {
-        method: 'POST',
-        body: JSON.stringify({
-          to: composeTo.trim(),
-          cc: showCc && composeCc.trim() ? composeCc.trim() : undefined,
-          bcc: showBcc && composeBcc.trim() ? composeBcc.trim() : undefined,
-          subject: composeSubject.trim(),
-          html: `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14.5px; color: #1e293b; line-height: 1.6;">${composeBody.replace(/\n/g, '<br/>')}</div>`,
-          text: composeBody,
-          from: composeFrom,
-          fromName: 'Secrate Support',
-          attachments: composeAttachments.map((a) => ({
-            filename: a.name,
-            url: a.url,
-            size: a.size,
-            type: a.type
-          }))
+      const data = await safeJson(
+        await adminApi('/mail/addresses', {
+          method: 'POST',
+          body: JSON.stringify({ email: newAddrEmail.trim(), label: newAddrLabel.trim() || newAddrEmail.split('@')[0] }),
         })
-      });
-      const data = await res.json();
+      );
       if (data.ok) {
-        setComposeSuccess('Message sent successfully! ✓');
-        setTimeout(() => {
-          setComposeOpen(false);
-          setComposeTo('');
-          setComposeCc('');
-          setComposeBcc('');
-          setShowCc(false);
-          setShowBcc(false);
-          setComposeSubject('');
-          setComposeBody('');
-          setComposeAttachments([]);
-          setComposeSuccess('');
-          if (folder === 'sent') loadEmails('sent');
-        }, 1200);
+        setCustomAddresses(data.addresses || []);
+        setNewAddrEmail('');
+        setNewAddrLabel('');
+        showToast('Mailbox added');
       } else {
-        setComposeError(data.error || 'Failed to send message');
+        setAddrError(data.error || 'Failed to add');
       }
-    } catch (e: any) {
-      setComposeError(e.message || 'Delivery error');
     } finally {
-      setSending(false);
+      setAddrBusy(false);
     }
   };
 
-  const handleStartBulkCampaign = async () => {
-    if (!bulkSubject.trim()) {
-      setBulkError('Please provide a campaign subject');
+  const handleDeleteMailbox = async (email: string) => {
+    if (!window.confirm(`Remove mailbox ${email}?`)) return;
+    const data = await safeJson(await adminApi(`/mail/addresses/${encodeURIComponent(email)}`, { method: 'DELETE' }));
+    if (data.ok) {
+      setCustomAddresses(data.addresses || []);
+      if (activeMailbox === email) setActiveMailbox('');
+      showToast(`Removed ${email}`);
+    }
+  };
+
+  // Bulk Campaign launch
+  const handleStartBulk = async () => {
+    if (!bulkSubject.trim() || !bulkBody.trim()) {
+      setBulkError('Subject and message body are required');
       return;
     }
-    if (!bulkBody.trim()) {
-      setBulkError('Please write the campaign content');
-      return;
-    }
-    if (bulkRecipientsCount === 0) {
-      setBulkError('No recipients found for this audience selection');
-      return;
-    }
-    setBulkSending(true);
     setBulkError('');
-    setBulkSuccess('');
+    setBulkSending(true);
     try {
-      const res = await adminApi('/mail/bulk-send', {
-        method: 'POST',
-        body: JSON.stringify({
-          segment: bulkSegment,
-          manualEmails: bulkManualEmails,
-          subject: bulkSubject.trim(),
-          html: `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 15px; color: #1e293b; line-height: 1.7;">${bulkBody.replace(/\n/g, '<br/>')}</div>`,
-          text: bulkBody,
-          from: bulkFrom,
-          fromName: bulkFromName.trim() || 'Secrate Official',
-          cc: bulkCc.trim() || undefined,
-          bcc: bulkBcc.trim() || undefined,
+      const data = await safeJson(
+        await adminApi('/mail/bulk-send', {
+          method: 'POST',
+          body: JSON.stringify({
+            segment: bulkSegment,
+            manualEmails: bulkManualEmails,
+            from: bulkFrom || brand.supportEmail,
+            fromName: bulkFromName || `${brand.storeName} Official`,
+            subject: bulkSubject.trim(),
+            html: `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:14.5px;color:#111827;line-height:1.65;">${bulkBody.replace(/\n/g, '<br/>')}</div>`,
+            text: bulkBody,
+          }),
         })
-      });
-      const data = await res.json();
+      );
       if (data.ok) {
-        setBulkSuccess('Campaign initiated! Anti-spam engine delivering safely in background.');
+        if (data.campaign) setBulkStatus(data.campaign);
+        showToast(`Campaign started for ${data.count} recipient(s)`);
       } else {
         setBulkError(data.error || 'Failed to start campaign');
         setBulkSending(false);
@@ -756,704 +1106,596 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
     }
   };
 
-  const handleStopBulkCampaign = async () => {
-    if (!window.confirm('Are you sure you want to stop this bulk email campaign?')) return;
-    try {
-      const res = await adminApi('/mail/bulk-stop', { method: 'POST' });
-      const data = await res.json();
-      if (data.ok) {
-        alert('Bulk campaign stopped.');
-        setBulkSending(false);
-      }
-    } catch (e: any) {
-      alert(e.message || 'Failed to stop campaign');
-    }
+  const handleStopBulk = async () => {
+    await adminApi('/mail/bulk-stop', { method: 'POST' });
+    setBulkSending(false);
+    showToast('Bulk campaign stopped');
   };
 
-  const handleSendReply = async () => {
-    if (!selectedEmail || !replyText.trim()) return;
-    setReplySending(true);
+  // Save Signature / Branding / Purge Demo
+  const handleSaveSignature = async () => {
+    const data = await safeJson(await adminApi('/mail/signature', { method: 'POST', body: JSON.stringify(signature) }));
+    if (data.ok) showToast('Email signature saved');
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setLogoUploading(true);
     try {
-      const targetTo = selectedEmail.fromEmail || selectedEmail.from;
-      const targetSubject = selectedEmail.subject.startsWith('Re:') ? selectedEmail.subject : `Re: ${selectedEmail.subject}`;
-      const res = await adminApi('/mail/send', {
-        method: 'POST',
-        body: JSON.stringify({
-          to: targetTo,
-          cc: showReplyCc && replyCc.trim() ? replyCc.trim() : undefined,
-          subject: targetSubject,
-          html: `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14.5px; color: #1e293b; line-height: 1.6;">
-            ${replyText.replace(/\n/g, '<br/>')}
-            <br/><br/>
-            <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 16px 0;" />
-            <div style="color: #64748b; font-size: 12.5px;">
-              <b>On ${new Date(selectedEmail.createdAt).toLocaleString()}, ${selectedEmail.from} wrote:</b>
-              <blockquote style="margin: 8px 0 0 10px; padding-left: 10px; border-left: 2px solid #cbd5e1; color: #64748b;">
-                ${selectedEmail.bodyHtml || selectedEmail.bodyText || ''}
-              </blockquote>
-            </div>
-          </div>`,
-          text: replyText,
-          from: composeFrom || 'support@secrate.shop',
-          fromName: 'Secrate Support',
-          replyToId: selectedEmail.id
-        })
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = reject;
+        r.readAsDataURL(f);
       });
-      const data = await res.json();
-      if (data.ok) {
-        setReplyText('');
-        setReplyCc('');
-        setShowReplyCc(false);
-        setReplyOpen(false);
-        alert('Reply sent successfully! ✓');
-        loadEmails(folder, search);
-      } else {
-        alert(data.error || 'Failed to send reply');
-      }
-    } catch (e: any) {
-      alert(e.message || 'Network error');
+      const data = await safeJson(await adminApi('/upload', { method: 'POST', body: JSON.stringify({ dataUrl }) }));
+      if (data.url) setTempLogo(data.url);
     } finally {
-      setReplySending(false);
+      setLogoUploading(false);
     }
   };
 
-  const formatMailDate = (dateStr: string) => {
-    try {
-      if (!dateStr) return '';
-      const d = new Date(dateStr);
-      if (isNaN(d.getTime())) return '';
-      const now = new Date();
-      if (d.toDateString() === now.toDateString()) {
-        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      }
-      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-    } catch (_) {
-      return '';
+  const handleSaveBranding = () => {
+    setWorkspaceLogo(tempLogo.trim());
+    setWorkspaceTitle(tempTitle.trim());
+    if (tempLogo.trim()) localStorage.setItem('wm_workspace_logo', tempLogo.trim());
+    else localStorage.removeItem('wm_workspace_logo');
+    if (tempTitle.trim()) localStorage.setItem('wm_workspace_title', tempTitle.trim());
+    else localStorage.removeItem('wm_workspace_title');
+    showToast('Workspace branding updated');
+  };
+
+  const handlePurgeDemo = async () => {
+    if (!window.confirm('Remove sample/demo emails only? Your real emails will stay safe.')) return;
+    const data = await safeJson(await adminApi('/mail/purge-demo', { method: 'POST' }));
+    if (data.ok) {
+      if (data.counts) setCounts(data.counts);
+      loadEmails(folder, activeMailbox, search, true);
+      showToast(data.removed > 0 ? `Removed ${data.removed} demo email(s)` : 'No demo emails found — inbox is already 100% live');
     }
   };
 
-  // Filtered emails based on Inbox Tab and Chips
-  const displayedEmails = useMemo(() => {
-    let list = emails;
-    if (folder === 'inbox') {
-      if (inboxTab === 'orders') {
-        list = list.filter((e) => e.orderInfo != null || /order|ডেলিভারি|পার্সেল|invoice/i.test(e.subject + ' ' + (e.snippet || '')));
-      } else if (inboxTab === 'updates') {
-        list = list.filter((e) => /system|notice|update|cloudflare|alert/i.test(e.from + ' ' + e.subject));
-      }
-    }
-    if (filterChip === 'unread') list = list.filter((e) => !e.isRead);
-    if (filterChip === 'starred') list = list.filter((e) => e.isStarred);
-    if (filterChip === 'orders') list = list.filter((e) => e.orderInfo != null);
-    return list;
-  }, [emails, folder, inboxTab, filterChip]);
+  const applyFormat = (cmd: string, val?: string) => {
+    editorRef.current?.focus();
+    document.execCommand(cmd, false, val);
+  };
+
+  const effectiveLogo = workspaceLogo || brand.logo || '/uploads/logo_secrate_emblem.png';
+  const effectiveTitle = workspaceTitle || `${brand.storeName} Mail`;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#0b0a12', color: '#f3f4f6', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
-      {/* Action Notification Toast */}
-      {actionNotice && (
-        <div style={{ position: 'fixed', top: 20, right: 24, zIndex: 99999, background: 'linear-gradient(135deg, #8b5cf6, #6d28d9)', color: '#fff', padding: '10px 18px', borderRadius: 10, fontSize: 13, fontWeight: 700, boxShadow: '0 8px 24px rgba(139, 92, 246, 0.45)', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span>✓</span>
-          <span>{actionNotice}</span>
-        </div>
-      )}
-
-      {/* 1. TOP BAR: SECRATE OBSIDIAN-VIOLET WORKSPACE HEADER */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', background: 'linear-gradient(180deg, #13111c 0%, #0e0c18 100%)', borderBottom: '1px solid rgba(139, 92, 246, 0.16)', flexShrink: 0, gap: 12, flexWrap: 'wrap' }}>
-        {/* Left: Brand, Logo & Service Name with Upgrade Option */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-          <div
-            onClick={handleOpenLogoModal}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              cursor: 'pointer',
-              padding: '5px 10px',
-              borderRadius: 12,
-              background: 'rgba(139, 92, 246, 0.08)',
-              border: '1px solid rgba(139, 92, 246, 0.22)',
-              transition: 'all 0.2s ease',
-              whiteSpace: 'nowrap'
-            }}
-            title="Click to upgrade or change workspace logo"
-          >
-            {workspaceLogo ? (
-              <div style={{ width: 32, height: 32, borderRadius: 8, overflow: 'hidden', background: '#181528', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <img src={workspaceLogo} alt="Logo" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-              </div>
-            ) : (
-              <div style={{ width: 32, height: 32, borderRadius: 8, background: 'linear-gradient(135deg, #8b5cf6, #6d28d9)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 16, fontWeight: 900, boxShadow: '0 2px 10px rgba(139, 92, 246, 0.4)' }}>
-                ✉️
-              </div>
-            )}
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ fontSize: 15, fontWeight: 800, letterSpacing: -0.2, color: '#f8fafc' }}>
-                  {workspaceTitle}
-                </span>
-                <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)', color: '#fff', letterSpacing: 0.3 }}>
-                  LIVE
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#a78bfa' }}>
-                <span>@secrate.shop</span>
-                <span>&bull;</span>
-                <span style={{ textDecoration: 'underline', color: '#c4b5fd', fontWeight: 600 }}>Change Logo 🎨</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Middle: Universal Search Bar */}
-        <div style={{ flex: '1 1 200px', minWidth: 180, maxWidth: 440, position: 'relative' }}>
-          <div style={{ display: 'flex', alignItems: 'center', background: '#161426', borderRadius: 28, padding: '7px 14px', gap: 8, border: '1px solid rgba(139, 92, 246, 0.22)', transition: 'border-color 0.2s' }}>
-            <span style={{ fontSize: 14, color: '#a78bfa' }}>🔍</span>
-            <input
-              type="text"
-              placeholder="Search all mail, customers, orders..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && loadEmails(folder, search)}
-              style={{ flex: 1, minWidth: 100, background: 'transparent', border: 'none', color: '#fff', fontSize: 13, outline: 'none' }}
+    <div className={`wm-shell ${selectedEmail ? 'has-selection' : ''}`}>
+      {/* ==================== 1. RAZOR-CLEAN TOP BAR ==================== */}
+      <header className="wm-topbar">
+        <div className="wm-brand">
+          <div className="wm-brand-avatar">
+            <img
+              src={effectiveLogo}
+              alt={brand.storeName}
+              onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
             />
-            {search && (
-              <button
-                onClick={() => { setSearch(''); loadEmails(folder, ''); }}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 13 }}
-              >
-                ✕
-              </button>
-            )}
+          </div>
+          <div>
+            <div className="wm-brand-title">
+              <span>{effectiveTitle}</span>
+              <span className="wm-live-pill">Live</span>
+            </div>
+            <div className="wm-brand-sub">@{brand.domain}</div>
           </div>
         </div>
 
-        {/* Right: Quick Actions, Logo Upgrade, Bulk Engine, Cloudflare, Account */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}>
-          {/* Logo Upgrade Button */}
-          <button
-            onClick={handleOpenLogoModal}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              background: 'rgba(139, 92, 246, 0.12)',
-              border: '1px solid rgba(139, 92, 246, 0.3)',
-              borderRadius: 20,
-              padding: '6px 12px',
-              color: '#c4b5fd',
-              fontSize: 11.5,
-              fontWeight: 700,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              transition: 'all 0.15s ease'
-            }}
-            title="Upload or change workspace logo"
-          >
-            <span>🎨</span>
-            <span>Logo Upgrade</span>
-          </button>
+        <div className="wm-search-wrap">
+          <span className="wm-search-icon"><Icon.Search /></span>
+          <input
+            type="text"
+            className="wm-search-input"
+            placeholder="Search mail, sender, subject, order..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search && (
+            <button className="wm-search-clear" onClick={() => setSearch('')} title="Clear search">×</button>
+          )}
+        </div>
 
-          {/* Purge Demo Data Button */}
-          <button
-            onClick={handlePurgeDemo}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              background: '#161426',
-              border: '1px solid rgba(139, 92, 246, 0.2)',
-              borderRadius: 20,
-              padding: '6px 11px',
-              color: '#94a3b8',
-              fontSize: 11.5,
-              fontWeight: 600,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-            title="Clean out demo messages and stay 100% live"
-          >
-            <span>🧹</span>
-            <span>Purge Demo</span>
-          </button>
-
-          {/* Bulk Campaign Engine */}
-          <button
-            onClick={() => setBulkOpen(true)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              background: 'linear-gradient(135deg, #8b5cf6, #6d28d9)',
-              border: '1px solid rgba(139, 92, 246, 0.4)',
-              borderRadius: 20,
-              padding: '6px 13px',
-              color: '#fff',
-              fontSize: 12,
-              fontWeight: 700,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 3px 12px rgba(139, 92, 246, 0.35)'
-            }}
-          >
-            <span>🚀</span>
+        <div className="wm-top-actions">
+          <button className="wm-btn wm-btn-primary" onClick={() => setBulkOpen(true)}>
+            <Icon.Campaign />
             <span>Bulk Campaign</span>
-            {bulkSending && <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#4ade80', animation: 'pulse 1s infinite' }} />}
           </button>
-
-          {/* Mailboxes */}
-          <button
-            onClick={() => setManageAddressesOpen(true)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              background: '#161426',
-              border: '1px solid rgba(139, 92, 246, 0.22)',
-              borderRadius: 20,
-              padding: '6px 11px',
-              color: '#c4b5fd',
-              fontSize: 11.5,
-              fontWeight: 600,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-            title="Manage Custom Mailboxes"
-          >
-            <span>⚙️</span>
+          <button className="wm-btn" onClick={() => setMailboxesModalOpen(true)}>
+            <Icon.Mail />
             <span>Mailboxes ({customAddresses.length})</span>
           </button>
-
-          {/* Free Routing */}
           <button
-            onClick={() => setGuideOpen(true)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              background: '#161426',
-              border: '1px solid rgba(139, 92, 246, 0.22)',
-              borderRadius: 20,
-              padding: '6px 11px',
-              color: '#a78bfa',
-              fontSize: 11.5,
-              fontWeight: 600,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            <span>☁️</span>
-            <span>Free Routing</span>
-          </button>
-
-          {/* Account Avatar */}
-          <div style={{ position: 'relative' }}>
-            <button
-              onClick={() => setAccountMenuOpen(!accountMenuOpen)}
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: '50%',
-                background: '#181528',
-                color: '#fff',
-                border: '1.5px solid rgba(139, 92, 246, 0.45)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 2px 10px rgba(139, 92, 246, 0.35)',
-                overflow: 'hidden',
-                padding: 0
-              }}
-              title="Secrate Account Info"
-            >
-              <img
-                src={workspaceLogo || '/uploads/logo_secrate_emblem.png'}
-                alt="Secrate"
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
-              />
-            </button>
-
-            {accountMenuOpen && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 42,
-                  right: 0,
-                  width: 270,
-                  background: '#13111c',
-                  borderRadius: 16,
-                  border: '1px solid rgba(139, 92, 246, 0.3)',
-                  padding: 16,
-                  boxShadow: '0 12px 36px rgba(0,0,0,0.75)',
-                  zIndex: 9999
-                }}
-              >
-                <div style={{ textAlign: 'center', paddingBottom: 12, borderBottom: '1px solid rgba(139, 92, 246, 0.16)' }}>
-                  <div style={{ width: 48, height: 48, borderRadius: '50%', background: '#181528', border: '1.5px solid rgba(139, 92, 246, 0.4)', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 8px', boxShadow: '0 4px 14px rgba(139, 92, 246, 0.4)' }}>
-                    <img src={workspaceLogo || '/uploads/logo_secrate_emblem.png'} alt="Secrate" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-                  </div>
-                  <div style={{ fontWeight: 700, fontSize: 14, color: '#f8fafc' }}>Secrate Admin Mail</div>
-                  <div style={{ fontSize: 12, color: '#a78bfa' }}>support@secrate.shop</div>
-                </div>
-                <div style={{ padding: '10px 0', fontSize: 12, color: '#cbd5e1', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div>Domain: <b style={{ color: '#fff' }}>secrate.shop</b></div>
-                  <div>Inbound: <b style={{ color: '#34d399' }}>Cloudflare Active</b></div>
-                  <div>Status: <b style={{ color: '#a78bfa' }}>100% Live Mode</b></div>
-                </div>
-                <button
-                  onClick={() => { setAccountMenuOpen(false); setGuideOpen(true); }}
-                  style={{ width: '100%', padding: '7px 0', borderRadius: 8, background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)', border: 'none', color: '#fff', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Manage Email Routing
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 2. BODY: LEFT SIDEBAR + MAIN EMAIL CONTAINER */}
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-        {/* LEFT SIDEBAR (Ultra-Sleek Obsidian-Violet) */}
-        <div style={{ width: 235, background: '#0e0c18', padding: '14px 10px', display: 'flex', flexDirection: 'column', gap: 12, borderRight: '1px solid rgba(139, 92, 246, 0.12)', flexShrink: 0 }}>
-          {/* Big Shimmering Violet Compose Button */}
-          <button
+            className="wm-btn"
             onClick={() => {
-              setComposeOpen(true);
-              setComposeMinimized(false);
-              setComposeError('');
-              setComposeSuccess('');
+              setTempLogo(workspaceLogo || brand.logo);
+              setTempTitle(effectiveTitle);
+              setSettingsOpen(true);
             }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '12px 22px',
-              borderRadius: 24,
-              border: 'none',
-              background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)',
-              color: '#ffffff',
-              fontSize: 14,
-              fontWeight: 700,
-              cursor: 'pointer',
-              boxShadow: '0 4px 18px rgba(139, 92, 246, 0.38)',
-              transition: 'all 0.15s ease',
-              width: 'fit-content',
-              marginBottom: 4
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.boxShadow = '0 6px 24px rgba(139, 92, 246, 0.55)')}
-            onMouseLeave={(e) => (e.currentTarget.style.boxShadow = '0 4px 18px rgba(139, 92, 246, 0.38)')}
+            title="Mail Settings, Signature & Routing"
           >
-            <svg viewBox="0 0 24 24" style={{ width: 18, height: 18 }}>
-              <path fill="#ffffff" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
-            </svg>
+            <Icon.Settings />
+            <span>Settings</span>
+          </button>
+        </div>
+      </header>
+
+      {/* ==================== 2. 3-PANE SPLIT WORKSPACE ==================== */}
+      <div className="wm-body">
+        {/* PANE 1: LEFT NAVIGATION RAIL */}
+        <aside className="wm-sidebar">
+          <button className="wm-compose-btn" onClick={() => openComposeWith()}>
+            <Icon.Pen />
             <span>Compose</span>
           </button>
 
-          {/* Navigation Folders */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <nav className="wm-nav-list">
             {[
-              { id: 'inbox', label: 'Inbox', icon: '📥', count: counts.unread },
-              { id: 'starred', label: 'Starred', icon: '⭐', count: counts.starred },
-              { id: 'sent', label: 'Sent', icon: '📤', count: counts.sent },
-              { id: 'drafts', label: 'Drafts', icon: '📝', count: 0 },
-              { id: 'trash', label: 'Trash', icon: '🗑️', count: counts.trash },
-            ].map((f) => {
-              const active = folder === f.id;
+              { id: 'inbox', label: 'Inbox', icon: <Icon.Inbox />, count: counts.unread },
+              { id: 'starred', label: 'Starred', icon: <Icon.Star />, count: counts.starred },
+              { id: 'sent', label: 'Sent', icon: <Icon.Send />, count: counts.sent },
+              { id: 'drafts', label: 'Drafts', icon: <Icon.Draft />, count: counts.draft },
+              { id: 'trash', label: 'Trash', icon: <Icon.Trash />, count: counts.trash },
+            ].map((f) => (
+              <button
+                key={f.id}
+                className={`wm-nav-item ${folder === f.id ? 'active' : ''}`}
+                onClick={() => {
+                  setFolder(f.id as any);
+                  setSelectedIds(new Set());
+                }}
+              >
+                <span className="wm-nav-left">
+                  {f.icon}
+                  <span>{f.label}</span>
+                </span>
+                {f.count > 0 && <span className="wm-nav-count">{f.count}</span>}
+              </button>
+            ))}
+          </nav>
+
+          <div className="wm-divider" />
+
+          <div className="wm-section-head">
+            <span>Mailboxes</span>
+            <button
+              className="wm-btn-icon"
+              style={{ width: 22, height: 22 }}
+              onClick={() => setMailboxesModalOpen(true)}
+              title="Add or manage mailboxes"
+            >
+              <Icon.Plus />
+            </button>
+          </div>
+
+          <div className="wm-mailbox-list">
+            <button
+              className={`wm-mailbox-item ${activeMailbox === '' ? 'active' : ''}`}
+              onClick={() => setActiveMailbox('')}
+            >
+              <span className="wm-nav-left">
+                <span className="wm-mailbox-dot" style={{ background: '#64748b' }} />
+                <span className="wm-mailbox-name">All Mailboxes</span>
+              </span>
+              {counts.unread > 0 && <span className="wm-nav-count">{counts.unread}</span>}
+            </button>
+
+            {customAddresses.map((addr) => {
+              const mc = counts.mailboxCounts?.[addr.email.toLowerCase()];
+              const isHr = addr.email.toLowerCase().startsWith('hr@');
               return (
                 <button
-                  key={f.id}
-                  onClick={() => { setFolder(f.id as any); setSelectedEmail(null); }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 16px',
-                    borderRadius: '0 18px 18px 0',
-                    border: 'none',
-                    borderLeft: active ? '3px solid #8b5cf6' : '3px solid transparent',
-                    background: active ? 'linear-gradient(90deg, rgba(139, 92, 246, 0.22) 0%, rgba(139, 92, 246, 0.04) 100%)' : 'transparent',
-                    color: active ? '#ffffff' : '#94a3b8',
-                    fontSize: 13.5,
-                    fontWeight: active ? 700 : 500,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    transition: 'all 0.15s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!active) e.currentTarget.style.background = 'rgba(139, 92, 246, 0.08)';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!active) e.currentTarget.style.background = 'transparent';
-                  }}
+                  key={addr.email}
+                  className={`wm-mailbox-item ${activeMailbox === addr.email ? 'active' : ''}`}
+                  onClick={() => setActiveMailbox(activeMailbox === addr.email ? '' : addr.email)}
+                  title={addr.email}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <span style={{ fontSize: 16 }}>{f.icon}</span>
-                    <span>{f.label}</span>
-                  </div>
-                  {f.count > 0 && (
-                    <span style={{ fontSize: 11.5, fontWeight: 700, padding: '1px 7px', borderRadius: 10, background: active ? '#8b5cf6' : '#1f1b33', color: active ? '#ffffff' : '#c4b5fd' }}>
-                      {f.count}
-                    </span>
-                  )}
+                  <span className="wm-nav-left">
+                    <span className={`wm-mailbox-dot ${isHr ? 'hr' : ''}`} />
+                    <span className="wm-mailbox-name">{addr.label}</span>
+                  </span>
+                  {mc && mc.unread > 0 ? (
+                    <span className="wm-nav-count">{mc.unread}</span>
+                  ) : mc && mc.total > 0 ? (
+                    <span style={{ fontSize: 10.5, color: '#64748b' }}>{mc.total}</span>
+                  ) : null}
                 </button>
               );
             })}
           </div>
 
-          <div style={{ height: 1, background: 'rgba(139, 92, 246, 0.12)', margin: '6px 0' }} />
-
-          {/* Custom Mailboxes Quick Switcher */}
-          <div style={{ padding: '0 8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#a78bfa', letterSpacing: 0.5, textTransform: 'uppercase' }}>Mailboxes</span>
-              <button
-                onClick={() => setManageAddressesOpen(true)}
-                style={{ background: 'none', border: 'none', color: '#c4b5fd', cursor: 'pointer', fontSize: 13, fontWeight: 700 }}
-                title="Manage custom addresses"
-              >
-                +
-              </button>
+          <div className="wm-server-foot">
+            <div className="wm-server-line">
+              <span className="wm-status-dot" />
+              <span>{brand.mailHost}</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {customAddresses.slice(0, 5).map((addr) => (
-                <div
-                  key={addr.email}
-                  onClick={() => { setSearch(addr.email); loadEmails(folder, addr.email); }}
-                  style={{
-                    fontSize: 11.5,
-                    color: '#94a3b8',
-                    cursor: 'pointer',
-                    padding: '4px 6px',
-                    borderRadius: 6,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    transition: 'all 0.15s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.color = '#c4b5fd';
-                    e.currentTarget.style.background = 'rgba(139, 92, 246, 0.1)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.color = '#94a3b8';
-                    e.currentTarget.style.background = 'transparent';
-                  }}
-                  title={addr.email}
+            <div>HR AI Desk: {brand.hrEmail}</div>
+            <div>OTP Reserve: Resend Locked</div>
+          </div>
+        </aside>
+
+        {/* PANE 2: MIDDLE MESSAGE LIST */}
+        <section className="wm-list-pane">
+          <div className="wm-list-toolbar">
+            <div className="wm-toolbar-left">
+              <input
+                type="checkbox"
+                checked={displayedEmails.length > 0 && selectedIds.size === displayedEmails.length}
+                onChange={() => {
+                  if (selectedIds.size === displayedEmails.length) setSelectedIds(new Set());
+                  else setSelectedIds(new Set(displayedEmails.map((x) => x.id)));
+                }}
+                style={{ cursor: 'pointer', accentColor: '#8b5cf6' }}
+                title="Select all"
+              />
+              <button
+                className="wm-btn-icon"
+                onClick={() => {
+                  setRefreshing(true);
+                  loadEmails(folder, activeMailbox, search);
+                }}
+                title="Refresh"
+              >
+                <Icon.Refresh spin={refreshing} />
+              </button>
+
+              {selectedIds.size > 0 && (
+                <>
+                  <button className="wm-btn-icon danger" onClick={handleBatchTrash} title="Delete selected">
+                    <Icon.Trash />
+                  </button>
+                  <button className="wm-btn-icon" onClick={() => handleBatchMarkRead(true)} title="Mark read">
+                    <Icon.MailOpen />
+                  </button>
+                  <span style={{ fontSize: 11.5, color: '#a78bfa', fontWeight: 600 }}>{selectedIds.size} selected</span>
+                </>
+              )}
+            </div>
+
+            {folder === 'trash' && displayedEmails.length > 0 && (
+              <button
+                className="wm-chip"
+                style={{ color: '#fca5a5', borderColor: 'rgba(239,68,68,0.35)' }}
+                onClick={handleEmptyTrash}
+              >
+                Empty Trash
+              </button>
+            )}
+          </div>
+
+          {activeMailbox && (
+            <div className="wm-mailbox-banner">
+              <span>Mailbox: <b>{activeMailbox}</b></span>
+              <button onClick={() => setActiveMailbox('')}>Show All</button>
+            </div>
+          )}
+
+          {folder === 'inbox' && !activeMailbox && !search.trim() && (
+            <div className="wm-tabs-bar">
+              {[
+                { id: 'primary', label: 'Primary' },
+                { id: 'orders', label: 'Orders' },
+                { id: 'updates', label: 'Updates' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  className={`wm-tab-btn ${inboxTab === t.id ? 'active' : ''}`}
+                  onClick={() => setInboxTab(t.id as any)}
                 >
-                  ✉️ {addr.label}
-                </div>
+                  {t.label}
+                </button>
               ))}
             </div>
-          </div>
-        </div>
+          )}
 
-        {/* RIGHT MAIN CONTAINER: EMAIL LIST OR READER */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: '#110f1c' }}>
-          {selectedEmail ? (
-            /* =========================================================================
-               3. EMAIL DETAIL VIEW (EXACT GMAIL READER WITH ORDER PROFILE & CC BADGES)
-               ========================================================================= */
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
-              {/* Top Detail Action Bar */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 18px', borderBottom: '1px solid rgba(139, 92, 246, 0.16)', background: '#13111c' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <button
-                    onClick={() => setSelectedEmail(null)}
-                    style={{ background: 'none', border: 'none', color: '#c4b5fd', fontSize: 18, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
-                    title="Back to list"
+          <div className="wm-filter-strip">
+            <div className="wm-chips">
+              {(['all', 'unread', 'starred'] as const).map((c) => (
+                <button
+                  key={c}
+                  className={`wm-chip ${filterChip === c ? 'active' : ''}`}
+                  onClick={() => setFilterChip(c)}
+                >
+                  {c === 'all' ? 'All' : c === 'unread' ? 'Unread' : 'Starred'}
+                </button>
+              ))}
+            </div>
+            <span style={{ fontSize: 11, color: '#64748b' }}>{displayedEmails.length} msg</span>
+          </div>
+
+          <div className="wm-list-scroll">
+            {loading && displayedEmails.length === 0 ? (
+              <div style={{ padding: 36, textAlign: 'center', color: '#7c759a', fontSize: 13 }}>Loading messages...</div>
+            ) : displayedEmails.length === 0 ? (
+              <div style={{ padding: 40, textAlign: 'center', color: '#7c759a', fontSize: 13 }}>
+                No emails in this view.
+              </div>
+            ) : (
+              displayedEmails.map((em) => {
+                const isSelected = selectedEmail?.id === em.id;
+                const isSentOrDraft = em.folder === 'sent' || em.folder === 'draft';
+                const displayWho = isSentOrDraft ? `To: ${em.toEmail || em.to || '(No recipient)'}` : (em.fromName || em.fromEmail || em.from);
+                const initial = (em.staffInfo?.name || (isSentOrDraft ? em.toName : em.fromName) || em.fromEmail || 'M').charAt(0).toUpperCase();
+                return (
+                  <div
+                    key={em.id}
+                    className={`wm-row ${!em.isRead ? 'unread' : ''} ${isSelected ? 'selected' : ''}`}
+                    onClick={() => handleSelectEmail(em)}
                   >
-                    <span>←</span>
-                    <span style={{ fontSize: 13, fontWeight: 600 }}>Back</span>
-                  </button>
-                  <div style={{ width: 1, height: 18, background: 'rgba(139, 92, 246, 0.2)' }} />
-                  <button
-                    onClick={(e) => toggleStar(e, selectedEmail)}
-                    style={{ background: 'none', border: 'none', fontSize: 17, cursor: 'pointer' }}
-                    title={selectedEmail.isStarred ? 'Unstar' : 'Star'}
-                  >
-                    {selectedEmail.isStarred ? '⭐' : '☆'}
-                  </button>
-                  {selectedEmail.folder === 'trash' || folder === 'trash' ? (
-                    <>
+                    <div className="wm-row-check">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(em.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => {
+                          const next = new Set(selectedIds);
+                          if (next.has(em.id)) next.delete(em.id);
+                          else next.add(em.id);
+                          setSelectedIds(next);
+                        }}
+                        style={{ cursor: 'pointer', accentColor: '#8b5cf6' }}
+                      />
                       <button
-                        onClick={(e) => restoreFromTrash(e, selectedEmail.id)}
-                        style={{ background: 'none', border: 'none', color: '#38bdf8', fontSize: 15, cursor: 'pointer' }}
-                        title="Restore to Inbox"
+                        className="wm-btn-icon"
+                        style={{ width: 22, height: 22 }}
+                        onClick={(e) => toggleStar(e, em)}
+                        title={em.isStarred ? 'Unstar' : 'Star'}
                       >
-                        ↩️
+                        <Icon.Star filled={em.isStarred} />
                       </button>
-                      <button
-                        onClick={(e) => deletePermanently(e, selectedEmail.id)}
-                        style={{ background: 'none', border: 'none', color: '#f87171', fontSize: 15, cursor: 'pointer' }}
-                        title="Delete Permanently"
-                      >
-                        🗑️
+                    </div>
+
+                    <div className={`wm-avatar ${em.staffInfo ? 'staff' : ''}`}>
+                      {isSentOrDraft ? (
+                        <img
+                          src={effectiveLogo}
+                          alt={brand.storeName}
+                          onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
+                        />
+                      ) : (
+                        initial
+                      )}
+                    </div>
+
+                    <div className="wm-row-main">
+                      <div className="wm-row-top">
+                        <div className="wm-row-sender">
+                          {!em.isRead && <span className="wm-unread-dot" />}
+                          <span>{displayWho}</span>
+                        </div>
+                        <span className="wm-row-time">{formatSmartTime(em.createdAt)}</span>
+                      </div>
+                      <div className="wm-row-subj">{em.subject || '(No Subject)'}</div>
+                      <div className="wm-row-snip">{em.snippet || em.bodyText || ''}</div>
+
+                      <div className="wm-row-badges">
+                        {em.folder === 'draft' && <span className="wm-badge draft">Draft</span>}
+                        {em.orderInfo && <span className="wm-badge order">Order #{em.orderInfo.id}</span>}
+                        {em.staffInfo && <span className="wm-badge staff">{em.staffInfo.designation || 'Staff'}</span>}
+                        {em.deliveryStatus === 'failed' && <span className="wm-badge failed">Failed</span>}
+                        {em.attachments && em.attachments.length > 0 && (
+                          <span className="wm-badge attach"><Icon.Clip /> {em.attachments.length}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="wm-row-hover-actions" onClick={(e) => e.stopPropagation()}>
+                      <button className="wm-btn-icon" style={{ width: 26, height: 26 }} onClick={(e) => toggleRead(e, em)} title={em.isRead ? 'Mark unread' : 'Mark read'}>
+                        <Icon.MailOpen />
                       </button>
-                    </>
-                  ) : (
-                    <button
-                      onClick={(e) => moveToTrash(e, selectedEmail.id)}
-                      style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: 15, cursor: 'pointer' }}
-                      title="Move to Trash"
-                    >
-                      🗑️
+                      <button className="wm-btn-icon danger" style={{ width: 26, height: 26 }} onClick={(e) => deleteEmail(e, em)} title="Delete">
+                        <Icon.Trash />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+
+        {/* PANE 3: RIGHT REALISTIC READER & REPLY VIEW */}
+        <main className="wm-reader-pane">
+          {!selectedEmail ? (
+            <div className="wm-reader-empty">
+              <div className="wm-reader-empty-icon"><Icon.Mail /></div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#cbd5e1' }}>Select an email to read</div>
+              <div style={{ fontSize: 12.5, maxWidth: 320, lineHeight: 1.6 }}>
+                Click any message on the left to inspect its full content, customer order profile, or reply with Saika AI.
+              </div>
+              <button className="wm-btn wm-btn-primary" style={{ marginTop: 8 }} onClick={() => openComposeWith()}>
+                <Icon.Pen />
+                <span>Compose New Email</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Reader Action Toolbar */}
+              <div className="wm-reader-bar">
+                <div className="wm-toolbar-left">
+                  <button className="wm-btn-icon wm-mobile-back" onClick={() => setSelectedEmail(null)} title="Back">
+                    <Icon.Back />
+                  </button>
+                  <button className="wm-btn-icon" onClick={(e) => toggleStar(e, selectedEmail)} title="Star">
+                    <Icon.Star filled={selectedEmail.isStarred} />
+                  </button>
+                  <button className="wm-btn-icon" onClick={(e) => toggleRead(e, selectedEmail)} title={selectedEmail.isRead ? 'Mark unread' : 'Mark read'}>
+                    <Icon.MailOpen />
+                  </button>
+                  {selectedEmail.folder === 'trash' ? (
+                    <button className="wm-btn-icon" onClick={() => restoreEmail(selectedEmail)} title="Restore to Inbox">
+                      <Icon.Restore />
                     </button>
+                  ) : null}
+                  <button className="wm-btn-icon danger" onClick={(e) => deleteEmail(e, selectedEmail)} title="Delete">
+                    <Icon.Trash />
+                  </button>
+                  <button className="wm-btn-icon" onClick={handlePrintEmail} title="Print / Save PDF">
+                    <Icon.Printer />
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    className="wm-btn wm-btn-ai"
+                    style={{ height: 29, padding: '0 10px', fontSize: 11.5 }}
+                    onClick={handleAiSummarize}
+                    disabled={aiSummarizing}
+                  >
+                    <Icon.Sparkles />
+                    <span>{aiSummarizing ? 'Summarizing...' : 'AI Summary'}</span>
+                  </button>
+                  <button
+                    className="wm-btn"
+                    style={{ height: 29, padding: '0 10px', fontSize: 11.5 }}
+                    onClick={() => setPaperMode((m) => (m === 'light' ? 'dark' : 'light'))}
+                    title="Switch Email Paper Theme"
+                  >
+                    {paperMode === 'light' ? <Icon.Moon /> : <Icon.Sun />}
+                    <span>{paperMode === 'light' ? 'Dark Paper' : 'Light Paper'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Reader Content Scroll */}
+              <div className="wm-reader-scroll">
+                <div className="wm-subject-row">
+                  <h1 className="wm-subject-title">{selectedEmail.subject || '(No Subject)'}</h1>
+                  {selectedEmail.folder === 'sent' && (
+                    selectedEmail.deliveryStatus === 'failed' ? (
+                      <span className="wm-badge failed" style={{ padding: '4px 10px', fontSize: 11 }}>
+                        Failed: {selectedEmail.deliveryError || 'Delivery error'}
+                      </span>
+                    ) : (
+                      <span className="wm-badge order" style={{ padding: '4px 10px', fontSize: 11 }}>
+                        Sent via {selectedEmail.deliveryVia === 'resend' ? 'Resend' : brand.mailHost}
+                      </span>
+                    )
                   )}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#94a3b8' }}>
-                  <span>{new Date(selectedEmail.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-                </div>
-              </div>
-
-              {/* Subject Title */}
-              <div style={{ padding: '16px 24px 8px 24px' }}>
-                <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: '#f3f4f6' }}>
-                  {selectedEmail.subject || '(No Subject)'}
-                </h1>
-              </div>
-
-              {/* Matched Customer Order Profile Card */}
-              {selectedEmail.orderInfo && (
-                <div style={{ margin: '0 24px 16px', padding: '14px 18px', borderRadius: 14, background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(139, 92, 246, 0.15) 100%)', border: '1px solid rgba(16, 185, 129, 0.35)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div style={{ width: 40, height: 40, borderRadius: 10, background: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, color: '#fff' }}>
-                      🛍️
-                    </div>
+                {/* Live Customer Order Profile Card */}
+                {selectedEmail.orderInfo && (
+                  <div className="wm-profile-card order">
                     <div>
-                      <div style={{ fontSize: 14, fontWeight: 800, color: '#fff' }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#ecfdf5' }}>
                         Customer Order #{selectedEmail.orderInfo.id}
                       </div>
-                      <div style={{ fontSize: 12, color: '#d1d5db' }}>
-                        Customer: <b style={{ color: '#fff' }}>{selectedEmail.orderInfo.customerName}</b> &bull; Phone: <b style={{ color: '#fff' }}>{selectedEmail.orderInfo.phone}</b> &bull; Total: <b style={{ color: '#34d399' }}>৳{selectedEmail.orderInfo.total}</b>
+                      <div style={{ fontSize: 12, color: '#a7f3d0', marginTop: 2 }}>
+                        {selectedEmail.orderInfo.customerName}
+                        {selectedEmail.orderInfo.phone ? ` · ${selectedEmail.orderInfo.phone}` : ''}
+                        {` · Latest: ৳${selectedEmail.orderInfo.total}`}
+                        {selectedEmail.orderInfo.totalOrders && selectedEmail.orderInfo.totalOrders > 1
+                          ? ` · ${selectedEmail.orderInfo.totalOrders} Orders (৳${selectedEmail.orderInfo.totalSpent || selectedEmail.orderInfo.total})`
+                          : ''}
                       </div>
                     </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: '#059669', color: '#fff' }}>
-                      {selectedEmail.orderInfo.status.toUpperCase()}
+                    <span className="wm-badge order" style={{ padding: '4px 10px', textTransform: 'uppercase' }}>
+                      {selectedEmail.orderInfo.status}
                     </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Sender & Recipient Details Row */}
-              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', padding: '10px 24px 16px 24px', borderBottom: '1px solid rgba(139, 92, 246, 0.12)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div style={{ width: 42, height: 42, borderRadius: '50%', background: '#181528', border: '1.5px solid rgba(139, 92, 246, 0.35)', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 17, fontWeight: 800, color: '#fff', flexShrink: 0 }}>
-                    {(selectedEmail.fromEmail?.includes('secrate.shop') || selectedEmail.from?.includes('secrate.shop') || folder === 'sent') ? (
-                      <img src={workspaceLogo || '/uploads/logo_secrate_emblem.png'} alt="Secrate" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    ) : (
-                      (selectedEmail.fromName || selectedEmail.from || 'U').charAt(0).toUpperCase()
-                    )}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 14.5, fontWeight: 700, color: '#f9fafb' }}>
-                      {selectedEmail.fromName || selectedEmail.from}
-                      <span style={{ fontSize: 12, fontWeight: 400, color: '#94a3b8', marginLeft: 8 }}>
-                        &lt;{selectedEmail.fromEmail || selectedEmail.from}&gt;
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: '#a78bfa' }}>
-                      to {selectedEmail.to}
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setReplyOpen(!replyOpen)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '6px 14px',
-                    borderRadius: 8,
-                    background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)',
-                    border: 'none',
-                    color: '#fff',
-                    fontSize: 12.5,
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  <span>↩</span>
-                  <span>Reply</span>
-                </button>
-              </div>
-
-              {/* Email Content Body */}
-              <div style={{ padding: '24px', flex: 1, color: '#e2e8f0', fontSize: 14.5, lineHeight: 1.7, overflowY: 'auto' }}>
-                {selectedEmail.bodyHtml ? (
-                  <div
-                    dangerouslySetInnerHTML={{ __html: selectedEmail.bodyHtml }}
-                    style={{ background: '#161426', padding: 20, borderRadius: 12, border: '1px solid rgba(139, 92, 246, 0.14)' }}
-                  />
-                ) : (
-                  <div style={{ whiteSpace: 'pre-wrap', background: '#161426', padding: 20, borderRadius: 12, border: '1px solid rgba(139, 92, 246, 0.14)' }}>
-                    {selectedEmail.bodyText || '(Empty message body)'}
                   </div>
                 )}
 
-                {/* Render Attachments in Reader View if any */}
+                {/* Live Staff HR Profile Card */}
+                {selectedEmail.staffInfo && (
+                  <div className="wm-profile-card staff">
+                    <div>
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#f0f9ff' }}>
+                        Team Member: {selectedEmail.staffInfo.name}
+                        {selectedEmail.staffInfo.employeeId ? ` (${selectedEmail.staffInfo.employeeId})` : ''}
+                      </div>
+                      <div style={{ fontSize: 12, color: '#bae6fd', marginTop: 2 }}>
+                        {selectedEmail.staffInfo.designation}
+                        {selectedEmail.staffInfo.department ? ` · ${selectedEmail.staffInfo.department}` : ''}
+                        {selectedEmail.staffInfo.phone ? ` · ${selectedEmail.staffInfo.phone}` : ''}
+                      </div>
+                    </div>
+                    <span className="wm-badge staff" style={{ padding: '4px 10px' }}>HR & Saika Linked</span>
+                  </div>
+                )}
+
+                {/* AI Summary Box */}
+                {aiSummary && (
+                  <div className="wm-ai-summary-box">
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#c4b5fd', marginBottom: 4 }}>
+                      Saika AI Summary
+                    </div>
+                    {aiSummary}
+                  </div>
+                )}
+
+                {/* Sender / Recipient Header Card */}
+                <div className="wm-meta-card">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <div className={`wm-avatar ${selectedEmail.staffInfo ? 'staff' : ''}`} style={{ width: 40, height: 40, fontSize: 15 }}>
+                      {selectedEmail.folder === 'sent' ? (
+                        <img
+                          src={effectiveLogo}
+                          alt={brand.storeName}
+                          onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
+                        />
+                      ) : (
+                        (selectedEmail.fromName || selectedEmail.fromEmail || 'U').charAt(0).toUpperCase()
+                      )}
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: '#f8fafc', wordBreak: 'break-word' }}>
+                        {selectedEmail.fromName || selectedEmail.fromEmail}
+                        <span style={{ fontWeight: 400, color: '#94a3b8', fontSize: 12, marginLeft: 6 }}>
+                          &lt;{selectedEmail.fromEmail || selectedEmail.from}&gt;
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#a78bfa', marginTop: 2 }}>
+                        To: {selectedEmail.to}
+                        {selectedEmail.cc ? ` · Cc: ${selectedEmail.cc}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: '#94a3b8', whiteSpace: 'nowrap' }}>
+                    {new Date(selectedEmail.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
+                  </div>
+                </div>
+
+                {/* REALISTIC EMAIL PAPER CANVAS (100% READABLE!) */}
+                <div className={`wm-paper ${paperMode}`}>
+                  {selectedEmail.bodyHtml ? (
+                    <div dangerouslySetInnerHTML={{ __html: selectedEmail.bodyHtml }} />
+                  ) : (
+                    <pre>{selectedEmail.bodyText || '(Empty message body)'}</pre>
+                  )}
+                </div>
+
+                {/* Attachments Grid */}
                 {selectedEmail.attachments && selectedEmail.attachments.length > 0 && (
-                  <div style={{ marginTop: 24, padding: 18, background: '#13111c', borderRadius: 12, border: '1px solid rgba(139, 92, 246, 0.22)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, fontSize: 13, fontWeight: 700, color: '#a78bfa' }}>
-                      <span>📎</span>
+                  <div style={{ background: '#141122', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 14 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: '#c4b5fd', marginBottom: 10 }}>
+                      <Icon.Clip />
                       <span>Attachments ({selectedEmail.attachments.length})</span>
                     </div>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 10 }}>
                       {selectedEmail.attachments.map((att, idx) => {
-                        const name = att.filename || att.name || `file_${idx + 1}`;
-                        const isImg = /\.(jpe?g|png|webp|gif|svg)$/i.test(name) || (att.type && att.type.startsWith('image/'));
-                        const fileUrl = att.url || (att.path && att.path.startsWith('/uploads/') ? att.path : '');
+                        const name = att.filename || att.name || `attachment_${idx + 1}`;
+                        const isImg = /\.(jpe?g|png|webp|gif|svg)$/i.test(name) || Boolean(att.type?.startsWith('image/'));
+                        const fileUrl = att.url || (att.path?.startsWith('/uploads/') ? att.path : '');
                         return (
-                          <div
-                            key={idx}
-                            style={{
-                              background: '#181528',
-                              border: '1px solid rgba(139, 92, 246, 0.2)',
-                              borderRadius: 10,
-                              padding: 10,
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 8,
-                            }}
-                          >
+                          <div key={idx} style={{ background: '#1b172e', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
                             {isImg && fileUrl && (
-                              <a href={fileUrl} target="_blank" rel="noreferrer" style={{ display: 'block', borderRadius: 6, overflow: 'hidden', height: 110, background: '#0f0d18' }}>
+                              <a href={fileUrl} target="_blank" rel="noreferrer" style={{ display: 'block', height: 105, borderRadius: 6, overflow: 'hidden', background: '#0b0914' }}>
                                 <img src={fileUrl} alt={name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                               </a>
                             )}
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                                <div style={{ fontSize: 12, fontWeight: 600, color: '#f3f4f6', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</div>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
                                 {att.size ? <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{formatFileSize(att.size)}</div> : null}
                               </div>
                               {fileUrl && (
-                                <a
-                                  href={fileUrl}
-                                  download={name}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  style={{
-                                    padding: '4px 10px',
-                                    borderRadius: 6,
-                                    background: '#241e3d',
-                                    border: '1px solid rgba(139, 92, 246, 0.35)',
-                                    color: '#c4b5fd',
-                                    fontSize: 11,
-                                    fontWeight: 600,
-                                    textDecoration: 'none',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 4
-                                  }}
-                                >
-                                  ⬇️ Download
+                                <a href={fileUrl} download={name} target="_blank" rel="noreferrer" className="wm-btn" style={{ height: 28, padding: '0 9px', fontSize: 11, textDecoration: 'none' }}>
+                                  <Icon.Download />
+                                  <span>Save</span>
                                 </a>
                               )}
                             </div>
@@ -1463,1249 +1705,322 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
                     </div>
                   </div>
                 )}
-              </div>
 
-              {/* Inline Reply Panel */}
-              {replyOpen && (
-                <div style={{ margin: '0 24px 24px', padding: 18, background: '#13111c', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: 14 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                    <span style={{ fontSize: 13, fontWeight: 700, color: '#c4b5fd' }}>
-                      Replying to {selectedEmail.from}
-                    </span>
-                    <button
-                      onClick={() => setShowReplyCc(!showReplyCc)}
-                      style={{ background: 'none', border: 'none', color: '#a78bfa', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
-                    >
-                      {showReplyCc ? 'Hide Cc' : '+ Add Cc'}
-                    </button>
-                  </div>
-
-                  {showReplyCc && (
-                    <input
-                      type="text"
-                      placeholder="cc@example.com"
-                      value={replyCc}
-                      onChange={(e) => setReplyCc(e.target.value)}
-                      style={{ width: '100%', boxSizing: 'border-box', padding: '6px 10px', borderRadius: 8, background: '#161426', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 12.5, outline: 'none', marginBottom: 10 }}
-                    />
-                  )}
-
-                  <textarea
-                    rows={4}
-                    placeholder="Type your reply here..."
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 8, background: '#161426', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 13.5, lineHeight: 1.6, outline: 'none', resize: 'vertical' }}
-                  />
-
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
-                    <button
-                      onClick={() => setReplyOpen(false)}
-                      style={{ padding: '6px 14px', borderRadius: 8, background: 'transparent', border: '1px solid rgba(255, 255, 255, 0.1)', color: '#94a3b8', fontSize: 12.5, cursor: 'pointer' }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      onClick={handleSendReply}
-                      disabled={replySending}
-                      style={{
-                        padding: '6px 20px',
-                        borderRadius: 8,
-                        background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)',
-                        border: 'none',
-                        color: '#fff',
-                        fontSize: 12.5,
-                        fontWeight: 700,
-                        cursor: replySending ? 'not-allowed' : 'pointer'
-                      }}
-                    >
-                      {replySending ? 'Sending...' : 'Send Reply'}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            /* =========================================================================
-               4. EMAIL LIST VIEW (WITH BATCH ACTIONS, TABS, EMPTY STATE, CHIPS)
-               ========================================================================= */
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-              {/* Action Toolbar */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 18px', borderBottom: '1px solid rgba(139, 92, 246, 0.14)', background: '#13111c' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                  <input
-                    type="checkbox"
-                    checked={displayedEmails.length > 0 && selectedIds.size === displayedEmails.length}
-                    onChange={toggleSelectAll}
-                    style={{ cursor: 'pointer', width: 16, height: 16, accentColor: '#8b5cf6' }}
-                    title="Select All"
-                  />
-                  <button
-                    onClick={handleRefresh}
-                    style={{ background: 'none', border: 'none', color: '#c4b5fd', cursor: 'pointer', fontSize: 14, padding: 4 }}
-                    title="Refresh"
-                  >
-                    🔄
+                {/* Quick Reply / Reply All / Forward / AI Smart Reply Dock */}
+                <div className="wm-reply-dock">
+                  <button className="wm-btn wm-btn-primary" onClick={() => openInlineReply('reply')}>
+                    <Icon.Reply />
+                    <span>Reply</span>
                   </button>
+                  <button className="wm-btn" onClick={() => openInlineReply('replyAll')}>
+                    <Icon.Reply />
+                    <span>Reply All</span>
+                  </button>
+                  <button className="wm-btn" onClick={() => openInlineReply('forward')}>
+                    <Icon.Forward />
+                    <span>Forward</span>
+                  </button>
+                  <button className="wm-btn wm-btn-ai" onClick={handleAiSmartReply} disabled={aiReplying}>
+                    <Icon.Sparkles />
+                    <span>{aiReplying ? 'Saika writing...' : 'Saika AI Smart Reply'}</span>
+                  </button>
+                </div>
 
-                  {selectedIds.size > 0 && (
-                    <>
-                      <div style={{ width: 1, height: 16, background: 'rgba(139, 92, 246, 0.2)' }} />
-                      <button
-                        onClick={handleBatchTrash}
-                        style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}
-                      >
-                        🗑️ {folder === 'trash' ? `Delete Permanently (${selectedIds.size})` : `Delete (${selectedIds.size})`}
-                      </button>
-                      {folder === 'trash' && (
-                        <button
-                          onClick={handleBatchRestore}
-                          style={{ background: 'none', border: 'none', color: '#38bdf8', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}
+                {/* Inline Reply Composer */}
+                {replyMode && (
+                  <div className="wm-inline-reply">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: '#c4b5fd' }}>
+                        {replyMode === 'forward' ? 'Forward Email' : replyMode === 'replyAll' ? 'Reply All' : 'Reply'}
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <select
+                          className="wm-input"
+                          style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+                          value={replyFrom}
+                          onChange={(e) => setReplyFrom(e.target.value)}
                         >
-                          ↩️ Restore ({selectedIds.size})
+                          {customAddresses.map((a) => (
+                            <option key={a.email} value={a.email}>{a.email}</option>
+                          ))}
+                        </select>
+                        <button className="wm-btn wm-btn-ai" style={{ height: 28, fontSize: 11.5 }} onClick={handleAiSmartReply} disabled={aiReplying}>
+                          <Icon.Sparkles />
+                          <span>{aiReplying ? 'Drafting...' : 'AI Reply'}</span>
                         </button>
-                      )}
-                      <button
-                        onClick={() => handleBatchMarkRead(true)}
-                        style={{ background: 'none', border: 'none', color: '#c4b5fd', cursor: 'pointer', fontSize: 12 }}
-                      >
-                        Mark as read
-                      </button>
-                      <button
-                        onClick={() => handleBatchMarkRead(false)}
-                        style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 12 }}
-                      >
-                        Mark as unread
-                      </button>
-                    </>
-                  )}
-                  {folder === 'trash' && selectedIds.size === 0 && displayedEmails.length > 0 && (
-                    <>
-                      <div style={{ width: 1, height: 16, background: 'rgba(139, 92, 246, 0.2)' }} />
-                      <button
-                        onClick={handleEmptyTrash}
-                        style={{ background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#f87171', borderRadius: 6, padding: '3px 9px', cursor: 'pointer', fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}
-                      >
-                        🗑️ Empty Trash
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                {/* Filter Chips */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {(['all', 'unread', 'starred', 'orders'] as const).map((chip) => (
-                    <button
-                      key={chip}
-                      onClick={() => setFilterChip(chip)}
-                      style={{
-                        padding: '3px 10px',
-                        borderRadius: 12,
-                        border: '1px solid',
-                        borderColor: filterChip === chip ? '#8b5cf6' : 'rgba(255, 255, 255, 0.08)',
-                        background: filterChip === chip ? 'rgba(139, 92, 246, 0.22)' : 'rgba(255, 255, 255, 0.03)',
-                        color: filterChip === chip ? '#c4b5fd' : '#94a3b8',
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {chip.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Category Tabs (Primary, Orders, Updates) */}
-              {folder === 'inbox' && (
-                <div style={{ display: 'flex', borderBottom: '1px solid rgba(139, 92, 246, 0.14)', background: '#0e0c18' }}>
-                  {[
-                    { id: 'primary', label: 'Primary', icon: '📥' },
-                    { id: 'orders', label: 'Customer Orders', icon: '🛍️' },
-                    { id: 'updates', label: 'Updates & Alerts', icon: '🔔' },
-                  ].map((tab) => {
-                    const active = inboxTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        onClick={() => setInboxTab(tab.id as any)}
-                        style={{
-                          flex: 1,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 8,
-                          padding: '12px 16px',
-                          background: active ? 'rgba(139, 92, 246, 0.08)' : 'transparent',
-                          border: 'none',
-                          borderBottom: active ? '2.5px solid #8b5cf6' : '2.5px solid transparent',
-                          color: active ? '#c4b5fd' : '#94a3b8',
-                          fontSize: 13,
-                          fontWeight: active ? 700 : 500,
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        <span>{tab.icon}</span>
-                        <span>{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Email List Rows */}
-              <div style={{ flex: 1, overflowY: 'auto' }}>
-                {loading && emails.length === 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '60%', color: '#a78bfa', gap: 10 }}>
-                    <div style={{ fontSize: 24, animation: 'spin 1.5s infinite linear' }}>⏳</div>
-                    <div>Synchronizing Secrate Mailbox...</div>
-                  </div>
-                ) : displayedEmails.length === 0 ? (
-                  /* Ultra-Premium Live Mailbox Empty State */
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '60px 20px', textAlign: 'center', gap: 16 }}>
-                    <div style={{ position: 'relative' }}>
-                      <div style={{ width: 72, height: 72, borderRadius: '50%', background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(124, 58, 237, 0.1))', border: '1px solid rgba(139, 92, 246, 0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, boxShadow: '0 0 25px rgba(139, 92, 246, 0.25)' }}>
-                        📬
-                      </div>
-                      <span style={{ position: 'absolute', bottom: 2, right: 2, width: 14, height: 14, borderRadius: '50%', background: '#10b981', border: '2px solid #0b0a12' }} />
-                    </div>
-
-                    <div>
-                      <div style={{ fontSize: 18, fontWeight: 800, color: '#f8fafc', marginBottom: 6 }}>
-                        Your {folder === 'inbox' ? 'Live Inbox' : folder.toUpperCase()} is Clean & Synchronized!
-                      </div>
-                      <div style={{ fontSize: 13, color: '#94a3b8', maxWidth: 460, lineHeight: 1.6 }}>
-                        Demo data removed. Active mailboxes (<span style={{ color: '#c4b5fd', fontWeight: 600 }}>@secrate.shop</span>) are listening live for customer questions, order notifications, and support tickets.
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                      <button
-                        onClick={() => {
-                          setComposeTo('');
-                          setComposeSubject('');
-                          setComposeBody('');
-                          setComposeOpen(true);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '10px 22px',
-                          borderRadius: 20,
-                          background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)',
-                          border: 'none',
-                          color: '#fff',
-                          fontSize: 13,
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          boxShadow: '0 4px 16px rgba(139, 92, 246, 0.4)'
-                        }}
-                      >
-                        <span>✉️</span>
-                        <span>Compose Live Email</span>
-                      </button>
-
-                      <button
-                        onClick={() => {
-                          setComposeTo('support@secrate.shop');
-                          setComposeSubject('Live Mailbox Verification · ' + new Date().toLocaleTimeString());
-                          setComposeBody(`Assalamu Alaikum,\n\nThis is a live test email from Secrate Business Mail Workspace to verify inbound & outbound message routing.\n\nTime: ${new Date().toLocaleString()}\nDomain: secrate.shop\nStatus: Operational 🌸`);
-                          setComposeOpen(true);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '10px 18px',
-                          borderRadius: 20,
-                          background: 'rgba(139, 92, 246, 0.12)',
-                          border: '1px solid rgba(139, 92, 246, 0.28)',
-                          color: '#c4b5fd',
-                          fontSize: 13,
-                          fontWeight: 600,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <span>🧪</span>
-                        <span>Send Test Email</span>
-                      </button>
-
-                      <button
-                        onClick={handleRefresh}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '10px 16px',
-                          borderRadius: 20,
-                          background: '#161426',
-                          border: '1px solid rgba(255, 255, 255, 0.08)',
-                          color: '#94a3b8',
-                          fontSize: 13,
-                          fontWeight: 600,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <span>🔄</span>
-                        <span>Refresh Inbox</span>
-                      </button>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <input
+                        className="wm-input"
+                        placeholder="Recipient email..."
+                        value={replyTo}
+                        onChange={(e) => setReplyTo(e.target.value)}
+                      />
+                      <input
+                        className="wm-input"
+                        placeholder="Cc (optional)"
+                        value={replyCc}
+                        onChange={(e) => setReplyCc(e.target.value)}
+                      />
                     </div>
 
-                    {/* Live Status Indicators */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 14, padding: '8px 18px', borderRadius: 999, background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(139, 92, 246, 0.15)', fontSize: 11.5, color: '#94a3b8' }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981' }} />
-                        <span>Inbound Routing: <b style={{ color: '#34d399' }}>Active</b></span>
-                      </span>
-                      <span style={{ color: 'rgba(255, 255, 255, 0.15)' }}>&bull;</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#8b5cf6' }} />
-                        <span>SMTP Delivery: <b style={{ color: '#c4b5fd' }}>Ready</b></span>
-                      </span>
-                      <span style={{ color: 'rgba(255, 255, 255, 0.15)' }}>&bull;</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#38bdf8' }} />
-                        <span>Anti-Spam Shield: <b style={{ color: '#93c5fd' }}>RFC 8058</b></span>
-                      </span>
+                    <textarea
+                      className="wm-textarea"
+                      rows={5}
+                      placeholder="Write your reply..."
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                    />
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#94a3b8', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={useSignature} onChange={(e) => setUseSignature(e.target.checked)} />
+                        Include Signature
+                      </label>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button className="wm-btn" onClick={() => setReplyMode(null)}>Cancel</button>
+                        <button className="wm-btn wm-btn-primary" onClick={handleSendReply} disabled={replySending}>
+                          <Icon.Send />
+                          <span>{replySending ? 'Sending...' : 'Send Reply'}</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
-                ) : (
-                  displayedEmails.map((em) => {
-                    const isSelected = selectedIds.has(em.id);
-                    return (
-                      <div
-                        key={em.id}
-                        onClick={() => handleOpenEmail(em)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          padding: '10px 16px',
-                          borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
-                          background: isSelected ? 'rgba(139, 92, 246, 0.16)' : em.isRead ? '#0e0c18' : '#161426',
-                          cursor: 'pointer',
-                          transition: 'background 0.12s ease',
-                          gap: 12
-                        }}
-                        onMouseEnter={(e) => {
-                          if (!isSelected) e.currentTarget.style.background = '#1e1933';
-                        }}
-                        onMouseLeave={(e) => {
-                          if (!isSelected) e.currentTarget.style.background = em.isRead ? '#0e0c18' : '#161426';
-                        }}
-                      >
-                        {/* Checkbox */}
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => toggleSelectOne(e as any, em.id)}
-                          style={{ cursor: 'pointer', width: 16, height: 16, accentColor: '#8b5cf6' }}
-                        />
-
-                        {/* Star */}
-                        <button
-                          onClick={(e) => toggleStar(e, em)}
-                          style={{ background: 'none', border: 'none', fontSize: 15, cursor: 'pointer', padding: 2 }}
-                        >
-                          {em.isStarred ? '⭐' : '☆'}
-                        </button>
-
-                        {/* Sender */}
-                        <div style={{ width: 180, fontWeight: em.isRead ? 400 : 700, color: em.isRead ? '#9ca3af' : '#f9fafb', fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {em.fromName || em.fromEmail || em.from}
-                        </div>
-
-                        {/* Order Badge if linked */}
-                        {em.orderInfo && (
-                          <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: '#059669', color: '#fff', flexShrink: 0 }}>
-                            ORDER #{em.orderInfo.id}
-                          </span>
-                        )}
-
-                        {/* Subject + Snippet */}
-                        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', fontSize: 13.5 }}>
-                          <span style={{ fontWeight: em.isRead ? 400 : 700, color: em.isRead ? '#d1d5db' : '#fff', flexShrink: 0 }}>
-                            {em.subject || '(No Subject)'}
-                          </span>
-                          <span style={{ color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            - {em.snippet || (em.bodyText ? em.bodyText.slice(0, 90) : '')}
-                          </span>
-                        </div>
-
-                        {/* Date */}
-                        <div style={{ fontSize: 12, color: em.isRead ? '#9ca3af' : '#a78bfa', fontWeight: em.isRead ? 400 : 700, width: 75, textAlign: 'right', flexShrink: 0 }}>
-                          {formatMailDate(em.createdAt || (em as any).date)}
-                        </div>
-
-                        {/* Hover Quick Delete / Restore */}
-                        {folder === 'trash' ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            <button
-                              onClick={(e) => restoreFromTrash(e, em.id)}
-                              style={{ background: 'none', border: 'none', color: '#38bdf8', cursor: 'pointer', fontSize: 13, padding: '2px 4px' }}
-                              title="Restore to Inbox"
-                            >
-                              ↩️
-                            </button>
-                            <button
-                              onClick={(e) => deletePermanently(e, em.id)}
-                              style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 13, padding: '2px 4px' }}
-                              title="Delete Permanently"
-                            >
-                              🗑️
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={(e) => moveToTrash(e, em.id)}
-                            style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 13, padding: '2px 6px' }}
-                            title="Move to Trash"
-                          >
-                            🗑️
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })
                 )}
               </div>
-            </div>
+            </>
           )}
-        </div>
+        </main>
       </div>
 
-      {/* =========================================================================
-         5. GMAIL EXACT FLOATING COMPOSE WINDOW (VIOLET OBSIDIAN LUXURY THEMED)
-         ========================================================================= */}
+      {/* ==================== 3. FLOATING REALISTIC COMPOSE WINDOW ==================== */}
       {composeOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            right: 30,
-            bottom: 0,
-            width: composeMaximized ? '75vw' : 580,
-            height: composeMinimized ? 44 : composeMaximized ? '84vh' : 520,
-            maxWidth: '94vw',
-            background: '#13111c',
-            border: '1px solid rgba(139, 92, 246, 0.35)',
-            borderRadius: composeMaximized ? '14px 14px 0 0' : '12px 12px 0 0',
-            boxShadow: '0 16px 48px rgba(0, 0, 0, 0.85)',
-            zIndex: 9999,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            transition: 'height 0.2s ease, width 0.2s ease'
-          }}
-        >
-          {/* Header Bar */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 16px', background: '#181528', borderBottom: '1px solid rgba(139, 92, 246, 0.2)', cursor: 'pointer' }}>
-            <span style={{ fontSize: 13.5, fontWeight: 700, color: '#f3f4f6' }}>New Message</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <button
-                onClick={() => setComposeMinimized(!composeMinimized)}
-                style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 14 }}
-                title={composeMinimized ? 'Restore' : 'Minimize'}
-              >
-                _
-              </button>
-              <button
-                onClick={() => setComposeMaximized(!composeMaximized)}
-                style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 12 }}
-                title={composeMaximized ? 'Exit Full Screen' : 'Full Screen'}
-              >
-                ⤢
-              </button>
-              <button
-                onClick={() => setComposeOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 14 }}
-                title="Save and close"
-              >
-                ✕
-              </button>
+        <div className={`wm-compose-win ${composeMaximized ? 'maximized' : ''}`}>
+          <div className="wm-compose-head" onClick={() => setComposeMinimized(!composeMinimized)}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Icon.Pen />
+              <span>{composeDraftId ? 'Edit Draft' : 'New Message'}</span>
+            </span>
+            <div style={{ display: 'flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>
+              <button className="wm-btn-icon" style={{ width: 26, height: 26 }} onClick={() => setComposeMinimized(!composeMinimized)} title="Minimize">_</button>
+              <button className="wm-btn-icon" style={{ width: 26, height: 26 }} onClick={() => { setComposeMinimized(false); setComposeMaximized(!composeMaximized); }} title="Expand">□</button>
+              <button className="wm-btn-icon" style={{ width: 26, height: 26 }} onClick={() => setComposeOpen(false)} title="Close">×</button>
             </div>
           </div>
 
           {!composeMinimized && (
-            <div style={{ display: 'flex', flexDirection: 'column', flex: 1, padding: '8px 16px', overflowY: 'auto' }}>
-              {/* From Selector */}
-              <div style={{ display: 'flex', alignItems: 'center', borderBottom: '1px solid rgba(139, 92, 246, 0.15)', padding: '6px 0', fontSize: 13 }}>
-                <span style={{ color: '#a78bfa', width: 50 }}>From</span>
-                <select
-                  value={composeFrom}
-                  onChange={(e) => setComposeFrom(e.target.value)}
-                  style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 13, outline: 'none' }}
+            <>
+              <div className="wm-compose-field">
+                <label>From</label>
+                <select value={composeFrom} onChange={(e) => setComposeFrom(e.target.value)}>
+                  {customAddresses.map((a) => (
+                    <option key={a.email} value={a.email}>{a.label} &lt;{a.email}&gt;</option>
+                  ))}
+                  {customAddresses.length === 0 && <option value={brand.supportEmail}>{brand.supportEmail}</option>}
+                </select>
+              </div>
+
+              <div className="wm-compose-field">
+                <label>To</label>
+                <input
+                  type="text"
+                  placeholder="recipient@example.com"
+                  value={composeTo}
+                  onChange={(e) => setComposeTo(e.target.value)}
+                />
+                <button className="wm-fmt-btn" onClick={() => setShowCc(!showCc)}>Cc</button>
+                <button className="wm-fmt-btn" onClick={() => setShowBcc(!showBcc)}>Bcc</button>
+              </div>
+
+              {showCc && (
+                <div className="wm-compose-field">
+                  <label>Cc</label>
+                  <input type="text" placeholder="cc@example.com" value={composeCc} onChange={(e) => setComposeCc(e.target.value)} />
+                </div>
+              )}
+
+              {showBcc && (
+                <div className="wm-compose-field">
+                  <label>Bcc</label>
+                  <input type="text" placeholder="bcc@example.com" value={composeBcc} onChange={(e) => setComposeBcc(e.target.value)} />
+                </div>
+              )}
+
+              <div className="wm-compose-field">
+                <label>Subject</label>
+                <input
+                  type="text"
+                  placeholder="Email subject..."
+                  value={composeSubject}
+                  onChange={(e) => setComposeSubject(e.target.value)}
+                />
+              </div>
+
+              {/* Rich Formatting + Templates + Saika AI Toolbar */}
+              <div className="wm-format-bar">
+                <button className="wm-fmt-btn" onClick={() => applyFormat('bold')} title="Bold"><b>B</b></button>
+                <button className="wm-fmt-btn" onClick={() => applyFormat('italic')} title="Italic"><i>I</i></button>
+                <button className="wm-fmt-btn" onClick={() => applyFormat('underline')} title="Underline"><u>U</u></button>
+                <button className="wm-fmt-btn" onClick={() => applyFormat('insertUnorderedList')} title="Bullet List">• List</button>
+                <button
+                  className="wm-fmt-btn"
+                  onClick={() => {
+                    const url = window.prompt('Enter URL (https://...)');
+                    if (url) applyFormat('createLink', url);
+                  }}
                 >
-                  {customAddresses.map((addr) => (
-                    <option key={addr.email} value={addr.email} style={{ background: '#13111c' }}>
-                      {addr.email} ({addr.label})
-                    </option>
+                  Link
+                </button>
+                <select
+                  className="wm-fmt-btn"
+                  style={{ background: '#171426', border: '1px solid rgba(255,255,255,0.08)' }}
+                  value=""
+                  onChange={(e) => {
+                    const tpl = QUICK_TEMPLATES.find((t) => t.id === e.target.value);
+                    if (tpl) {
+                      if (!composeSubject.trim()) setComposeSubject(tpl.subject);
+                      if (editorRef.current) editorRef.current.innerHTML = tpl.body.replace(/\n/g, '<br/>');
+                    }
+                  }}
+                >
+                  <option value="">Templates...</option>
+                  {QUICK_TEMPLATES.map((t) => (
+                    <option key={t.id} value={t.id}>{t.label}</option>
                   ))}
                 </select>
                 <button
-                  type="button"
-                  onClick={() => setManageAddressesOpen(true)}
-                  style={{ background: 'none', border: 'none', color: '#c4b5fd', fontSize: 11, cursor: 'pointer', textDecoration: 'underline' }}
+                  className="wm-btn wm-btn-ai"
+                  style={{ height: 26, padding: '0 9px', fontSize: 11.5, marginLeft: 'auto' }}
+                  onClick={() => setAiPromptOpen(!aiPromptOpen)}
                 >
-                  + Add Address
+                  <Icon.Sparkles />
+                  <span>Saika AI Write</span>
                 </button>
               </div>
 
-              {/* To (Recipients) Field */}
-              <div style={{ display: 'flex', alignItems: 'center', borderBottom: '1px solid rgba(139, 92, 246, 0.15)', padding: '6px 0', fontSize: 13 }}>
-                <span style={{ color: '#a78bfa', width: 50 }}>To</span>
-                <input
-                  type="email"
-                  placeholder="customer@example.com"
-                  value={composeTo}
-                  onChange={(e) => setComposeTo(e.target.value)}
-                  style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 13, outline: 'none' }}
-                />
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {!showCc && (
-                    <button
-                      onClick={() => setShowCc(true)}
-                      style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 11.5, cursor: 'pointer', fontWeight: 600 }}
+              {/* Saika AI Writer Drawer */}
+              {aiPromptOpen && (
+                <div style={{ padding: '10px 14px', background: 'rgba(139,92,246,0.1)', borderBottom: '1px solid rgba(139,92,246,0.28)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      className="wm-input"
+                      placeholder="Write rough idea (e.g. 'কাস্টমারকে ডেলিভারি দেরির জন্য সরি বলে মেইল লেখো')..."
+                      value={aiPrompt}
+                      onChange={(e) => setAiPrompt(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleAiWrite(); }}
+                    />
+                    <select
+                      className="wm-input"
+                      style={{ width: 125 }}
+                      value={aiTone}
+                      onChange={(e) => setAiTone(e.target.value as any)}
                     >
-                      Cc
+                      <option value="professional">Professional</option>
+                      <option value="friendly">Friendly</option>
+                      <option value="firm">Firm / HR</option>
+                      <option value="sales">Sales / VIP</option>
+                    </select>
+                    <button className="wm-btn wm-btn-primary" onClick={handleAiWrite} disabled={aiWriting}>
+                      {aiWriting ? 'Writing...' : 'Generate'}
                     </button>
-                  )}
-                  {!showBcc && (
-                    <button
-                      onClick={() => setShowBcc(true)}
-                      style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 11.5, cursor: 'pointer', fontWeight: 600 }}
-                    >
-                      Bcc
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Cc Field */}
-              {showCc && (
-                <div style={{ display: 'flex', alignItems: 'center', borderBottom: '1px solid rgba(139, 92, 246, 0.15)', padding: '6px 0', fontSize: 13 }}>
-                  <span style={{ color: '#a78bfa', width: 50 }}>Cc</span>
-                  <input
-                    type="text"
-                    placeholder="cc@example.com, accounts@secrate.shop"
-                    value={composeCc}
-                    onChange={(e) => setComposeCc(e.target.value)}
-                    style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 13, outline: 'none' }}
-                  />
-                  <button
-                    onClick={() => { setShowCc(false); setComposeCc(''); }}
-                    style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 11, cursor: 'pointer' }}
-                  >
-                    ✕
-                  </button>
+                  </div>
                 </div>
               )}
 
-              {/* Bcc Field */}
-              {showBcc && (
-                <div style={{ display: 'flex', alignItems: 'center', borderBottom: '1px solid rgba(139, 92, 246, 0.15)', padding: '6px 0', fontSize: 13 }}>
-                  <span style={{ color: '#a78bfa', width: 50 }}>Bcc</span>
-                  <input
-                    type="text"
-                    placeholder="bcc@example.com"
-                    value={composeBcc}
-                    onChange={(e) => setComposeBcc(e.target.value)}
-                    style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 13, outline: 'none' }}
-                  />
-                  <button
-                    onClick={() => { setShowBcc(false); setComposeBcc(''); }}
-                    style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 11, cursor: 'pointer' }}
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-
-              {/* Subject Field */}
-              <div style={{ display: 'flex', alignItems: 'center', borderBottom: '1px solid rgba(139, 92, 246, 0.15)', padding: '6px 0', fontSize: 13 }}>
-                <input
-                  type="text"
-                  placeholder="Subject"
-                  value={composeSubject}
-                  onChange={(e) => setComposeSubject(e.target.value)}
-                  style={{ width: '100%', background: 'transparent', border: 'none', color: '#fff', fontSize: 13, outline: 'none', fontWeight: 600 }}
-                />
-              </div>
-
-              {/* Quick Template Buttons Bar */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 0', borderBottom: '1px solid rgba(139, 92, 246, 0.12)' }}>
-                <span style={{ fontSize: 11, color: '#9ca3af' }}>Templates:</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposeSubject('Your Secrate Order Confirmation');
-                    setComposeBody(`Assalamu Alaikum,\n\nThank you for shopping with Secrate. We are processing your parcel with premium care.\n\nDelivery timeline: 24-48 hours nationwide.\n\nWarm regards,\nSecrate Team`);
-                  }}
-                  style={{ padding: '2px 8px', borderRadius: 4, background: '#1c1830', border: '1px solid rgba(139, 92, 246, 0.25)', color: '#c4b5fd', fontSize: 11, cursor: 'pointer' }}
-                >
-                  Order Confirm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposeSubject('Your Secrate Parcel Has Been Dispatched');
-                    setComposeBody(`Hello,\n\nYour order has been handed over to our express courier partner. Please keep your phone reachable so the delivery agent can contact you.\n\nThank you,\nSecrate Support`);
-                  }}
-                  style={{ padding: '2px 8px', borderRadius: 4, background: '#1c1830', border: '1px solid rgba(16, 185, 129, 0.25)', color: '#34d399', fontSize: 11, cursor: 'pointer' }}
-                >
-                  Courier Dispatch
-                </button>
-              </div>
-
-              {/* Body Text Editor */}
-              <textarea
-                placeholder="Write your email here..."
-                value={composeBody}
-                onChange={(e) => setComposeBody(e.target.value)}
-                style={{
-                  flex: 1,
-                  minHeight: 140,
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#fff',
-                  fontSize: 13.5,
-                  lineHeight: 1.6,
-                  outline: 'none',
-                  resize: 'none',
-                  padding: '8px 0'
-                }}
+              {/* ContentEditable Rich Editor */}
+              <div
+                ref={editorRef}
+                className="wm-editor-area"
+                contentEditable
+                suppressContentEditableWarning
+                data-placeholder="Write your message here..."
               />
 
-              {/* Attachments Preview Area */}
+              {/* Attached files pills */}
               {composeAttachments.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '8px 0', borderTop: '1px solid rgba(139, 92, 246, 0.15)', maxHeight: 110, overflowY: 'auto' }}>
-                  {composeAttachments.map((att) => {
-                    const isImg = att.type?.startsWith('image/') || /\.(jpe?g|png|webp|gif|svg)$/i.test(att.name);
-                    return (
-                      <div
-                        key={att.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '4px 10px',
-                          background: '#1c1830',
-                          border: '1px solid rgba(139, 92, 246, 0.3)',
-                          borderRadius: 8,
-                          fontSize: 12,
-                          color: '#e2e8f0',
-                          maxWidth: 240
-                        }}
+                <div style={{ padding: '8px 14px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexWrap: 'wrap', gap: 6, background: '#100d1c' }}>
+                  {composeAttachments.map((a) => (
+                    <span key={a.id} className="wm-badge attach" style={{ padding: '4px 8px', fontSize: 11.5 }}>
+                      <Icon.Clip />
+                      <span>{a.name} ({formatFileSize(a.size)})</span>
+                      <button
+                        style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', marginLeft: 4 }}
+                        onClick={() => setComposeAttachments((prev) => prev.filter((x) => x.id !== a.id))}
                       >
-                        {isImg ? (
-                          <img src={att.url} alt="" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }} />
-                        ) : (
-                          <span style={{ fontSize: 16 }}>📎</span>
-                        )}
-                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                          <div style={{ fontSize: 11.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{att.name}</div>
-                          <div style={{ fontSize: 10, color: '#94a3b8' }}>{formatFileSize(att.size)}</div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setComposeAttachments((prev) => prev.filter((x) => x.id !== att.id))}
-                          style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 12, padding: '0 2px' }}
-                          title="Remove attachment"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    );
-                  })}
+                        ×
+                      </button>
+                    </span>
+                  ))}
                 </div>
               )}
 
-              {attachUploading && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', fontSize: 12, color: '#c4b5fd' }}>
-                  <span>⏳</span> Uploading attachment...
+              {composeError && (
+                <div style={{ padding: '6px 14px', background: 'rgba(239,68,68,0.14)', color: '#fca5a5', fontSize: 12 }}>
+                  {composeError}
                 </div>
               )}
 
-              {composeError && <div style={{ color: '#f87171', fontSize: 12, padding: '4px 0' }}>⚠️ {composeError}</div>}
-              {composeSuccess && <div style={{ color: '#34d399', fontSize: 12, padding: '4px 0' }}>✓ {composeSuccess}</div>}
-
-              {/* Bottom Send Toolbar */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 10, borderTop: '1px solid rgba(139, 92, 246, 0.16)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button
-                    onClick={handleSendCompose}
-                    disabled={sending || attachUploading}
-                    style={{
-                      padding: '8px 24px',
-                      borderRadius: 20,
-                      background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)',
-                      border: 'none',
-                      color: '#fff',
-                      fontSize: 13.5,
-                      fontWeight: 700,
-                      cursor: (sending || attachUploading) ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      boxShadow: '0 4px 14px rgba(139, 92, 246, 0.35)'
-                    }}
-                  >
-                    {sending ? 'Sending...' : 'Send'}
+              {/* Compose Footer */}
+              <div className="wm-compose-foot">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button className="wm-btn wm-btn-primary" onClick={handleSendCompose} disabled={sending}>
+                    <Icon.Send />
+                    <span>{sending ? 'Sending...' : 'Send'}</span>
                   </button>
-
-                  {/* Attachment Hidden Inputs */}
-                  <input
-                    ref={attachFileInputRef}
-                    type="file"
-                    multiple
-                    style={{ display: 'none' }}
-                    onChange={(e) => handleFileUpload(e.target.files, false)}
-                  />
-                  <input
-                    ref={attachImageInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    style={{ display: 'none' }}
-                    onChange={(e) => handleFileUpload(e.target.files, true)}
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => attachFileInputRef.current?.click()}
-                    disabled={attachUploading}
-                    style={{
-                      background: '#1c1830',
-                      border: '1px solid rgba(139, 92, 246, 0.25)',
-                      borderRadius: 8,
-                      padding: '6px 12px',
-                      color: '#c4b5fd',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: attachUploading ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
-                    title="Attach file (PDF, Docs, Zip...)"
-                  >
-                    <span>📎</span>
-                    <span>Attach</span>
+                  <button className="wm-btn" onClick={handleSaveDraft} disabled={savingDraft}>
+                    <Icon.Draft />
+                    <span>{savingDraft ? 'Saving...' : 'Save Draft'}</span>
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => attachImageInputRef.current?.click()}
-                    disabled={attachUploading}
-                    style={{
-                      background: '#1c1830',
-                      border: '1px solid rgba(139, 92, 246, 0.25)',
-                      borderRadius: 8,
-                      padding: '6px 12px',
-                      color: '#c4b5fd',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: attachUploading ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
-                    title="Insert image / picture"
-                  >
-                    <span>🖼️</span>
-                    <span>Picture</span>
+                  <input ref={attachFileRef} type="file" multiple hidden onChange={(e) => handleAttachUpload(e.target.files, false)} />
+                  <input ref={attachImageRef} type="file" accept="image/*" multiple hidden onChange={(e) => handleAttachUpload(e.target.files, true)} />
+                  <button className="wm-btn-icon" onClick={() => attachFileRef.current?.click()} disabled={attachUploading} title="Attach File">
+                    <Icon.Clip />
+                  </button>
+                  <button className="wm-btn-icon" onClick={() => attachImageRef.current?.click()} disabled={attachUploading} title="Attach Image">
+                    <Icon.Image />
                   </button>
                 </div>
 
-                <button
-                  onClick={() => {
-                    setComposeOpen(false);
-                    setComposeTo('');
-                    setComposeSubject('');
-                    setComposeBody('');
-                    setComposeAttachments([]);
-                  }}
-                  style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 14 }}
-                  title="Discard draft"
-                >
-                  🗑️
-                </button>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#94a3b8', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={useSignature} onChange={(e) => setUseSignature(e.target.checked)} />
+                  Signature
+                </label>
               </div>
-            </div>
+            </>
           )}
         </div>
       )}
 
-      {/* =========================================================================
-         6. LOGO & BRANDING UPGRADE MODAL (NEW FEATURE)
-         ========================================================================= */}
-      {logoModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.8)', backdropFilter: 'blur(8px)', zIndex: 10001, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div style={{ width: 520, maxWidth: '100%', background: '#13111c', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: 20, padding: 24, color: '#f3f4f6', display: 'flex', flexDirection: 'column', gap: 16, boxShadow: '0 20px 60px rgba(0,0,0,0.85)' }}>
-            {/* Header */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(139, 92, 246, 0.18)', paddingBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 24 }}>🎨</span>
-                <div>
-                  <div style={{ fontSize: 17, fontWeight: 800, color: '#fff' }}>Workspace Logo & Branding</div>
-                  <div style={{ fontSize: 12, color: '#a78bfa' }}>Upload custom logo and customize workspace title</div>
-                </div>
-              </div>
-              <button
-                onClick={() => setLogoModalOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: 18, cursor: 'pointer' }}
-              >
-                ✕
-              </button>
+      {/* ==================== 4. MAILBOX MANAGER MODAL ==================== */}
+      {mailboxesModalOpen && (
+        <div className="wm-modal-backdrop" onClick={() => setMailboxesModalOpen(false)}>
+          <div className="wm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="wm-modal-head">
+              <strong style={{ fontSize: 15 }}>Manage Official Mailboxes (@{brand.domain})</strong>
+              <button className="wm-btn-icon" onClick={() => setMailboxesModalOpen(false)}>×</button>
             </div>
-
-            {/* Current Logo Preview */}
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '16px', borderRadius: 14, background: '#181528', border: '1px dashed rgba(139, 92, 246, 0.35)', gap: 10 }}>
-              <div style={{ width: 80, height: 80, borderRadius: 16, background: '#13111c', border: '2px solid rgba(139, 92, 246, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', boxShadow: '0 0 20px rgba(139, 92, 246, 0.3)' }}>
-                {tempLogoUrl ? (
-                  <img src={tempLogoUrl} alt="Workspace Logo" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                ) : (
-                  <span style={{ fontSize: 36 }}>✉️</span>
-                )}
-              </div>
-              <span style={{ fontSize: 12, color: '#c4b5fd', fontWeight: 600 }}>
-                {tempLogoUrl ? 'Custom Logo Loaded' : 'Default Workspace Badge'}
-              </span>
-            </div>
-
-            {/* Upload File Button */}
-            <div>
-              <label style={{ fontSize: 12.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 6, display: 'block' }}>
-                Upload Logo Image (PNG, JPG, WEBP, SVG)
-              </label>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleLogoFileUpload}
-                style={{ display: 'none' }}
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={logoUploading}
-                style={{
-                  width: '100%',
-                  padding: '10px',
-                  borderRadius: 10,
-                  background: 'rgba(139, 92, 246, 0.15)',
-                  border: '1px solid rgba(139, 92, 246, 0.35)',
-                  color: '#c4b5fd',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: logoUploading ? 'not-allowed' : 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8
-                }}
-              >
-                <span>📁</span>
-                <span>{logoUploading ? 'Uploading Image...' : 'Choose Logo File from Computer'}</span>
-              </button>
-            </div>
-
-            {/* Direct Image URL Input */}
-            <div>
-              <label style={{ fontSize: 12.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 6, display: 'block' }}>
-                Or Paste Image URL
-              </label>
-              <input
-                type="text"
-                placeholder="https://example.com/logo.png or /uploads/..."
-                value={tempLogoUrl}
-                onChange={(e) => setTempLogoUrl(e.target.value)}
-                style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.25)', color: '#fff', fontSize: 13, outline: 'none' }}
-              />
-            </div>
-
-            {/* Custom Workspace Title Input */}
-            <div>
-              <label style={{ fontSize: 12.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 6, display: 'block' }}>
-                Workspace Title
-              </label>
-              <input
-                type="text"
-                placeholder="Secrate Workspace"
-                value={tempTitle}
-                onChange={(e) => setTempTitle(e.target.value)}
-                style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.25)', color: '#fff', fontSize: 13, outline: 'none' }}
-              />
-            </div>
-
-            {logoSaveSuccess && (
-              <div style={{ color: '#34d399', fontSize: 13, fontWeight: 700, textAlign: 'center' }}>
-                ✓ Logo & Title updated successfully!
-              </div>
-            )}
-
-            {/* Modal Actions */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
-              <button
-                type="button"
-                onClick={handleResetBranding}
-                style={{ padding: '8px 14px', borderRadius: 8, background: 'transparent', border: '1px solid rgba(255, 255, 255, 0.1)', color: '#94a3b8', fontSize: 12, cursor: 'pointer' }}
-              >
-                Reset Default
-              </button>
-              <div style={{ display: 'flex', gap: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => setLogoModalOpen(false)}
-                  style={{ padding: '8px 16px', borderRadius: 8, background: '#181528', border: 'none', color: '#cbd5e1', fontSize: 13, cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveBranding}
-                  style={{
-                    padding: '8px 22px',
-                    borderRadius: 8,
-                    background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)',
-                    border: 'none',
-                    color: '#fff',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    boxShadow: '0 4px 14px rgba(139, 92, 246, 0.4)'
-                  }}
-                >
-                  Save & Apply
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-         7. BULK EMAIL CAMPAIGN MODAL (VIOLET OBSIDIAN LUXURY THEMED)
-         ========================================================================= */}
-      {bulkOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.8)', backdropFilter: 'blur(8px)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div style={{ width: 720, maxWidth: '100%', maxHeight: '92vh', background: '#13111c', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: 20, overflowY: 'auto', padding: 24, color: '#f3f4f6', display: 'flex', flexDirection: 'column', gap: 16, boxShadow: '0 20px 60px rgba(0,0,0,0.85)' }}>
-            {/* Header */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(139, 92, 246, 0.18)', paddingBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 24 }}>🚀</span>
-                <div>
-                  <div style={{ fontSize: 17, fontWeight: 800, color: '#fff' }}>Bulk Email Marketing & Notifications</div>
-                  <div style={{ fontSize: 12, color: '#a78bfa' }}>Send safe, throttled emails without getting banned or landing in spam</div>
-                </div>
-              </div>
-              <button
-                onClick={() => setBulkOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: 18, cursor: 'pointer' }}
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Anti-Spam Safety Shield Banner */}
-            <div style={{ background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(139, 92, 246, 0.15) 100%)', border: '1px solid rgba(139, 92, 246, 0.35)', borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span style={{ fontSize: 24 }}>🛡️</span>
-              <div style={{ fontSize: 12, color: '#d1d5db', lineHeight: 1.5 }}>
-                <b style={{ color: '#c4b5fd' }}>Gmail & Yahoo Anti-Ban Shield Active:</b> Delivery is automatically throttled with a 1.8s jitter delay. Dynamic recipient tags prevent duplicate spam hash flags. Includes RFC 8058 One-Click Unsubscribe headers.
-              </div>
-            </div>
-
-            {/* Live Campaign Status if Running */}
-            {bulkCampaignStatus && bulkCampaignStatus.status === 'running' && (
-              <div style={{ background: '#181528', border: '1px solid #8b5cf6', borderRadius: 12, padding: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#8b5cf6', animation: 'pulse 1s infinite' }} />
-                    <span style={{ fontSize: 13, fontWeight: 700, color: '#c4b5fd' }}>Campaign In Progress...</span>
-                  </div>
-                  <span style={{ fontSize: 12, color: '#94a3b8' }}>
-                    Sent: <b style={{ color: '#34d399' }}>{bulkCampaignStatus.sent}</b> / {bulkCampaignStatus.total} ({bulkCampaignStatus.failed} failed)
-                  </span>
-                </div>
-                {/* Progress Bar */}
-                <div style={{ width: '100%', height: 8, background: '#110f1c', borderRadius: 4, overflow: 'hidden', marginBottom: 8 }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      background: 'linear-gradient(90deg, #8b5cf6, #10b981)',
-                      width: `${bulkCampaignStatus.total > 0 ? (bulkCampaignStatus.sent / bulkCampaignStatus.total) * 100 : 0}%`,
-                      transition: 'width 0.3s ease'
-                    }}
-                  />
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, color: '#9ca3af' }}>
-                  <span>Currently delivering to: <b>{bulkCampaignStatus.currentEmail || '...'}</b></span>
-                  <button
-                    onClick={handleStopBulkCampaign}
-                    style={{ background: '#ef4444', border: 'none', borderRadius: 6, padding: '3px 10px', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    ⏹ Stop Campaign
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Campaign Form */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {/* Audience Selector */}
-              <div>
-                <label style={{ fontSize: 12.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 6, display: 'block' }}>
-                  Select Target Audience
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                  {[
-                    { id: 'all', label: 'All Customers', icon: '👥' },
-                    { id: 'delivered', label: 'Delivered Buyers', icon: '✅' },
-                    { id: 'pending', label: 'Pending Orders', icon: '⏳' },
-                    { id: 'manual', label: 'Custom List', icon: '📋' },
-                  ].map((seg) => (
-                    <button
-                      key={seg.id}
-                      type="button"
-                      onClick={() => setBulkSegment(seg.id as any)}
-                      style={{
-                        padding: '10px 8px',
-                        borderRadius: 10,
-                        border: '1px solid',
-                        borderColor: bulkSegment === seg.id ? '#8b5cf6' : 'rgba(255, 255, 255, 0.08)',
-                        background: bulkSegment === seg.id ? 'rgba(139, 92, 246, 0.2)' : '#181528',
-                        color: bulkSegment === seg.id ? '#c4b5fd' : '#cbd5e1',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        gap: 4
-                      }}
-                    >
-                      <span style={{ fontSize: 16 }}>{seg.icon}</span>
-                      <span>{seg.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Manual emails input if segment is manual */}
-              {bulkSegment === 'manual' && (
-                <div>
-                  <label style={{ fontSize: 12, color: '#9ca3af', marginBottom: 4, display: 'block' }}>
-                    Paste recipient emails (separated by commas or newlines):
-                  </label>
-                  <textarea
-                    rows={3}
-                    placeholder="shakil@example.com, customer2@gmail.com"
-                    value={bulkManualEmails}
-                    onChange={(e) => setBulkManualEmails(e.target.value)}
-                    style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 8, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 12.5, outline: 'none' }}
-                  />
-                </div>
-              )}
-
-              {/* Audience Count Indicator */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#34d399' }}>
-                <span>✓</span>
-                <span>Audience Ready: <b>{bulkPreviewLoading ? 'Calculating...' : `${bulkRecipientsCount} recipients will receive this campaign`}</b></span>
-              </div>
-
-              {/* Sender & CC Rows */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div>
-                  <label style={{ fontSize: 12, color: '#a78bfa', marginBottom: 4, display: 'block' }}>From Address</label>
-                  <select
-                    value={bulkFrom}
-                    onChange={(e) => setBulkFrom(e.target.value)}
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: 8, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 12.5, outline: 'none' }}
-                  >
-                    {customAddresses.map((addr) => (
-                      <option key={addr.email} value={addr.email}>
-                        {addr.email} ({addr.label})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label style={{ fontSize: 12, color: '#a78bfa', marginBottom: 4, display: 'block' }}>Sender Name</label>
-                  <input
-                    type="text"
-                    value={bulkFromName}
-                    onChange={(e) => setBulkFromName(e.target.value)}
-                    placeholder="Secrate Official"
-                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 12.5, outline: 'none' }}
-                  />
-                </div>
-              </div>
-
-              {/* CC & BCC (Optional) */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div>
-                  <label style={{ fontSize: 12, color: '#a78bfa', marginBottom: 4, display: 'block' }}>Cc (Optional notification)</label>
-                  <input
-                    type="text"
-                    value={bulkCc}
-                    onChange={(e) => setBulkCc(e.target.value)}
-                    placeholder="management@secrate.shop"
-                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 12.5, outline: 'none' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: 12, color: '#a78bfa', marginBottom: 4, display: 'block' }}>Bcc (Optional)</label>
-                  <input
-                    type="text"
-                    value={bulkBcc}
-                    onChange={(e) => setBulkBcc(e.target.value)}
-                    placeholder="archive@secrate.shop"
-                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 12.5, outline: 'none' }}
-                  />
-                </div>
-              </div>
-
-              {/* Subject with Dynamic Tag Chips */}
-              <div>
-                <label style={{ fontSize: 12, color: '#a78bfa', marginBottom: 4, display: 'block' }}>Campaign Subject</label>
+            <div className="wm-modal-body">
+              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr auto', gap: 8 }}>
                 <input
-                  type="text"
-                  placeholder="Special Exclusive Offer for You, {name}!"
-                  value={bulkSubject}
-                  onChange={(e) => setBulkSubject(e.target.value)}
-                  style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 8, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 13, outline: 'none', fontWeight: 600 }}
+                  className="wm-input"
+                  placeholder={`e.g. billing@${brand.domain}`}
+                  value={newAddrEmail}
+                  onChange={(e) => setNewAddrEmail(e.target.value)}
                 />
-              </div>
-
-              {/* Dynamic Tag Insertion Toolbar */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 11, color: '#9ca3af' }}>Insert Dynamic Tag:</span>
-                {[
-                  { tag: '{name}', label: 'Customer Name' },
-                  { tag: '{phone}', label: 'Phone' },
-                  { tag: '{order_id}', label: 'Order ID' },
-                  { tag: '{product}', label: 'Product Name' },
-                  { tag: '{date}', label: "Today's Date" },
-                ].map((t) => (
-                  <button
-                    key={t.tag}
-                    type="button"
-                    onClick={() => setBulkBody((prev) => prev + ' ' + t.tag)}
-                    style={{ padding: '3px 8px', borderRadius: 6, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.25)', color: '#c4b5fd', fontSize: 11, cursor: 'pointer' }}
-                  >
-                    + {t.label} ({t.tag})
-                  </button>
-                ))}
-              </div>
-
-              {/* Content Body Editor */}
-              <div>
-                <label style={{ fontSize: 12, color: '#a78bfa', marginBottom: 4, display: 'block' }}>Email Content (Plain text or HTML)</label>
-                <textarea
-                  rows={6}
-                  placeholder={`Assalamu Alaikum {name},\n\nWe have added new exclusive products to our Secrate collection!\n\nAs a valued customer, enjoy free express delivery on your next purchase.\n\nWarm regards,\nSecrate Team`}
-                  value={bulkBody}
-                  onChange={(e) => setBulkBody(e.target.value)}
-                  style={{ width: '100%', boxSizing: 'border-box', padding: 12, borderRadius: 8, background: '#181528', border: '1px solid rgba(139, 92, 246, 0.22)', color: '#fff', fontSize: 13, lineHeight: 1.6, outline: 'none', resize: 'vertical' }}
+                <input
+                  className="wm-input"
+                  placeholder="Label (e.g. Billing)"
+                  value={newAddrLabel}
+                  onChange={(e) => setNewAddrLabel(e.target.value)}
                 />
-              </div>
-
-              {bulkError && <div style={{ color: '#f87171', fontSize: 12.5 }}>⚠️ {bulkError}</div>}
-              {bulkSuccess && <div style={{ color: '#34d399', fontSize: 12.5 }}>✓ {bulkSuccess}</div>}
-
-              {/* Action Buttons */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
-                <button
-                  type="button"
-                  onClick={() => setBulkOpen(false)}
-                  style={{ padding: '8px 18px', borderRadius: 8, background: '#181528', border: 'none', color: '#cbd5e1', fontSize: 13, cursor: 'pointer' }}
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStartBulkCampaign}
-                  disabled={bulkSending || bulkRecipientsCount === 0}
-                  style={{
-                    padding: '8px 24px',
-                    borderRadius: 8,
-                    background: bulkSending ? '#475569' : 'linear-gradient(135deg, #8b5cf6, #6d28d9)',
-                    border: 'none',
-                    color: '#fff',
-                    fontSize: 13.5,
-                    fontWeight: 700,
-                    cursor: bulkSending ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 4px 14px rgba(139, 92, 246, 0.4)'
-                  }}
-                >
-                  {bulkSending ? 'Sending in progress...' : `Start Safe Campaign (${bulkRecipientsCount} recipients)`}
+                <button className="wm-btn wm-btn-primary" onClick={handleAddMailbox} disabled={addrBusy}>
+                  Add
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
+              {addrError && <div style={{ fontSize: 12, color: '#fca5a5' }}>{addrError}</div>}
 
-      {/* =========================================================================
-         8. MANAGE CUSTOM MAILBOXES MODAL (VIOLET OBSIDIAN LUXURY THEMED)
-         ========================================================================= */}
-      {manageAddressesOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.8)', backdropFilter: 'blur(8px)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div style={{ width: 560, maxWidth: '100%', maxHeight: '90vh', background: '#13111c', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: 20, overflowY: 'auto', padding: 24, color: '#f3f4f6', display: 'flex', flexDirection: 'column', gap: 16, boxShadow: '0 20px 60px rgba(0,0,0,0.85)' }}>
-            {/* Header */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(139, 92, 246, 0.18)', paddingBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 24 }}>⚙️</span>
-                <div>
-                  <div style={{ fontSize: 17, fontWeight: 800, color: '#fff' }}>Custom Mailboxes & Addresses</div>
-                  <div style={{ fontSize: 12, color: '#a78bfa' }}>Add unlimited mailboxes (e.g. sales@, billing@, info@, vip@secrate.shop)</div>
-                </div>
-              </div>
-              <button
-                onClick={() => setManageAddressesOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: 18, cursor: 'pointer' }}
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Add New Mailbox Form */}
-            <div style={{ background: '#181528', padding: 14, borderRadius: 12, border: '1px solid rgba(139, 92, 246, 0.22)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#f3f4f6' }}>Create New Custom Address</span>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 8 }}>
-                <div>
-                  <input
-                    type="email"
-                    placeholder="e.g. billing@secrate.shop"
-                    value={newAddressEmail}
-                    onChange={(e) => setNewAddressEmail(e.target.value)}
-                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, background: '#110f1c', border: '1px solid rgba(139, 92, 246, 0.25)', color: '#fff', fontSize: 12.5, outline: 'none' }}
-                  />
-                </div>
-                <div>
-                  <input
-                    type="text"
-                    placeholder="Label (e.g. Accounts & Billing)"
-                    value={newAddressLabel}
-                    onChange={(e) => setNewAddressLabel(e.target.value)}
-                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, background: '#110f1c', border: '1px solid rgba(139, 92, 246, 0.25)', color: '#fff', fontSize: 12.5, outline: 'none' }}
-                  />
-                </div>
-              </div>
-              {addressError && <div style={{ color: '#f87171', fontSize: 12 }}>⚠️ {addressError}</div>}
-              <button
-                onClick={handleAddCustomAddress}
-                disabled={addressLoading}
-                style={{ width: 'fit-content', padding: '7px 18px', borderRadius: 8, background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)', border: 'none', color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: addressLoading ? 'not-allowed' : 'pointer' }}
-              >
-                {addressLoading ? 'Adding...' : '+ Add Mailbox'}
-              </button>
-            </div>
-
-            {/* Active Mailboxes List */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#cbd5e1' }}>Active Mailboxes ({customAddresses.length})</span>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {customAddresses.map((addr) => (
                   <div
@@ -2714,48 +2029,29 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      padding: '10px 14px',
+                      padding: '10px 12px',
                       borderRadius: 10,
-                      background: '#181528',
-                      border: '1px solid rgba(139, 92, 246, 0.16)'
+                      background: '#18142b',
+                      border: '1px solid rgba(255,255,255,0.07)',
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#f9fafb' }}>
-                        {addr.email} {addr.isDefault && <span style={{ fontSize: 10, background: '#059669', color: '#fff', padding: '2px 6px', borderRadius: 4, marginLeft: 6 }}>DEFAULT</span>}
-                      </div>
-                      <div style={{ fontSize: 12, color: '#a78bfa' }}>{addr.label}</div>
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#f8fafc' }}>{addr.label}</div>
+                      <div style={{ fontSize: 12, color: '#a78bfa' }}>{addr.email}</div>
                     </div>
-                    <div>
+                    <div style={{ display: 'flex', gap: 6 }}>
                       <button
-                        type="button"
-                        onClick={() => handleRemoveCustomAddress(addr.email)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          padding: '5px 10px',
-                          borderRadius: 8,
-                          background: 'rgba(239, 68, 68, 0.12)',
-                          border: '1px solid rgba(239, 68, 68, 0.3)',
-                          color: '#f87171',
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease'
+                        className="wm-btn"
+                        style={{ height: 28, fontSize: 11.5 }}
+                        onClick={() => {
+                          setMailboxesModalOpen(false);
+                          openComposeWith({ from: addr.email });
                         }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.background = 'rgba(239, 68, 68, 0.25)';
-                          e.currentTarget.style.borderColor = '#ef4444';
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.background = 'rgba(239, 68, 68, 0.12)';
-                          e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.3)';
-                        }}
-                        title={`Delete ${addr.email}`}
                       >
-                        <span>🗑️</span>
-                        <span>Delete</span>
+                        Compose
+                      </button>
+                      <button className="wm-btn-icon danger" onClick={() => handleDeleteMailbox(addr.email)} title="Remove">
+                        <Icon.Trash />
                       </button>
                     </div>
                   </div>
@@ -2766,60 +2062,207 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
         </div>
       )}
 
-      {/* =========================================================================
-         9. CLOUDFLARE SETUP GUIDE MODAL (VIOLET OBSIDIAN LUXURY THEMED)
-         ========================================================================= */}
-      {guideOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.8)', backdropFilter: 'blur(8px)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div style={{ width: 620, maxWidth: '100%', maxHeight: '90vh', background: '#13111c', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: 20, overflowY: 'auto', padding: 24, color: '#f3f4f6', boxShadow: '0 20px 60px rgba(0,0,0,0.85)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, borderBottom: '1px solid rgba(139, 92, 246, 0.18)', paddingBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 24 }}>☁️</span>
-                <span style={{ fontSize: 17, fontWeight: 700, color: '#fff' }}>Cloudflare Free Custom Email Setup</span>
-              </div>
-              <button
-                onClick={() => setGuideOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 18, cursor: 'pointer' }}
-              >
-                ✕
-              </button>
+      {/* ==================== 5. BULK CAMPAIGN STUDIO MODAL ==================== */}
+      {bulkOpen && (
+        <div className="wm-modal-backdrop" onClick={() => setBulkOpen(false)}>
+          <div className="wm-modal" style={{ width: 680 }} onClick={(e) => e.stopPropagation()}>
+            <div className="wm-modal-head">
+              <strong style={{ fontSize: 15 }}>Bulk Email Campaign Studio</strong>
+              <button className="wm-btn-icon" onClick={() => setBulkOpen(false)}>×</button>
             </div>
-
-            <div style={{ fontSize: 13, lineHeight: 1.65, color: '#d1d5db', display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ background: '#181528', padding: 14, borderRadius: 10, border: '1px solid rgba(139, 92, 246, 0.22)' }}>
-                <b style={{ color: '#c4b5fd' }}>Webhook Endpoint for secrate.shop:</b>
-                <div style={{ marginTop: 6, padding: '8px 12px', background: '#0b0a12', borderRadius: 6, fontFamily: 'monospace', fontSize: 12, color: '#34d399', wordBreak: 'break-all', border: '1px solid rgba(139, 92, 246, 0.2)' }}>
-                  https://secrate.shop/api/mail/inbound
+            <div className="wm-modal-body">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label style={{ fontSize: 11.5, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Target Segment</label>
+                  <select className="wm-input" value={bulkSegment} onChange={(e) => setBulkSegment(e.target.value as any)}>
+                    <option value="all">All Customers</option>
+                    <option value="delivered">Delivered Orders Only</option>
+                    <option value="pending">Pending / Active Orders Only</option>
+                    <option value="vip">VIP Customers (2+ Orders / ৳3000+)</option>
+                    <option value="manual">Manual Email List</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 11.5, color: '#94a3b8', display: 'block', marginBottom: 4 }}>From Mailbox</label>
+                  <select className="wm-input" value={bulkFrom} onChange={(e) => setBulkFrom(e.target.value)}>
+                    {customAddresses.map((a) => (
+                      <option key={a.email} value={a.email}>{a.email}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              <div>
-                <b style={{ color: '#fff' }}>1. Cloudflare Dashboard এ যান:</b>
-                <p style={{ margin: '4px 0 0 0', color: '#9ca3af' }}>Cloudflare &gt; secrate.shop &gt; <b>Email Routing</b> এ ক্লিক করুন।</p>
+              <div style={{ padding: '8px 12px', borderRadius: 10, background: 'rgba(139,92,246,0.12)', border: '1px solid rgba(139,92,246,0.28)', fontSize: 12.5, color: '#ddd6fe' }}>
+                Matched Recipients: <b>{bulkPreviewLoading ? 'Calculating...' : `${bulkCount} unique email(s)`}</b> (via {brand.mailHost})
               </div>
 
-              <div>
-                <b style={{ color: '#fff' }}>2. Routing Rule তৈরি করুন:</b>
-                <p style={{ margin: '4px 0 0 0', color: '#9ca3af' }}>Custom Address এ <code>*@secrate.shop</code> অথবা <code>support@secrate.shop</code> সিলেক্ট করে অ্যাকশনে আপনার জিমেইল ফরোয়ার্ড অথবা ইমেইল ওয়ার্কার কনফিগার করুন।</p>
-              </div>
+              {bulkSegment === 'manual' && (
+                <textarea
+                  className="wm-textarea"
+                  rows={3}
+                  placeholder="Enter emails separated by commas or new lines..."
+                  value={bulkManualEmails}
+                  onChange={(e) => setBulkManualEmails(e.target.value)}
+                />
+              )}
 
-              <div>
-                <b style={{ color: '#fff' }}>3. আউটবাউন্ড পাঠানো:</b>
-                <p style={{ margin: '4px 0 0 0', color: '#9ca3af' }}>আমাদের ড্যাশবোর্ড সরাসরি SMTP বা Resend দিয়ে যেকোনো ডোমেইনে ১০০% ইনবক্স ডেলিভারি দেয়।</p>
-              </div>
-            </div>
+              <input
+                className="wm-input"
+                placeholder="Sender Display Name (e.g. Secrate Official)"
+                value={bulkFromName}
+                onChange={(e) => setBulkFromName(e.target.value)}
+              />
+              <input
+                className="wm-input"
+                placeholder="Campaign Subject Line..."
+                value={bulkSubject}
+                onChange={(e) => setBulkSubject(e.target.value)}
+              />
+              <textarea
+                className="wm-textarea"
+                rows={5}
+                placeholder="Write campaign message... Use {name} to personalize customer name."
+                value={bulkBody}
+                onChange={(e) => setBulkBody(e.target.value)}
+              />
 
-            <div style={{ marginTop: 20, textAlign: 'right' }}>
-              <button
-                onClick={() => setGuideOpen(false)}
-                style={{ padding: '8px 22px', borderRadius: 10, background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
-              >
-                Understood, Got it!
-              </button>
+              {bulkStatus && (
+                <div style={{ padding: 12, borderRadius: 10, background: '#18142b', border: '1px solid rgba(255,255,255,0.08)', fontSize: 12.5 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <span>Status: <b style={{ textTransform: 'uppercase', color: '#a78bfa' }}>{bulkStatus.status}</b></span>
+                    <span>Sent: <b style={{ color: '#34d399' }}>{bulkStatus.sent}</b> / {bulkStatus.total} {bulkStatus.failed > 0 ? `(Failed: ${bulkStatus.failed})` : ''}</span>
+                  </div>
+                  <div style={{ height: 7, borderRadius: 99, background: '#0b0914', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${bulkStatus.total ? Math.round(((bulkStatus.sent + bulkStatus.failed) / bulkStatus.total) * 100) : 0}%`,
+                        background: 'linear-gradient(90deg, #8b5cf6, #10b981)',
+                        transition: 'width 0.3s ease',
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {bulkError && <div style={{ fontSize: 12, color: '#fca5a5' }}>{bulkError}</div>}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                {bulkSending ? (
+                  <button className="wm-btn" style={{ color: '#fca5a5', borderColor: 'rgba(239,68,68,0.4)' }} onClick={handleStopBulk}>
+                    Stop Campaign
+                  </button>
+                ) : (
+                  <button className="wm-btn wm-btn-primary" onClick={handleStartBulk} disabled={bulkCount === 0}>
+                    <Icon.Send />
+                    <span>Launch Campaign ({bulkCount})</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* ==================== 6. CLEAN TABBED SETTINGS MODAL ==================== */}
+      {settingsOpen && (
+        <div className="wm-modal-backdrop" onClick={() => setSettingsOpen(false)}>
+          <div className="wm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="wm-modal-head">
+              <strong style={{ fontSize: 15 }}>Webmail Settings</strong>
+              <button className="wm-btn-icon" onClick={() => setSettingsOpen(false)}>×</button>
+            </div>
+            <div className="wm-tabs-bar">
+              {[
+                { id: 'signature', label: 'Signature' },
+                { id: 'branding', label: 'Branding' },
+                { id: 'server', label: 'Mail Server' },
+                { id: 'maintenance', label: 'Maintenance' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  className={`wm-tab-btn ${settingsTab === t.id ? 'active' : ''}`}
+                  onClick={() => setSettingsTab(t.id as any)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div className="wm-modal-body">
+              {settingsTab === 'signature' && (
+                <>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={signature.enabled}
+                      onChange={(e) => setSignature({ ...signature, enabled: e.target.checked })}
+                    />
+                    Auto-append signature to outgoing emails
+                  </label>
+                  <input className="wm-input" placeholder="Your Name / Team Name" value={signature.name} onChange={(e) => setSignature({ ...signature, name: e.target.value })} />
+                  <input className="wm-input" placeholder="Designation / Title" value={signature.title} onChange={(e) => setSignature({ ...signature, title: e.target.value })} />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <input className="wm-input" placeholder="Phone / Helpline" value={signature.phone} onChange={(e) => setSignature({ ...signature, phone: e.target.value })} />
+                    <input className="wm-input" placeholder="Website" value={signature.website} onChange={(e) => setSignature({ ...signature, website: e.target.value })} />
+                  </div>
+                  <input className="wm-input" placeholder="Custom footer line (optional)" value={signature.customNote} onChange={(e) => setSignature({ ...signature, customNote: e.target.value })} />
+                  <button className="wm-btn wm-btn-primary" style={{ alignSelf: 'flex-end' }} onClick={handleSaveSignature}>
+                    Save Signature
+                  </button>
+                </>
+              )}
+
+              {settingsTab === 'branding' && (
+                <>
+                  <input className="wm-input" placeholder="Workspace Title" value={tempTitle} onChange={(e) => setTempTitle(e.target.value)} />
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input className="wm-input" placeholder="Logo URL" value={tempLogo} onChange={(e) => setTempLogo(e.target.value)} />
+                    <input ref={logoFileRef} type="file" accept="image/*" hidden onChange={handleLogoUpload} />
+                    <button className="wm-btn" onClick={() => logoFileRef.current?.click()} disabled={logoUploading}>
+                      {logoUploading ? 'Uploading...' : 'Upload'}
+                    </button>
+                  </div>
+                  <button className="wm-btn wm-btn-primary" style={{ alignSelf: 'flex-end' }} onClick={handleSaveBranding}>
+                    Save Branding
+                  </button>
+                </>
+              )}
+
+              {settingsTab === 'server' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, lineHeight: 1.65 }}>
+                  <div style={{ padding: 12, borderRadius: 10, background: '#18142b', border: '1px solid rgba(16,185,129,0.28)' }}>
+                    <div style={{ fontWeight: 700, color: '#34d399', marginBottom: 4 }}>Dual-Channel Official Mail Active</div>
+                    <div><b>Outgoing Business & HR Mail:</b> {brand.mailHost} (Unlimited)</div>
+                    <div><b>Dedicated Staff & Saika AI Desk:</b> {brand.hrEmail}</div>
+                    <div><b>Login OTP Security Reserve:</b> Resend API (Strictly OTP Only)</div>
+                  </div>
+                  <div style={{ padding: 12, borderRadius: 10, background: '#18142b', border: '1px solid rgba(255,255,255,0.08)', color: '#cbd5e1' }}>
+                    <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>Recommended DNS Checklist</div>
+                    <div>• MX: <code>10 {brand.mailHost}</code></div>
+                    <div>• DKIM: <code>mail._domainkey.{brand.domain}</code> (Active)</div>
+                    <div>• DMARC: <code>v=DMARC1; p=none; rua=mailto:{brand.hrEmail}</code></div>
+                  </div>
+                </div>
+              )}
+
+              {settingsTab === 'maintenance' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+                  <div style={{ color: '#94a3b8' }}>
+                    Safely clear any sample/demo messages without affecting your real incoming or sent emails.
+                  </div>
+                  <button className="wm-btn" style={{ alignSelf: 'flex-start' }} onClick={handlePurgeDemo}>
+                    Clean Demo Emails Only
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && <div className="wm-toast">{toast}</div>}
     </div>
   );
 }
+
+export default EmailsAdmin;

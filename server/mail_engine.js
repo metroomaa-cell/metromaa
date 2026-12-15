@@ -1,3 +1,6 @@
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { getMailboxes, saveMailboxes, getMailItems, saveMailItems } from './store.js';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -42,9 +45,7 @@ export function renderBrandedEmailTemplate({
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #f1f5f9; width: 100%; margin: 0; padding: 24px 12px;">
     <tr>
       <td align="center">
-        <!-- Main Email Container -->
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 600px; width: 100%; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
-          <!-- Branded Header with Store Logo -->
           <tr>
             <td align="center" style="background: linear-gradient(135deg, #09090b 0%, #18181b 100%); padding: 26px 20px; border-bottom: 3px solid #d97706; text-align: center;">
               <a href="${cleanUrl}" target="_blank" style="text-decoration: none; display: inline-block;">
@@ -52,15 +53,11 @@ export function renderBrandedEmailTemplate({
               </a>
             </td>
           </tr>
-
-          <!-- Email Content Body -->
           <tr>
             <td style="padding: 32px 28px; line-height: 1.65; font-size: 15px; color: #334155;">
               ${contentHtml}
             </td>
           </tr>
-
-          <!-- Branded Footer with Store Emblem & Details -->
           <tr>
             <td style="background-color: #f8fafc; padding: 24px 24px; border-top: 1px solid #e2e8f0; text-align: center;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
@@ -100,14 +97,30 @@ export function renderBrandedEmailTemplate({
 </html>`;
 }
 
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { getMailboxes, saveMailboxes, getMailItems, saveMailItems } from './store.js';
-
 let activeBulkCampaign = null;
 let bulkStopRequested = false;
 
-export function recordSentMailItem({ from, fromName, to, subject, text, html, category = 'primary', cc = null, bcc = null, attachments = [] }) {
+function extractBareEmail(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/<([^>]+)>/);
+  return (m ? m[1] : s).trim().toLowerCase();
+}
+
+export function recordSentMailItem({
+  from,
+  fromName,
+  to,
+  subject,
+  text,
+  html,
+  category = 'primary',
+  cc = null,
+  bcc = null,
+  attachments = [],
+  deliveryStatus = 'sent',
+  deliveryVia = 'smtp',
+  deliveryError = '',
+}) {
   try {
     const allMails = getMailItems();
     const cleanText = String(text || '').trim() || String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -124,21 +137,24 @@ export function recordSentMailItem({ from, fromName, to, subject, text, html, ca
       fromEmail: fromAddr,
       to: toAddr,
       toName: toAddr.split('@')[0] || toAddr,
-      toEmail: toAddr,
+      toEmail: extractBareEmail(toAddr),
       cc,
       bcc,
       subject: String(subject || '(No Subject)'),
       snippet: cleanText.slice(0, 140),
       body: cleanText,
       bodyText: cleanText,
-      bodyHtml: html || `<pre>${cleanText}</pre>`,
-      html: html || `<pre>${cleanText}</pre>`,
+      bodyHtml: html || `<pre>${escapeHtml(cleanText)}</pre>`,
+      html: html || `<pre>${escapeHtml(cleanText)}</pre>`,
       text: cleanText,
       date: nowIso,
       createdAt: nowIso,
       isRead: true,
       isStarred: false,
       attachments: Array.isArray(attachments) ? attachments : [],
+      deliveryStatus,
+      deliveryVia,
+      deliveryError,
     };
     allMails.unshift(item);
     saveMailItems(allMails);
@@ -148,11 +164,43 @@ export function recordSentMailItem({ from, fromName, to, subject, text, html, ca
   }
 }
 
-export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, getOrders, uploadsDir, resolveStoreBrand, onInboundMail }) {
+export function registerMailRoutes(app, {
+  adminAuth,
+  sendEmail,
+  getCustomers,
+  getOrders,
+  getUsers,
+  getSettings,
+  getPersistentDataDirectory,
+  getGeminiApiKey,
+  uploadsDir,
+  resolveStoreBrand,
+  onInboundMail,
+}) {
+  const getBrandInfo = (req = null) => {
+    const br = typeof resolveStoreBrand === 'function' ? (resolveStoreBrand(req) || {}) : {};
+    const st = typeof getSettings === 'function' ? (getSettings(req) || {}) : {};
+    const domain = String(br.domain || 'secrate.shop').replace(/^www\./i, '').trim().toLowerCase() || 'secrate.shop';
+    const storeName = (st.storeName && st.storeName !== 'dot.' && st.storeName !== 'Dot Store')
+      ? st.storeName
+      : (br.name || domain.split('.')[0].toUpperCase());
+    return {
+      storeName,
+      domain,
+      url: br.url || `https://${domain}`,
+      mailHost: `mail.${domain}`,
+      hrEmail: `hr@${domain}`,
+      supportEmail: `support@${domain}`,
+      phone: st.phone || st.supportPhone || '',
+      whatsapp: st.whatsapp || st.whatsappPhone || '',
+      logo: st.logo || '/uploads/logo_secrate_emblem.png',
+    };
+  };
+
   // Auto-ensure dedicated hr@<domain> mailbox exists for Staff HR & Saika AI
   const ensureDedicatedHrMailbox = (req = null) => {
     try {
-      const domain = String((resolveStoreBrand ? resolveStoreBrand(req)?.domain : '') || 'secrate.shop').replace(/^www\./i, '').trim().toLowerCase();
+      const { domain } = getBrandInfo(req);
       if (!domain || !domain.includes('.')) return;
       const hrAddr = `hr@${domain}`;
       const list = getMailboxes();
@@ -163,19 +211,209 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
     } catch (_) {}
   };
   ensureDedicatedHrMailbox();
-  // Public/Secure Inbound Webhook for receiving emails into Webmail Inbox
+
+  // Signature storage (per-store persistent JSON)
+  const getSignaturePath = () => {
+    const dir = typeof getPersistentDataDirectory === 'function' ? getPersistentDataDirectory() : uploadsDir;
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    return join(dir, 'mail_signature.json');
+  };
+
+  const loadSignature = (req = null) => {
+    try {
+      const fp = getSignaturePath();
+      if (existsSync(fp)) {
+        const parsed = JSON.parse(readFileSync(fp, 'utf8'));
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (_) {}
+    const b = getBrandInfo(req);
+    return {
+      enabled: true,
+      name: `${b.storeName} Team`,
+      title: 'Official Business Support',
+      phone: b.phone || '',
+      website: b.domain,
+      customNote: '',
+    };
+  };
+
+  const saveSignature = (sig) => {
+    const fp = getSignaturePath();
+    writeFileSync(fp, JSON.stringify(sig, null, 2), 'utf8');
+    return sig;
+  };
+
+  // Helper: compute complete counts across all folders & mailboxes
+  const computeCounts = (allMails, mailboxes = []) => {
+    const mailboxCounts = {};
+    for (const mb of mailboxes) {
+      const em = String(mb.email || '').toLowerCase();
+      if (!em) continue;
+      let total = 0;
+      let unread = 0;
+      for (const m of allMails) {
+        if (m.folder === 'trash') continue;
+        const fromE = extractBareEmail(m.fromEmail || m.from);
+        const toE = extractBareEmail(m.toEmail || m.to);
+        if (fromE === em || toE === em) {
+          total++;
+          if (m.folder === 'inbox' && !m.isRead) unread++;
+        }
+      }
+      mailboxCounts[em] = { total, unread };
+    }
+    return {
+      inbox: allMails.filter((m) => m.folder === 'inbox').length,
+      unread: allMails.filter((m) => m.folder === 'inbox' && !m.isRead).length,
+      sent: allMails.filter((m) => m.folder === 'sent').length,
+      starred: allMails.filter((m) => !!m.isStarred && m.folder !== 'trash').length,
+      draft: allMails.filter((m) => m.folder === 'draft').length,
+      trash: allMails.filter((m) => m.folder === 'trash').length,
+      mailboxCounts,
+    };
+  };
+
+  // Helper: enrich emails with live Customer Order Profile & Staff HR Profile
+  const enrichEmailsWithProfiles = (emailsList) => {
+    const orders = (typeof getOrders === 'function' ? getOrders() : []) || [];
+    const users = (typeof getUsers === 'function' ? getUsers() : []) || [];
+
+    const orderByEmail = new Map();
+    for (const o of orders) {
+      const em = String(o?.customer?.email || '').trim().toLowerCase();
+      if (!em || !em.includes('@')) continue;
+      const prev = orderByEmail.get(em);
+      const oTime = new Date(o.createdAt || o.date || 0).getTime();
+      const prevTime = prev ? new Date(prev.latestAt || 0).getTime() : -1;
+      const totalAmt = Number(o.total || o.grandTotal || 0);
+      if (!prev) {
+        orderByEmail.set(em, {
+          id: o.orderNumber || o.id || '',
+          customerName: o.customer?.name || em.split('@')[0],
+          phone: o.customer?.phone || '',
+          status: o.status || 'pending',
+          total: totalAmt,
+          totalOrders: 1,
+          totalSpent: totalAmt,
+          latestAt: o.createdAt || o.date || '',
+        });
+      } else {
+        prev.totalOrders += 1;
+        prev.totalSpent += totalAmt;
+        if (oTime >= prevTime) {
+          prev.id = o.orderNumber || o.id || prev.id;
+          prev.status = o.status || prev.status;
+          prev.total = totalAmt;
+          prev.phone = o.customer?.phone || prev.phone;
+          prev.latestAt = o.createdAt || o.date || prev.latestAt;
+        }
+      }
+    }
+
+    const staffByEmail = new Map();
+    for (const u of users) {
+      const em = String(u?.email || '').trim().toLowerCase();
+      if (!em || !em.includes('@')) continue;
+      staffByEmail.set(em, {
+        name: u.name || u.username,
+        username: u.username || '',
+        employeeId: u.employeeId || '',
+        designation: u.designation || u.role || 'Staff',
+        department: u.department || '',
+        role: u.role || 'staff',
+        phone: u.phone || '',
+      });
+    }
+
+    return emailsList.map((m) => {
+      const fromE = extractBareEmail(m.fromEmail || m.from);
+      const toE = extractBareEmail(m.toEmail || m.to);
+      const lookupEmail = m.folder === 'sent' ? toE : fromE;
+      const orderInfo = orderByEmail.get(lookupEmail) || m.orderInfo || null;
+      const staffInfo = staffByEmail.get(lookupEmail) || null;
+      return {
+        ...m,
+        fromEmail: fromE,
+        toEmail: toE,
+        createdAt: m.createdAt || m.date || new Date().toISOString(),
+        date: m.date || m.createdAt || new Date().toISOString(),
+        bodyText: m.bodyText || m.text || m.body || '',
+        bodyHtml: m.bodyHtml || m.html || '',
+        orderInfo,
+        staffInfo,
+      };
+    });
+  };
+
+  // Helper: gather segmented recipients accurately for both preview and bulk-send
+  const gatherSegmentedRecipients = (segment, manualRaw) => {
+    const seg = String(segment || 'all').toLowerCase();
+    const customers = (typeof getCustomers === 'function' ? getCustomers() : []) || [];
+    const orders = (typeof getOrders === 'function' ? getOrders() : []) || [];
+
+    if (seg === 'manual') {
+      const parts = String(manualRaw || '')
+        .split(/[\n,;]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.includes('@'));
+      return Array.from(new Set(parts)).map((email) => ({ email, name: email.split('@')[0] }));
+    }
+
+    const emailMap = new Map();
+    for (const c of customers) {
+      const em = String(c?.email || '').trim().toLowerCase();
+      if (!em || !em.includes('@')) continue;
+      emailMap.set(em, {
+        email: em,
+        name: c.name || em.split('@')[0],
+        ordersCount: Number(c.ordersCount || 0),
+        totalSpent: Number(c.totalSpent || 0),
+        hasDelivered: false,
+        hasPending: false,
+      });
+    }
+    for (const o of orders) {
+      const em = String(o?.customer?.email || '').trim().toLowerCase();
+      if (!em || !em.includes('@')) continue;
+      const st = String(o.status || '').toLowerCase();
+      const entry = emailMap.get(em) || {
+        email: em,
+        name: o.customer?.name || em.split('@')[0],
+        ordersCount: 0,
+        totalSpent: 0,
+        hasDelivered: false,
+        hasPending: false,
+      };
+      entry.ordersCount = Math.max(entry.ordersCount, 1);
+      entry.totalSpent += Number(o.total || 0);
+      if (st === 'delivered' || st === 'completed') entry.hasDelivered = true;
+      if (['pending', 'processing', 'confirmed', 'on_hold', 'hold', 'shipped', 'in_transit'].includes(st)) entry.hasPending = true;
+      emailMap.set(em, entry);
+    }
+
+    const allList = Array.from(emailMap.values());
+    if (seg === 'delivered') return allList.filter((c) => c.hasDelivered);
+    if (seg === 'pending') return allList.filter((c) => c.hasPending);
+    if (seg === 'orders') return allList.filter((c) => c.ordersCount > 0);
+    if (seg === 'vip') return allList.filter((c) => c.totalSpent >= 3000 || c.ordersCount >= 2);
+    return allList;
+  };
+
+  // ==================== INBOUND WEBHOOK ====================
   app.post('/api/mail/inbound', async (req, res) => {
     try {
       const b = req.body || {};
       let from = b.from || b.sender || '';
       let fromName = b.fromName || (from.includes('<') ? from.split('<')[0].replace(/"/g, '').trim() : (from.split('@')[0] || 'Unknown'));
-      let fromEmail = b.fromEmail || (from.includes('<') ? from.match(/<([^>]+)>/)?.[1] : from);
-      let to = b.to || b.recipient || 'shakil@secrate.shop';
-      let toName = b.toName || (to.includes('<') ? to.split('<')[0].replace(/"/g, '').trim() : (to.split('@')[0] || 'Shakil'));
-      let toEmail = b.toEmail || (to.includes('<') ? to.match(/<([^>]+)>/)?.[1] : to);
+      let fromEmail = b.fromEmail || extractBareEmail(from);
+      const { supportEmail } = getBrandInfo(req);
+      let to = b.to || b.recipient || supportEmail;
+      let toName = b.toName || (to.includes('<') ? to.split('<')[0].replace(/"/g, '').trim() : (to.split('@')[0] || 'Support'));
+      let toEmail = b.toEmail || extractBareEmail(to);
       let subject = b.subject || '(No Subject)';
       let text = b.text || b.body || '';
-      let html = b.html || (text ? `<pre>${text}</pre>` : '');
+      let html = b.html || (text ? `<pre>${escapeHtml(text)}</pre>` : '');
       let attachments = Array.isArray(b.attachments) ? b.attachments : [];
 
       // Filter out foreign local user bounces (e.g. nextimee@secrate.shop MAILER-DAEMON bounces)
@@ -191,6 +429,8 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
       let category = 'primary';
       if (/order|invoice|receipt|ডেলিভারি|অর্ডার/i.test(subject) || /order|invoice/i.test(text.slice(0, 300))) {
         category = 'orders';
+      } else if (/mailer-daemon|undelivered|cron|notification|alert|report|রিপোর্ট/i.test(subject) || lowerFrom.includes('mailer-daemon')) {
+        category = 'updates';
       }
 
       const allMails = getMailItems();
@@ -218,7 +458,7 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
         createdAt: nowIso,
         isRead: false,
         isStarred: false,
-        attachments
+        attachments,
       };
 
       allMails.unshift(newMail);
@@ -238,12 +478,51 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
     }
   });
 
+  // ==================== META, MAILBOXES & SIGNATURE ====================
+  app.get('/api/mail/meta', adminAuth, (req, res) => {
+    try {
+      ensureDedicatedHrMailbox(req);
+      const brand = getBrandInfo(req);
+      const signature = loadSignature(req);
+      res.json({ ok: true, brand, signature });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/api/mail/signature', adminAuth, (req, res) => {
+    try {
+      res.json({ ok: true, signature: loadSignature(req) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/mail/signature', adminAuth, (req, res) => {
+    try {
+      const b = req.body || {};
+      const next = {
+        enabled: b.enabled !== false,
+        name: String(b.name || '').trim(),
+        title: String(b.title || '').trim(),
+        phone: String(b.phone || '').trim(),
+        website: String(b.website || '').trim(),
+        customNote: String(b.customNote || '').trim(),
+      };
+      saveSignature(next);
+      res.json({ ok: true, signature: next });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   // 1. Get custom mailboxes / addresses
   app.get('/api/mail/addresses', adminAuth, (req, res) => {
     try {
       ensureDedicatedHrMailbox(req);
       const addresses = getMailboxes();
-      res.json({ ok: true, addresses, list: addresses });
+      const brand = getBrandInfo(req);
+      res.json({ ok: true, addresses, list: addresses, brand });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
@@ -255,15 +534,14 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
       const email = String(req.body?.email || '').trim().toLowerCase();
       const label = String(req.body?.label || '').trim() || email.split('@')[0];
       if (!email || !email.includes('@')) {
-        return res.status(400).json({ ok: false, error: 'Please enter a valid email address (e.g. info@secrate.shop)' });
+        return res.status(400).json({ ok: false, error: 'Please enter a valid email address' });
       }
-
       const list = getMailboxes();
-      const existingIdx = list.findIndex((a) => a.email.toLowerCase() === email);
+      const existingIdx = list.findIndex((a) => String(a.email || '').toLowerCase() === email);
       if (existingIdx >= 0) {
         list[existingIdx].label = label;
       } else {
-        list.push({ email, label, isDefault: list.length === 0 });
+        list.push({ email, label, isDefault: list.length === 0, addedAt: new Date().toISOString() });
       }
       saveMailboxes(list);
       res.json({ ok: true, list, addresses: list });
@@ -277,7 +555,7 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
     try {
       const target = decodeURIComponent(req.params.email || '').trim().toLowerCase();
       let list = getMailboxes();
-      list = list.filter((a) => a.email.toLowerCase() !== target);
+      list = list.filter((a) => String(a.email || '').toLowerCase() !== target);
       if (list.length > 0 && !list.some((a) => a.isDefault)) {
         list[0].isDefault = true;
       }
@@ -288,42 +566,219 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
     }
   });
 
-  // 4. List emails by folder & search query
+  // ==================== 4. LIST EMAILS (FIXED STARRED, DRAFTS, MAILBOX FILTER & PROFILES) ====================
   app.get('/api/mail/list', adminAuth, (req, res) => {
     try {
+      ensureDedicatedHrMailbox(req);
       const rawFolder = String(req.query.folder || 'inbox').toLowerCase();
       const folder = rawFolder === 'drafts' ? 'draft' : rawFolder;
+      const mailbox = String(req.query.mailbox || '').trim().toLowerCase();
       const q = String(req.query.q || '').trim().toLowerCase();
       const allMails = getMailItems();
+      const mailboxes = getMailboxes();
+      const counts = computeCounts(allMails, mailboxes);
 
-      const counts = {
-        inbox: allMails.filter((m) => m.folder === 'inbox').length,
-        unread: allMails.filter((m) => m.folder === 'inbox' && !m.isRead).length,
-        sent: allMails.filter((m) => m.folder === 'sent').length,
-        trash: allMails.filter((m) => m.folder === 'trash').length,
-        draft: allMails.filter((m) => m.folder === 'draft').length,
-      };
+      let filtered;
+      if (folder === 'starred') {
+        filtered = allMails.filter((m) => !!m.isStarred && m.folder !== 'trash');
+      } else if (folder === 'all') {
+        filtered = allMails.filter((m) => m.folder !== 'trash');
+      } else {
+        filtered = allMails.filter((m) => m.folder === folder);
+      }
 
-      let filtered = allMails.filter((m) => m.folder === folder);
+      if (mailbox) {
+        filtered = filtered.filter((m) => {
+          const fromE = extractBareEmail(m.fromEmail || m.from);
+          const toE = extractBareEmail(m.toEmail || m.to);
+          return fromE === mailbox || toE === mailbox;
+        });
+      }
+
       if (q) {
         filtered = filtered.filter((m) =>
           (m.subject && m.subject.toLowerCase().includes(q)) ||
           (m.from && m.from.toLowerCase().includes(q)) ||
           (m.fromName && m.fromName.toLowerCase().includes(q)) ||
+          (m.fromEmail && m.fromEmail.toLowerCase().includes(q)) ||
           (m.to && m.to.toLowerCase().includes(q)) ||
+          (m.toEmail && m.toEmail.toLowerCase().includes(q)) ||
           (m.snippet && m.snippet.toLowerCase().includes(q)) ||
           (m.body && m.body.toLowerCase().includes(q))
         );
       }
+
       filtered.sort((a, b) => new Date(b.date || b.createdAt || 0).getTime() - new Date(a.date || a.createdAt || 0).getTime());
-      const normalized = filtered.map((m) => ({
-        ...m,
-        createdAt: m.createdAt || m.date || new Date().toISOString(),
-        date: m.date || m.createdAt || new Date().toISOString(),
-        bodyText: m.bodyText || m.text || m.body || '',
-        bodyHtml: m.bodyHtml || m.html || '',
-      }));
-      res.json({ ok: true, emails: normalized, counts });
+      const enriched = enrichEmailsWithProfiles(filtered);
+      res.json({ ok: true, emails: enriched, counts });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // ==================== 4B. REAL DRAFTS SAVE / UPDATE ====================
+  app.post('/api/mail/draft', adminAuth, (req, res) => {
+    try {
+      const b = req.body || {};
+      const brand = getBrandInfo(req);
+      const from = String(b.from || '').trim() || brand.supportEmail;
+      const fromName = String(b.fromName || `${brand.storeName} Support`).trim();
+      const to = String(b.to || '').trim();
+      const cc = b.cc ? String(b.cc).trim() : null;
+      const bcc = b.bcc ? String(b.bcc).trim() : null;
+      const subject = String(b.subject || '').trim() || '(No Subject)';
+      const html = String(b.html || '');
+      const text = String(b.text || html.replace(/<[^>]+>/g, ' ')).trim();
+      const attachments = Array.isArray(b.attachments) ? b.attachments : [];
+      const draftId = String(b.id || '').trim();
+
+      const allMails = getMailItems();
+      const nowIso = new Date().toISOString();
+      let existing = draftId ? allMails.find((m) => m.id === draftId && m.folder === 'draft') : null;
+
+      if (existing) {
+        existing.from = `"${fromName}" <${from}>`;
+        existing.fromName = fromName;
+        existing.fromEmail = extractBareEmail(from);
+        existing.to = to;
+        existing.toName = to ? to.split('@')[0] : '(No recipient)';
+        existing.toEmail = extractBareEmail(to);
+        existing.cc = cc;
+        existing.bcc = bcc;
+        existing.subject = subject;
+        existing.snippet = text.slice(0, 140);
+        existing.body = text;
+        existing.bodyText = text;
+        existing.bodyHtml = html;
+        existing.html = html;
+        existing.text = text;
+        existing.attachments = attachments;
+        existing.date = nowIso;
+        existing.createdAt = nowIso;
+      } else {
+        existing = {
+          id: 'draft_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          folder: 'draft',
+          category: 'primary',
+          from: `"${fromName}" <${from}>`,
+          fromName,
+          fromEmail: extractBareEmail(from),
+          to,
+          toName: to ? to.split('@')[0] : '(No recipient)',
+          toEmail: extractBareEmail(to),
+          cc,
+          bcc,
+          subject,
+          snippet: text.slice(0, 140),
+          body: text,
+          bodyText: text,
+          bodyHtml: html,
+          html,
+          text,
+          date: nowIso,
+          createdAt: nowIso,
+          isRead: true,
+          isStarred: false,
+          attachments,
+        };
+        allMails.unshift(existing);
+      }
+
+      saveMailItems(allMails);
+      res.json({ ok: true, draft: existing, counts: computeCounts(allMails, getMailboxes()) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // ==================== 4C. SAIKA AI EMAIL ASSISTANT (WRITE / POLISH / SMART REPLY / SUMMARIZE) ====================
+  app.post('/api/mail/ai-assist', adminAuth, async (req, res) => {
+    try {
+      const b = req.body || {};
+      const mode = String(b.mode || 'write').toLowerCase(); // write | polish | smart_reply | summarize
+      const tone = String(b.tone || 'professional').toLowerCase();
+      const inputText = String(b.prompt || b.text || '').trim();
+      const originalEmail = b.email || null;
+      const brand = getBrandInfo(req);
+
+      const apiKey = typeof getGeminiApiKey === 'function' ? String(getGeminiApiKey() || '').trim() : '';
+
+      let systemInstruction = '';
+      if (mode === 'smart_reply' && originalEmail) {
+        systemInstruction = `You are Saika AI, the executive email assistant for "${brand.storeName}" (${brand.domain}).
+Write a polite, crisp, realistic reply to this incoming email. Match the sender's language (Bengali or English; default polite Bengali if unclear).
+Incoming From: ${originalEmail.fromName || originalEmail.fromEmail || 'Sender'}
+Subject: ${originalEmail.subject || ''}
+Body: "${String(originalEmail.bodyText || '').slice(0, 900)}"
+${originalEmail.orderInfo ? `Customer Order Context: Order #${originalEmail.orderInfo.id}, Status: ${originalEmail.orderInfo.status}, Total: ৳${originalEmail.orderInfo.total}` : ''}
+${originalEmail.staffInfo ? `Staff Context: ${originalEmail.staffInfo.name} (${originalEmail.staffInfo.designation}, ID: ${originalEmail.staffInfo.employeeId})` : ''}
+User hint: "${inputText || 'Polite helpful acknowledgement & next step'}"
+Tone: ${tone}.
+Return ONLY valid JSON: { "subject": "Re: ...", "body": "plain text reply with clean line breaks" }`;
+      } else if (mode === 'summarize' && originalEmail) {
+        systemInstruction = `Summarize this email in 2 short bullet points in natural Bengali for the Store Owner of ${brand.storeName}.
+From: ${originalEmail.fromName || originalEmail.fromEmail}
+Subject: ${originalEmail.subject || ''}
+Body: "${String(originalEmail.bodyText || '').slice(0, 1500)}"
+Return ONLY valid JSON: { "summary": "2 crisp Bengali bullet lines" }`;
+      } else {
+        systemInstruction = `You are Saika AI, the executive email writer for "${brand.storeName}" (${brand.domain}).
+Turn the user's brief idea or rough draft into a polished, realistic, executive-grade email.
+Match the user's language (if they write in Bengali or Banglish, write clean natural Bengali; if English, write crisp English).
+User's idea/draft: "${inputText}"
+Desired tone: ${tone}.
+Return ONLY valid JSON: { "subject": "crisp professional subject line", "body": "clean formatted email body with proper greeting and closing (do not include signature block)" }`;
+      }
+
+      if (apiKey) {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 9000);
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: systemInstruction }] }],
+              generationConfig: { temperature: 0.4, maxOutputTokens: 520, responseMimeType: 'application/json' },
+            }),
+          });
+          clearTimeout(t);
+          if (r.ok) {
+            const j = await r.json();
+            const raw = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+            if (raw) {
+              const parsed = JSON.parse(raw.replace(/^```json\s*|\s*```$/g, '').trim());
+              return res.json({ ok: true, ai: true, ...parsed });
+            }
+          }
+        } catch (_) {}
+      }
+
+      // Intelligent fallback if Gemini key missing or slow
+      if (mode === 'summarize') {
+        const snip = String(originalEmail?.bodyText || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+        return res.json({
+          ok: true,
+          ai: false,
+          summary: `• প্রেরক: ${originalEmail?.fromName || originalEmail?.fromEmail || 'Unknown'}\n• মূল কথা: ${snip || '(খালি মেসেজ)'}`,
+        });
+      }
+      if (mode === 'smart_reply') {
+        const who = originalEmail?.fromName || 'স্যার/ম্যাম';
+        return res.json({
+          ok: true,
+          ai: false,
+          subject: /^re:/i.test(originalEmail?.subject || '') ? originalEmail.subject : `Re: ${originalEmail?.subject || ''}`,
+          body: `আসসালামু আলাইকুম ${who},\n\nআপনার ইমেইলটি পেয়েছি। বিষয়টি গুরুত্বসহকারে দেখা হচ্ছে এবং খুব দ্রুত আপনাকে আপডেট জানানো হবে।\n\nধন্যবাদান্তে,\n${brand.storeName} টিম`,
+        });
+      }
+      return res.json({
+        ok: true,
+        ai: false,
+        subject: b.subject || `${brand.storeName} — অফিশিয়াল আপডেট`,
+        body: `আসসালামু আলাইকুম,\n\n${inputText || 'আপনার সাথে যোগাযোগ করার জন্য ধন্যবাদ।'}\n\nযেকোনো প্রয়োজনে আমাদের সাথে যোগাযোগ করুন।\n\nশুভেচ্ছান্তে,\n${brand.storeName} টিম`,
+      });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
@@ -334,74 +789,40 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
     res.json({ ok: true, campaign: activeBulkCampaign });
   });
 
-  // 6. Recipients preview for bulk campaign
+  // 6. Recipients preview for bulk campaign (FIXED segment matching!)
   app.get('/api/mail/recipients-preview', adminAuth, (req, res) => {
     try {
-      const segment = String(req.query.segment || 'all').toLowerCase();
-      const manual = String(req.query.manual || '');
-      const customers = (typeof getCustomers === 'function' ? getCustomers() : []) || [];
-      const orders = (typeof getOrders === 'function' ? getOrders() : []) || [];
-
-      let list = [];
-      if (segment === 'manual') {
-        const parts = manual.split(/[\n,;]+/).map((s) => s.trim().toLowerCase()).filter((s) => s.includes('@'));
-        list = Array.from(new Set(parts)).map((email) => ({ email, name: email.split('@')[0] }));
-      } else {
-        const emailMap = new Map();
-        customers.forEach((c) => {
-          const em = String(c.email || '').trim().toLowerCase();
-          if (em && em.includes('@')) {
-            emailMap.set(em, { email: em, name: c.name || em.split('@')[0], ordersCount: c.ordersCount || 0, totalSpent: c.totalSpent || 0 });
-          }
-        });
-        orders.forEach((o) => {
-          const em = String(o.customer?.email || '').trim().toLowerCase();
-          if (em && em.includes('@') && !emailMap.has(em)) {
-            emailMap.set(em, { email: em, name: o.customer?.name || em.split('@')[0], ordersCount: 1, totalSpent: o.total || 0 });
-          }
-        });
-
-        const allCust = Array.from(emailMap.values());
-        if (segment === 'orders') {
-          list = allCust.filter((c) => c.ordersCount > 0);
-        } else if (segment === 'vip') {
-          list = allCust.filter((c) => c.totalSpent >= 5000 || c.ordersCount >= 2);
-        } else if (segment === 'cart') {
-          list = allCust.slice(0, 50);
-        } else {
-          list = allCust;
-        }
-      }
-
+      const list = gatherSegmentedRecipients(req.query.segment, req.query.manual);
       res.json({ ok: true, count: list.length, preview: list.slice(0, 10) });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message, count: 0 });
     }
   });
 
-  // 7. Purge demo / sample emails
+  // 7. Purge demo / sample emails (FIXED: never wipes real emails!)
   app.post('/api/mail/purge-demo', adminAuth, (_req, res) => {
     try {
-      let allMails = getMailItems();
-      allMails = allMails.filter((m) => !String(m.id || '').includes('demo'));
-      saveMailItems(allMails);
-      res.json({ ok: true });
+      const allMails = getMailItems();
+      const filtered = allMails.filter((m) => !String(m.id || '').includes('demo'));
+      const removed = allMails.length - filtered.length;
+      saveMailItems(filtered);
+      res.json({ ok: true, removed, counts: computeCounts(filtered, getMailboxes()) });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
   });
 
-  // 8. Upload email attachment
+  // 8. Upload email attachment (FIXED: reads filename OR name!)
   app.post('/api/mail/upload-attachment', adminAuth, (req, res) => {
     try {
       const dataUrl = String(req.body?.dataUrl || '');
-      const originalName = String(req.body?.name || 'attachment.bin');
+      const originalName = String(req.body?.filename || req.body?.name || 'attachment.bin').trim();
       if (!dataUrl) return res.status(400).json({ ok: false, error: 'No data provided' });
 
       const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
       if (!match) return res.status(400).json({ ok: false, error: 'Invalid base64 data' });
 
-      const type = match[1];
+      const type = req.body?.mimeType || match[1];
       const buf = Buffer.from(match[2], 'base64');
       const safeFilename = `attach_${Date.now()}_${originalName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
       const savePath = join(uploadsDir, safeFilename);
@@ -416,6 +837,7 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
         filename: originalName,
         size: buf.length,
         type,
+        mimeType: type,
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
@@ -437,7 +859,7 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
         });
       }
       saveMailItems(allMails);
-      res.json({ ok: true });
+      res.json({ ok: true, counts: computeCounts(allMails, getMailboxes()) });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
@@ -449,25 +871,27 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
       let allMails = getMailItems();
       allMails = allMails.filter((m) => m.folder !== 'trash');
       saveMailItems(allMails);
-      res.json({ ok: true });
+      res.json({ ok: true, counts: computeCounts(allMails, getMailboxes()) });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
   });
 
-  // 11. Send single email
+  // 11. Send single email (FIXED delivery tracking, draft promotion & multi-store sender)
   app.post('/api/mail/send', adminAuth, async (req, res) => {
     try {
       const b = req.body || {};
+      const brand = getBrandInfo(req);
       const to = String(b.to || '').trim();
       const subject = String(b.subject || '').trim();
-      const html = b.html || b.text || '';
-      const text = b.text || html.replace(/<[^>]+>/g, '');
-      const from = String(b.from || '').trim() || 'support@secrate.shop';
-      const fromName = String(b.fromName || 'Secrate Support').trim();
+      const html = b.html || (b.text ? `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14.5px;line-height:1.65;">${escapeHtml(b.text).replace(/\n/g, '<br/>')}</div>` : '');
+      const text = String(b.text || html.replace(/<[^>]+>/g, ' ')).trim();
+      const from = String(b.from || '').trim() || brand.supportEmail;
+      const fromName = String(b.fromName || `${brand.storeName} Support`).trim();
       const cc = b.cc ? String(b.cc).trim() : null;
       const bcc = b.bcc ? String(b.bcc).trim() : null;
       const attachments = Array.isArray(b.attachments) ? b.attachments : [];
+      const draftId = String(b.draftId || '').trim();
 
       if (!to || !to.includes('@')) {
         return res.status(400).json({ ok: false, error: 'Valid recipient email required' });
@@ -476,101 +900,107 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
         return res.status(400).json({ ok: false, error: 'Subject cannot be empty' });
       }
 
-      // Deliver through integrated email provider
-      let deliveryRes = { ok: true };
+      let deliveryRes = { ok: true, via: 'smtp' };
       if (typeof sendEmail === 'function') {
-        deliveryRes = await sendEmail(to, subject, html, { from, fromName, cc, bcc, attachments, req });
+        deliveryRes = await sendEmail(to, subject, html, {
+          from,
+          replyTo: from,
+          fromName,
+          text,
+          cc,
+          bcc,
+          attachments,
+          req,
+          forceSmtp: true,
+        });
       }
 
-      // Store in sent folder
-      const allMails = getMailItems();
+      // Remove draft if sent from a draft
+      let allMails = getMailItems();
+      if (draftId) {
+        allMails = allMails.filter((m) => m.id !== draftId);
+      }
+
+      const nowIso = new Date().toISOString();
       const newMail = {
         id: 'mail_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
         folder: 'sent',
         category: 'primary',
         from: `"${fromName}" <${from}>`,
         fromName,
-        fromEmail: from,
+        fromEmail: extractBareEmail(from),
         to,
         toName: to.split('@')[0],
-        toEmail: to,
+        toEmail: extractBareEmail(to),
         cc,
         bcc,
         subject,
-        snippet: text.slice(0, 120),
+        snippet: text.slice(0, 140),
         body: text,
+        bodyText: text,
+        bodyHtml: html,
         html,
         text,
-        date: new Date().toISOString(),
+        date: nowIso,
+        createdAt: nowIso,
         isRead: true,
         isStarred: false,
         attachments,
+        deliveryStatus: deliveryRes?.ok ? 'sent' : 'failed',
+        deliveryVia: deliveryRes?.via || 'smtp',
+        deliveryError: deliveryRes?.ok ? '' : String(deliveryRes?.error || 'Delivery failed'),
       };
 
       allMails.unshift(newMail);
       saveMailItems(allMails);
 
-      res.json({ ok: true, id: newMail.id, delivery: deliveryRes });
+      res.json({
+        ok: true,
+        id: newMail.id,
+        email: newMail,
+        delivery: deliveryRes,
+        counts: computeCounts(allMails, getMailboxes()),
+      });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
   });
 
-  // 12. Bulk send campaign
+  // 12. Bulk send campaign (FIXED segment filter + status: 'running' polling sync!)
   app.post('/api/mail/bulk-send', adminAuth, async (req, res) => {
     try {
       const b = req.body || {};
+      const brand = getBrandInfo(req);
       const segment = String(b.segment || 'all').toLowerCase();
       const manualEmails = String(b.manualEmails || '');
       const subject = String(b.subject || '').trim();
       const htmlTpl = b.html || b.text || '';
       const textTpl = b.text || htmlTpl.replace(/<[^>]+>/g, '');
-      const from = String(b.from || '').trim() || 'support@secrate.shop';
-      const fromName = String(b.fromName || 'Secrate Official').trim();
+      const from = String(b.from || '').trim() || brand.supportEmail;
+      const fromName = String(b.fromName || `${brand.storeName} Official`).trim();
 
       if (!subject) return res.status(400).json({ ok: false, error: 'Subject is required' });
 
-      // Gather recipient targets
-      const customers = (typeof getCustomers === 'function' ? getCustomers() : []) || [];
-      const orders = (typeof getOrders === 'function' ? getOrders() : []) || [];
-      const emailMap = new Map();
-
-      if (segment === 'manual') {
-        manualEmails.split(/[\n,;]+/).map((s) => s.trim().toLowerCase()).filter((s) => s.includes('@')).forEach((em) => {
-          emailMap.set(em, { email: em, name: em.split('@')[0] });
-        });
-      } else {
-        customers.forEach((c) => {
-          const em = String(c.email || '').trim().toLowerCase();
-          if (em && em.includes('@')) emailMap.set(em, { email: em, name: c.name || em.split('@')[0], ordersCount: c.ordersCount || 0, totalSpent: c.totalSpent || 0 });
-        });
-        orders.forEach((o) => {
-          const em = String(o.customer?.email || '').trim().toLowerCase();
-          if (em && em.includes('@') && !emailMap.has(em)) emailMap.set(em, { email: em, name: o.customer?.name || em.split('@')[0], ordersCount: 1, totalSpent: o.total || 0 });
-        });
-      }
-
-      const recipients = Array.from(emailMap.values());
-      if (recipients.length === 0) return res.status(400).json({ ok: false, error: 'No recipients found' });
+      const recipients = gatherSegmentedRecipients(segment, manualEmails);
+      if (recipients.length === 0) return res.status(400).json({ ok: false, error: 'No recipients found for this segment' });
 
       bulkStopRequested = false;
       activeBulkCampaign = {
         id: 'camp_' + Date.now(),
         subject,
+        segment,
         from,
         fromName,
         total: recipients.length,
         sent: 0,
         failed: 0,
-        status: 'sending',
+        status: 'running',
         startedAt: new Date().toISOString(),
       };
 
-      res.json({ ok: true, count: recipients.length, campaignId: activeBulkCampaign.id });
+      res.json({ ok: true, count: recipients.length, campaignId: activeBulkCampaign.id, campaign: activeBulkCampaign });
 
-      // Process in background asynchronously
       (async () => {
-        const allMails = getMailItems();
         for (let i = 0; i < recipients.length; i++) {
           if (bulkStopRequested) {
             if (activeBulkCampaign) activeBulkCampaign.status = 'stopped';
@@ -582,37 +1012,53 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
 
           try {
             if (typeof sendEmail === 'function') {
-              await sendEmail(rc.email, subject, personalizedHtml, { from, fromName });
+              const r = await sendEmail(rc.email, subject, personalizedHtml, {
+                from,
+                replyTo: from,
+                fromName,
+                text: personalizedText,
+                forceSmtp: true,
+              });
+              if (r?.ok) {
+                if (activeBulkCampaign) activeBulkCampaign.sent++;
+              } else {
+                if (activeBulkCampaign) activeBulkCampaign.failed++;
+              }
+            } else if (activeBulkCampaign) {
+              activeBulkCampaign.sent++;
             }
-            if (activeBulkCampaign) activeBulkCampaign.sent++;
           } catch (_) {
             if (activeBulkCampaign) activeBulkCampaign.failed++;
           }
 
-          // Anti-spam safe pacing delay (400ms between sends)
           await new Promise((r) => setTimeout(r, 400));
         }
 
-        // Record a batch sent entry in sent mail folder
+        const allMails = getMailItems();
         allMails.unshift({
           id: 'mail_bulk_' + Date.now(),
           folder: 'sent',
           category: 'updates',
           from: `"${fromName}" <${from}>`,
           fromName,
-          fromEmail: from,
-          to: `Bulk Campaign (${recipients.length} recipients)`,
+          fromEmail: extractBareEmail(from),
+          to: `Bulk Campaign (${recipients.length} recipients · ${segment})`,
           toName: 'Bulk Recipients',
           toEmail: `${recipients.length} recipients`,
           subject,
-          snippet: `[Bulk Campaign] ${textTpl.slice(0, 100)}`,
+          snippet: `[Bulk Campaign · ${segment}] ${textTpl.slice(0, 100)}`,
           body: textTpl,
+          bodyText: textTpl,
+          bodyHtml: htmlTpl,
           html: htmlTpl,
           text: textTpl,
           date: new Date().toISOString(),
+          createdAt: new Date().toISOString(),
           isRead: true,
           isStarred: false,
           attachments: [],
+          deliveryStatus: 'sent',
+          deliveryVia: 'smtp',
         });
         saveMailItems(allMails);
 
@@ -641,7 +1087,8 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
       if (!item) return res.status(404).json({ ok: false, error: 'Email not found' });
       item.isRead = true;
       saveMailItems(allMails);
-      res.json({ ok: true, email: item });
+      const [enriched] = enrichEmailsWithProfiles([item]);
+      res.json({ ok: true, email: enriched });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
@@ -658,7 +1105,7 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
       if (req.body.folder !== undefined) item.folder = req.body.folder;
       if (req.body.category !== undefined) item.category = req.body.category;
       saveMailItems(allMails);
-      res.json({ ok: true, email: item });
+      res.json({ ok: true, email: item, counts: computeCounts(allMails, getMailboxes()) });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
@@ -671,15 +1118,15 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
       const permanent = req.query.permanent === 'true';
       let allMails = getMailItems();
       const item = allMails.find((m) => m.id === id);
-      if (!item) return res.json({ ok: true });
+      if (!item) return res.json({ ok: true, counts: computeCounts(allMails, getMailboxes()) });
 
-      if (permanent || item.folder === 'trash') {
+      if (permanent || item.folder === 'trash' || item.folder === 'draft') {
         allMails = allMails.filter((m) => m.id !== id);
       } else {
         item.folder = 'trash';
       }
       saveMailItems(allMails);
-      res.json({ ok: true });
+      res.json({ ok: true, counts: computeCounts(allMails, getMailboxes()) });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }

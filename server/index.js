@@ -5247,6 +5247,10 @@ registerMailRoutes(app, {
   sendEmail,
   getCustomers,
   getOrders,
+  getUsers,
+  getSettings,
+  getPersistentDataDirectory,
+  getGeminiApiKey: () => getAdminSaikaApiKey() || getStorefrontChatGeminiKey() || getCallCenterGeminiApiKey(),
   uploadsDir: UPLOADS,
   resolveStoreBrand,
   onInboundMail: (mailItem) => {
