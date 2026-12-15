@@ -6,7 +6,7 @@ import { getWhatsAppSettings, saveWhatsAppSettings, formatWhatsAppMessage, regis
 import { handleWhatsAppAutoOrderFlow } from './whatsapp_order_bot.js';
 import { handleWhatsAppVisionOrInquiryFlow, isWhatsAppImageMessage, recentCustomerPhotos, recentProductInquiries } from './whatsapp_vision_bot.js';
 import { getWaAiConfig, handleSmartWhatsAppAI, isWhatsAppAudioMessage, isAiPausedForChat, pauseAiForChat } from './whatsapp_ai_agent.js';
-import { getPersistentDataDirectory, getOrders, saveOrders, updateOrder, resolveStoreBrand, getSettings, upsertWaChatContact, getWaChatContacts, getWaMessages, pruneWhatsAppInboxMedia, syncWhatsAppSessionContacts, appendWaMessage, appendWaMessages, updateWaMessageDeliveryStatus, updateWaMessageMedia, normalizeWhatsAppInboxLidAliases } from './store.js';
+import { getPersistentDataDirectory, getOrders, saveOrders, updateOrder, resolveStoreBrand, getSettings, getUsers, upsertWaChatContact, getWaChatContacts, getWaMessages, pruneWhatsAppInboxMedia, syncWhatsAppSessionContacts, appendWaMessage, appendWaMessages, updateWaMessageDeliveryStatus, updateWaMessageMedia, normalizeWhatsAppInboxLidAliases } from './store.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -758,6 +758,25 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
     } catch (hrErr) {
       console.error('[Saika HR WA Reply Intercept Error]:', hrErr?.message || hrErr);
     }
+  }
+
+  // 0b. NEVER run the customer shopping AI bot on messages from our own Store Owner or registered Staff/Managers!
+  if (phone && phone.length >= 10) {
+    try {
+      const p10 = String(phone).replace(/\D/g, '').slice(-10);
+      const st = getSettings() || {};
+      const internalPhones = [
+        st.ownerWhatsappPhone,
+        st.superAdminReportPhone,
+        ...(getUsers() || []).map((u) => u?.phone),
+      ]
+        .map((x) => String(x || '').replace(/\D/g, '').slice(-10))
+        .filter((x) => x.length === 10);
+      if (internalPhones.includes(p10)) {
+        console.log(`[Bot Silenced] Message from internal Owner/Staff phone (${phone}) — skipping customer shopping AI.`);
+        return;
+      }
+    } catch (_) {}
   }
 
   // If human representative has spoken in this chat within the last 2 hours, STAY COMPLETELY SILENT!

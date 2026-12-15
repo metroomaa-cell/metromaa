@@ -21,6 +21,7 @@ import { OmnichannelInboxAdmin } from './OmnichannelInboxAdmin';
 import { ContentStudioAdmin } from './ContentStudioAdmin';
 import { StaffEnterpriseHub } from './StaffEnterpriseHub';
 import { CorporateTeamPortal } from './CorporateTeamPortal';
+import { CeoDailyReportStudio } from './CeoDailyReportStudio';
 import { BD_GEO } from './bd-geo';
 
 const KEY = 'dot_admin';
@@ -38569,8 +38570,9 @@ function StaffAdmin() {
         </div>
       )}
 
-      {/* TAB 3: WHATSAPP REPORTS */}
-      {staffTab === 'whatsapp' && (
+      {/* TAB 3: EXECUTIVE CEO WHATSAPP REPORT STUDIO */}
+      {staffTab === 'whatsapp' && <CeoDailyReportStudio />}
+      {false && staffTab === 'whatsapp' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <div className="sa-card" style={{ padding: 22, border: '1px solid rgba(16, 185, 129, 0.3)', background: 'linear-gradient(135deg, rgba(16,185,129,0.08) 0%, rgba(19,17,28,0.95) 100%)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>

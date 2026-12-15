@@ -8,7 +8,7 @@ import {
   resolveCustomerIdentityIntelligence,
   setCustomerIdentityFlag,
 } from './customer_identity_shield.js';
-import { extractLiveLandingProducts, resolvePreferredProductUrl } from './landing_product_extractor.js';
+import { extractLiveLandingProducts, resolvePreferredProductUrl, isOrderItemsFreeDelivery, sanitizeAiSalesReply } from './landing_product_extractor.js';
 
 const DEFAULT_QUICK_REPLIES = [
   { id: 'qr_price', shortcut: '/price', label: 'দাম ও অফার', text: 'আসসালামু আলাইকুম! আমাদের বর্তমান অফার প্রাইস ও বিস্তারিত নিচে দিচ্ছি। অর্ডার করতে আপনার নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা দিন।' },
@@ -1679,7 +1679,8 @@ or when adding missing item(s) to an existing unshipped order:
               replyText = preferEnglish ? geoPreview.missingAddressReasonEn : geoPreview.missingAddressReasonBn;
             } else {
               const area = geoPreview.area;
-              const delivery = area === 'inside' ? delIn : delOut;
+              const isFreeDel = isOrderItemsFreeDelivery(resolvedItems, allActiveProducts, landings);
+              const delivery = isFreeDel ? 0 : (area === 'inside' ? delIn : delOut);
               const itemsTotal = resolvedItems.reduce((s, it) => s + it.subtotal, 0);
               const total = itemsTotal + delivery;
 
@@ -1825,21 +1826,23 @@ or when adding missing item(s) to an existing unshipped order:
                 const isAutoApproved = finalStatus === 'confirmed';
                 const addrDisplay = finalGeo.normalizedAddress || cleanAddr;
                 const itemsSummaryShort = resolvedItems.map((i) => `${i.name} ×${i.qty}`).join(' + ');
+                const delLabelEn = delivery === 0 ? 'FREE Delivery — Cash on Delivery' : `incl. ৳${delivery} delivery — Cash on Delivery`;
+                const delLabelBn = delivery === 0 ? 'সম্পূর্ণ ফ্রি ডেলিভারি, ক্যাশ অন ডেলিভারি' : `ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি`;
                 if (effectiveAdvanceRequired) {
                   const politePrefix = forceIdentityAdvance
                     ? `${preferEnglish ? orderIdentityIntel.politeReturnReminderEn : orderIdentityIntel.politeReturnReminderBn}\n\n`
                     : '';
                   replyText = preferEnglish
-                    ? `${politePrefix}⚠️ Thank you ${cleanName}! Your order #${newOrderId} has been placed.\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total: ৳${total} (Advance delivery charge ৳${effectiveAdvanceAmount} required; remaining ৳${Math.max(0, total - effectiveAdvanceAmount)} COD)\n📍 Address: ${addrDisplay}`
-                    : `${politePrefix}⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ)\n💳 কনফার্ম করার জন্য শুধু ৳${effectiveAdvanceAmount} ডেলিভারি চার্জ অগ্রিম প্রযোজ্য (বাকি ৳${Math.max(0, total - effectiveAdvanceAmount)} হাতে পেয়ে দেবেন)।\n📍 ঠিকানা: ${addrDisplay}`;
+                    ? `${politePrefix}⚠️ Thank you ${cleanName}! Your order #${newOrderId} has been placed.\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total: ৳${total} (Advance ৳${effectiveAdvanceAmount} required; remaining ৳${Math.max(0, total - effectiveAdvanceAmount)} COD)\n📍 Address: ${addrDisplay}`
+                    : `${politePrefix}⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (${delLabelBn})\n💳 কনফার্ম করার জন্য শুধু ৳${effectiveAdvanceAmount} অগ্রিম প্রযোজ্য (বাকি ৳${Math.max(0, total - effectiveAdvanceAmount)} হাতে পেয়ে দেবেন)।\n📍 ঠিকানা: ${addrDisplay}`;
                 } else if (isAutoApproved) {
                   replyText = preferEnglish
-                    ? `✅ Thank you ${cleanName}! Your order is verified & confirmed.\n🧾 Order ID: #${newOrderId}\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total Payable: ৳${total} (incl. ৳${delivery} delivery — Cash on Delivery)\n📍 Address: ${addrDisplay}`
-                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+                    ? `✅ Thank you ${cleanName}! Your order is verified & confirmed.\n🧾 Order ID: #${newOrderId}\n${formatItemsReceiptEn(resolvedItems)}\n💰 Total Payable: ৳${total} (${delLabelEn})\n📍 Address: ${addrDisplay}`
+                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (${delLabelBn})\n📍 ঠিকানা: ${addrDisplay}`;
                 } else {
                   replyText = preferEnglish
-                    ? `✅ Thank you ${cleanName}! We received your order #${newOrderId} (Total ৳${total} COD).\n${formatItemsReceiptEn(resolvedItems)}\nOur team will review & dispatch shortly!\n📍 Address: ${addrDisplay}`
-                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${delivery} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+                    ? `✅ Thank you ${cleanName}! We received your order #${newOrderId} (Total ৳${total} — ${delLabelEn}).\n${formatItemsReceiptEn(resolvedItems)}\nOur team will review & dispatch shortly!\n📍 Address: ${addrDisplay}`
+                    : `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।\n🧾 অর্ডার আইডি: #${newOrderId}\n${formatItemsReceiptBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (${delLabelBn})\n📍 ঠিকানা: ${addrDisplay}`;
                 }
                 try {
                   addStaffNotification({
@@ -1888,6 +1891,19 @@ or when adding missing item(s) to an existing unshipped order:
           : `আসসালামু আলাইকুম! ${storeName}-এ যোগাযোগ করার জন্য ধন্যবাদ।${prodHint} ঢাকার ভেতরে ডেলিভারি ৳${delIn} এবং বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)। কোন পণ্যটি দেখতে চান অথবা অর্ডার করতে নাম, মোবাইল নম্বর ও ঠিকানা দিন!`;
       }
     }
+
+    const recentBotTexts = (thread.messages || []).filter((m) => m && m.direction !== 'in').slice(-4).map((m) => m.text || '');
+    const explicitLinkReq = /লিংক|link|ওয়েবসাইট|ওয়েবসাইট|website|পেজ|page|দাম\s*কত|price/i.test(String(userText || ''));
+    replyText = sanitizeAiSalesReply(replyText, {
+      mentionedProducts: [...(Array.isArray(discussedProducts) ? discussedProducts : []), ...lastDiscussedProds],
+      allProducts: allActiveProducts,
+      landings,
+      recentBotReplies: recentBotTexts,
+      delIn,
+      delOut,
+      explicitLinkAsk: explicitLinkReq,
+      allowSingleBold: false,
+    });
 
     return {
       reply: sanitizeOmniReplyText(replyText).slice(0, 1500),

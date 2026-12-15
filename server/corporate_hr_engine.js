@@ -1094,7 +1094,9 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
       const brand = resolveStoreBrand ? resolveStoreBrand(req) : { name: 'Store', domain: 'store.com' };
       const storeName = getStoreName();
       const host = req.get('host') || brand.domain;
-      const loginUrl = `${req.protocol}://${host}/wp-admin`;
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+      const safeProto = /localhost|127\.0\.0\.1/i.test(host) ? proto : 'https';
+      const loginUrl = `${safeProto}://${host}/wp-admin`;
 
       const welcomeBn = u.panelLoginEnabled === false
         ? `🎉 *${storeName} পরিবারে স্বাগতম!*\n\nপ্রিয় ${u.name},\nআপনি আমাদের টিমে *${u.designation || 'Support Staff'}* (${u.department || 'Support'}) হিসেবে যুক্ত হয়েছেন।\n\n🆔 Employee ID: ${u.employeeId || '-'}\n🕒 শিফট সময়: ${u.shiftStart || '10:00'} – ${u.shiftEnd || '20:00'}\n\nআপনার সফল কর্মজীবন কামনা করছি! 🌟`

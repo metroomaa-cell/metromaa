@@ -589,12 +589,15 @@ STRICT RULES:
       const isBuying = /দাম|price|কত|pp|details|order|অর্ডার|ইনবক্স|inbox|লাগবে|নিতে|নিন|available|আছে|কীভাবে|কিভাবে/i.test(cleanText);
       if (!isBuying) return { skipped: true, reason: 'ai_unavailable_non_buying' };
       const prodTxt = topProd ? `${topProd.name} (৳${Number(topProd.salePrice || topProd.price || 0)})` : storeName;
+      const delLine = topProd?.freeDelivery
+        ? '🚚 ডেলিভারি: সম্পূর্ণ ফ্রি হোম ডেলিভারি (ক্যাশ অন ডেলিভারি)।'
+        : `🚚 ডেলিভারি চার্জ: ঢাকার ভেতরে ৳${delIn} এবং বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)।`;
       decision = {
         action: 'reply_and_dm',
         publicReply: cfg.priceMode === 'public_and_inbox' && topProd
           ? `ধন্যবাদ! ${topProd.name}-এর দাম ৳${Number(topProd.salePrice || topProd.price || 0)}। অর্ডারের বিস্তারিত আপনার ইনবক্সে পাঠিয়ে দিয়েছি ❤️`
           : 'ধন্যবাদ! বিস্তারিত ও অফার প্রাইস আপনার ইনবক্সে পাঠিয়ে দিয়েছি, অনুগ্রহ করে ইনবক্স চেক করুন ❤️',
-        privateDm: `আসসালামু আলাইকুম! ${prodTxt}-এর বিস্তারিত জানতে কমেন্ট করার জন্য ধন্যবাদ।\n🚚 ডেলিভারি চার্জ: ঢাকার ভেতরে ৳${delIn} এবং বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)।\nঅর্ডার করতে আপনার নাম, ১১ ডিজিটের মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা লিখে পাঠিয়ে দিন!`,
+        privateDm: `আসসালামু আলাইকুম! ${prodTxt}-এর বিস্তারিত জানতে কমেন্ট করার জন্য ধন্যবাদ।\n${delLine}\nঅর্ডার করতে আপনার নাম, ১১ ডিজিটের মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা লিখে পাঠিয়ে দিন!`,
         shouldLike: true,
         matchedProductIds: topProd ? [topProd.id] : [],
       };

@@ -21,7 +21,7 @@ import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { getActiveVisionCatalog } from './whatsapp_vision_bot.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
-import { extractLiveLandingProducts, resolvePreferredProductUrl } from './landing_product_extractor.js';
+import { extractLiveLandingProducts, resolvePreferredProductUrl, isOrderItemsFreeDelivery, sanitizeAiSalesReply } from './landing_product_extractor.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dir, 'data');
@@ -1294,7 +1294,8 @@ Return STRICT JSON ONLY:
         return true;
       }
       const isDhaka = waGeo.area === 'inside';
-      const deliveryFee = isDhaka ? deliveryInside : deliveryOutside;
+      const isFreeDel = isOrderItemsFreeDelivery(resolvedItems, allActiveCatalog, liveWaLandings);
+      const deliveryFee = isFreeDel ? 0 : (isDhaka ? deliveryInside : deliveryOutside);
       const itemsTotal = resolvedItems.reduce((s, it) => s + it.subtotal, 0);
       const total = itemsTotal + deliveryFee;
 
@@ -1445,16 +1446,17 @@ Return STRICT JSON ONLY:
       }
 
       const addrDisplay = waGeo.normalizedAddress || cleanAddr;
+      const waDelLabel = deliveryFee === 0 ? 'সম্পূর্ণ ফ্রি ডেলিভারি, ক্যাশ অন ডেলিভারি' : `ডেলিভারি ৳${deliveryFee} সহ, ক্যাশ অন ডেলিভারি`;
       let orderConfirmReply = '';
       if (advPolicy?.required) {
         const politeNote = orderIdentityIntel.politeReturnReminderBn
           ? `\n\n🙏 ${orderIdentityIntel.politeReturnReminderBn}`
-          : `\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম ডেলিভারি চার্জ প্রযোজ্য (বাকি ৳${Math.max(0, total - advPolicy.advanceAmount)} পণ্য হাতে পেয়ে দেবেন)।`;
-        orderConfirmReply = `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ)\n📍 ঠিকানা: ${addrDisplay}${politeNote}`;
+          : `\n💳 কনফার্ম করার জন্য ৳${advPolicy.advanceAmount} অগ্রিম প্রযোজ্য (বাকি ৳${Math.max(0, total - advPolicy.advanceAmount)} পণ্য হাতে পেয়ে দেবেন)।`;
+        orderConfirmReply = `⚠️ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (${waDelLabel})\n📍 ঠিকানা: ${addrDisplay}${politeNote}`;
       } else if (waStatus === 'confirmed') {
-        orderConfirmReply = `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+        orderConfirmReply = `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি সফলভাবে যাচাই ও কনফার্ম (Approved) হয়েছে।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (${waDelLabel})\n📍 ঠিকানা: ${addrDisplay}`;
       } else {
-        orderConfirmReply = `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (ডেলিভারি ৳${deliveryFee} সহ, ক্যাশ অন ডেলিভারি)\n📍 ঠিকানা: ${addrDisplay}`;
+        orderConfirmReply = `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।\n🧾 অর্ডার আইডি: #${created.id}\n${formatWaItemsBn(resolvedItems)}\n💰 মোট বিল: ৳${total} (${waDelLabel})\n📍 ঠিকানা: ${addrDisplay}`;
       }
       await simulateHumanTypingAndSend(remoteJid, orderConfirmReply);
       recordTurn(chatKey, 'assistant', orderConfirmReply);
@@ -1569,6 +1571,17 @@ Return STRICT JSON ONLY:
     if (linksToAdd.length > 0) {
       replyText = `${replyText}\n\n${linksToAdd.join('\n')}`.trim();
     }
+
+    replyText = sanitizeAiSalesReply(replyText, {
+      mentionedProducts: [...selectedImgProds, ...linkCandidateProds, ...rememberedProds],
+      allProducts: allActiveCatalog,
+      landings: liveWaLandings,
+      recentBotReplies: (curMem.lastAiReplies || []).slice(-4),
+      delIn: deliveryInside,
+      delOut: deliveryOutside,
+      explicitLinkAsk,
+      allowSingleBold: true,
+    });
 
     await simulateHumanTypingAndSend(remoteJid, replyText);
     if (waImageSources.length > 0) {

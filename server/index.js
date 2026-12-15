@@ -34,7 +34,7 @@ import { registerOmnichannelMarketingRoutes } from './omnichannel_marketing_engi
 import { registerContentStudioRoutes } from './content_studio_engine.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
-import { extractLiveLandingProducts, extractLandingAsProduct, resolvePreferredProductUrl } from './landing_product_extractor.js';
+import { extractLiveLandingProducts, extractLandingAsProduct, resolvePreferredProductUrl, isOrderItemsFreeDelivery, sanitizeAiSalesReply } from './landing_product_extractor.js';
 import { registerStaffEnterpriseRoutes } from './staff_enterprise_engine.js';
 import { registerCorporateHrAndSupervisorRoutes, validateEmployeeAccess, generateNextEmployeeId } from './corporate_hr_engine.js';
 
@@ -3277,7 +3277,9 @@ app.post('/api/admin/users', adminAuth, requireRole('owner'), async (req, res) =
   if (email && panelLoginEnabled) {
     const brand = resolveStoreBrand(req);
     const host = req.get('host') || brand.domain;
-    const loginUrl = `${req.protocol}://${host}/wp-admin`;
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const safeProto = /localhost|127\.0\.0\.1/i.test(host) ? proto : 'https';
+    const loginUrl = `${safeProto}://${host}/wp-admin`;
     sendEmail(
       email,
       `Welcome to ${brand.name} Corporate Team — ${designation} (${employeeId})`,
@@ -11263,6 +11265,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       n: String(p.name || '').slice(0, 65),
       p: Number(p.salePrice || p.price || 0),
       c: String(p.category || '').slice(0, 28),
+      ...(p.freeDelivery ? { freeDelivery: true } : {}),
       ...(p.soldOut ? { out: 1 } : {})
     }));
 
@@ -11479,7 +11482,8 @@ STRICT RULES:
                         aiReplyText = preferEnglish ? geoPreview.missingAddressReasonEn : geoPreview.missingAddressReasonBn;
                       } else {
                       const area = geoPreview.area;
-                      const delivery = area === 'inside' ? insideDhakaFee : outsideDhakaFee;
+                      const isWebFreeDel = isOrderItemsFreeDelivery(orderItems, allProducts, liveLandings);
+                      const delivery = isWebFreeDel ? 0 : (area === 'inside' ? insideDhakaFee : outsideDhakaFee);
                       const itemsTotal = orderItems.reduce((s, it) => s + it.subtotal, 0);
                       const total = itemsTotal + delivery;
 
@@ -11606,17 +11610,19 @@ STRICT RULES:
                         session.visitorPhone = cleanCoPhone;
                         session.visitorName = resolvedCoName;
                         const isAutoApproved = finalStatus === 'confirmed';
+                        const webDelEn = delivery === 0 ? 'FREE Delivery' : 'incl. delivery';
+                        const webDelBn = delivery === 0 ? 'সম্পূর্ণ ফ্রি ডেলিভারি' : 'ডেলিভারিসহ';
                         aiReplyText = advPolicy?.required
                           ? (preferEnglish
-                            ? `⚠️ Thank you ${session.visitorName}! Your order #${newOrderId} (${itemsLabel}, Total ৳${total}) has been placed. An advance delivery charge of ৳${advPolicy.advanceAmount} is required to confirm dispatch.`
+                            ? `⚠️ Thank you ${session.visitorName}! Your order #${newOrderId} (${itemsLabel}, Total ৳${total}) has been placed. An advance of ৳${advPolicy.advanceAmount} is required to confirm dispatch.`
                             : `⚠️ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${itemsLabel}, মোট ৳${total}) গ্রহণ করা হয়েছে।${orderWebIdentity.politeReturnReminderBn ? `\n\n🙏 ${orderWebIdentity.politeReturnReminderBn}` : ` কনফার্ম করতে ৳${advPolicy.advanceAmount} অগ্রিম পেমেন্ট প্রযোজ্য।`}`)
                           : isAutoApproved
                           ? (preferEnglish
-                            ? `✅ Thank you ${session.visitorName}! Your order #${newOrderId} (${itemsLabel}, Total ৳${total} incl. delivery) is verified & confirmed!`
-                            : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${itemsLabel}, ডেলিভারিসহ মোট ৳${total}) যাচাই ও কনফার্ম (Approved) হয়েছে।`)
+                            ? `✅ Thank you ${session.visitorName}! Your order #${newOrderId} (${itemsLabel}, Total ৳${total} — ${webDelEn}) is verified & confirmed!`
+                            : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${itemsLabel}, ${webDelBn} মোট ৳${total}) যাচাই ও কনফার্ম (Approved) হয়েছে।`)
                           : (preferEnglish
-                            ? `✅ Thank you ${session.visitorName}! We received your order #${newOrderId} (${itemsLabel}, Total ৳${total} COD). Our team will verify and confirm shortly!`
-                            : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${itemsLabel}, ডেলিভারিসহ মোট ৳${total}) গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।`);
+                            ? `✅ Thank you ${session.visitorName}! We received your order #${newOrderId} (${itemsLabel}, Total ৳${total} — ${webDelEn}, COD). Our team will verify and confirm shortly!`
+                            : `✅ ধন্যবাদ ${session.visitorName}! আপনার অর্ডার #${newOrderId} (${itemsLabel}, ${webDelBn} মোট ৳${total}) গ্রহণ করা হয়েছে (ভেরিফিকেশন চলছে)।`);
                         try {
                           addStaffNotification({
                             type: (ver.isHighRisk || forceWebIdentityAdv) ? 'fraud_alert' : 'new_order',
@@ -11706,10 +11712,27 @@ STRICT RULES:
       .map(mapProductToChatCard)
       .filter(Boolean);
 
+    // Never leak raw truncated JSON and enforce Free Delivery / Store Rate accuracy!
+    const rawCleanWeb = String(aiReplyText || '').trim();
+    const safeWebText = /^\s*\{[\s\S]*"reply/.test(rawCleanWeb)
+      ? (preferEnglish
+        ? `Hello! I'm Saika at ${storeName}. Please tell me which product you'd like to explore or order!`
+        : `আসসালামু আলাইকুম! আমি সাইকা, ${storeName} থেকে বলছি। আপনি কোন প্রোডাক্টটি সম্পর্কে জানতে বা অর্ডার করতে চাচ্ছেন বলুন?`)
+      : sanitizeAiSalesReply(rawCleanWeb, {
+          mentionedProducts: [chatProductForKb, activeLanding, ...productCards].filter(Boolean),
+          allProducts,
+          landings: liveLandings,
+          recentBotReplies: (session.messages || []).filter((m) => m.role === 'ai').slice(-3).map((m) => m.text || ''),
+          delIn: insideDhakaFee,
+          delOut: outsideDhakaFee,
+          explicitLinkAsk: /লিংক|link|দাম|price/i.test(userText),
+          allowSingleBold: false,
+        });
+
     const aiMsgObj = {
       id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       role: 'ai',
-      text: String(aiReplyText || '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(?:আরোহী\s+)?ভাই\s*\/\s*বোন[,]?\s*/g, '').trim(),
+      text: safeWebText.replace(/(?:আরোহী\s+)?ভাই\s*\/\s*বোন[,]?\s*/g, '').trim(),
       products: productCards.length ? productCards : undefined,
       order: orderCreatedCard || trackedOrderCard || undefined,
       ts: Date.now()
@@ -16951,20 +16974,27 @@ function isTsTodayBD(ts, todayKey) {
   return new Date(bdMs).toISOString().slice(0, 10) === todayKey;
 }
 
-export function formatStaffDailyReport(monitoringData, hostDomain = '') {
+function toBnDigits(val) {
+  const map = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+  return String(val ?? '').replace(/\d/g, (d) => map[Number(d)] || d);
+}
+
+export function buildStructuredStaffDailyReport(monitoringData, hostDomain = '') {
   const brand = resolveStoreBrand();
-  const domain = hostDomain ? hostDomain.replace(/^www\./, '') : brand.domain || 'secrate.shop';
+  const settings = getSettings() || {};
+  const storeName = (settings.storeName && settings.storeName !== 'dot.' && settings.storeName !== 'Dot Store') ? settings.storeName : (brand.name || 'Store');
+  const domain = hostDomain ? hostDomain.replace(/^www\./, '') : (brand.domain || 'secrate.shop');
   const now = new Date();
   const todayKey = getBangladeshDate(now);
   const bnDate = formatBengaliDate(now);
   const bnTime = formatBengaliTime(now);
 
   const allOrders = getOrders() || [];
+  const allUsers = getUsers() || [];
+  const userByUname = new Map(allUsers.map((u) => [String(u.username || '').toLowerCase(), u]));
   const staffList = monitoringData?.staff || [];
-  const allActivity = getStaffActivity() || {};
-  const todayActivity = allActivity[todayKey] || {};
 
-  // 1. Overall Store Daily Summary (computed directly from allOrders)
+  // 1. Overall Store Daily Summary
   let storeCreatedToday = 0;
   let storeConfirmedToday = 0;
   let storeConfirmedRevenue = 0;
@@ -16977,11 +17007,11 @@ export function formatStaffDailyReport(monitoringData, hostDomain = '') {
     const isCreatedToday = isTsTodayBD(o.createdAt || o.date, todayKey);
     const isConfirmedToday = isTsTodayBD(o.confirmedAt, todayKey) || (isCreatedToday && (o.status === 'confirmed' || o.status === 'approved'));
     const isBookedToday = isTsTodayBD(o.courierBookedAt || o.shippedAt, todayKey) || (isCreatedToday && (o.status === 'shipped' || !!o.trackingCode));
-    const isCancelledToday = (o.status === 'cancelled' && isCreatedToday) || (o.history && o.history.some(h => h.status === 'cancelled' && isTsTodayBD(h.at, todayKey)));
+    const isCancelledToday = (o.status === 'cancelled' && isCreatedToday) || (o.history && o.history.some((h) => h.status === 'cancelled' && isTsTodayBD(h.at, todayKey)));
 
     if (isCreatedToday) storeCreatedToday++;
 
-    if (isConfirmedToday || (o.history && o.history.some(h => (h.status === 'confirmed' || h.status === 'approved') && isTsTodayBD(h.at, todayKey)))) {
+    if (isConfirmedToday || (o.history && o.history.some((h) => (h.status === 'confirmed' || h.status === 'approved') && isTsTodayBD(h.at, todayKey)))) {
       storeConfirmedToday++;
       storeConfirmedRevenue += Number(o.total || 0);
     } else if (isCancelledToday) {
@@ -16992,21 +17022,28 @@ export function formatStaffDailyReport(monitoringData, hostDomain = '') {
       if (isCreatedToday) storeHoldToday++;
     }
 
-    if (isBookedToday || (o.history && o.history.some(h => (h.status === 'shipped' || (h.note && h.note.includes('courier'))) && isTsTodayBD(h.at, todayKey)))) {
+    if (isBookedToday || (o.history && o.history.some((h) => (h.status === 'shipped' || (h.note && h.note.includes('courier'))) && isTsTodayBD(h.at, todayKey)))) {
       storeBookedToday++;
     }
   }
 
-  // 2. Staff Wise Metrics
+  const conversionRate = storeCreatedToday > 0 ? Math.min(100, Math.round((storeConfirmedToday / storeCreatedToday) * 100)) : 0;
+
+  // 2. Staff Wise Metrics (EXCLUDE Store Owner from staff list — corporate standard!)
   const staffStats = new Map();
   for (const s of staffList) {
-    const un = s.username.toLowerCase();
+    if (!s || s.role === 'owner') continue;
+    const un = String(s.username || '').toLowerCase();
+    const uRec = userByUname.get(un);
+    if (uRec?.suspended || uRec?.panelLoginEnabled === false) continue;
     staffStats.set(un, {
       id: s.id,
       username: s.username,
-      name: s.name || s.username,
+      name: uRec?.name || s.name || s.username,
+      designation: uRec?.designation || (s.role === 'manager' ? 'Manager' : 'Executive'),
+      department: uRec?.department || '',
       role: s.role || 'staff',
-      status: s.status,
+      status: s.status || 'offline',
       activeSeconds: s.activeSeconds || 0,
       idleSeconds: s.idleSeconds || 0,
       firstLogin: s.firstLogin,
@@ -17015,13 +17052,13 @@ export function formatStaffDailyReport(monitoringData, hostDomain = '') {
       cancelled: s.ordersHandled?.cancelled || 0,
       booked: s.couriersBooked || 0,
       revenue: s.totalRevenueProcessed || 0,
+      deliverySuccessRate: s.deliverySuccessRate ?? null,
       callsMade: s.callsMade || 0,
       callsAnswered: s.callsAnswered || 0,
-      callDurationSec: s.callDurationSec || 0
+      callDurationSec: s.callDurationSec || 0,
     });
   }
 
-  // Also augment staff stats from actual orders history to guarantee 100% accuracy
   for (const o of allOrders) {
     const totalAmount = Number(o.total || 0);
     if (Array.isArray(o.history)) {
@@ -17044,76 +17081,108 @@ export function formatStaffDailyReport(monitoringData, hostDomain = '') {
     }
   }
 
-  let msg = `📊 *[${brand.name}] দৈনিক পারফরম্যান্স ও সেলস রিপোর্ট*\n`;
-  msg += `📅 তারিখ: ${bnDate}\n`;
-  msg += `⏰ সময়: ${bnTime} (বাংলাদেশ সময়)\n`;
-  msg += `━━━━━━━━━━━━━━━━━━━━\n\n`;
+  const allStaffArr = [...staffStats.values()];
+  const activeStaff = allStaffArr
+    .filter((s) => s.activeSeconds > 0 || s.confirmed > 0 || s.cancelled > 0 || s.booked > 0 || s.firstLogin)
+    .sort((a, b) => (b.confirmed - a.confirmed) || (b.activeSeconds - a.activeSeconds));
+  const offlineStaff = allStaffArr.filter((s) => !activeStaff.includes(s));
+  const topPerformer = activeStaff.length > 0 && activeStaff[0].confirmed > 0 ? activeStaff[0] : null;
 
-  msg += `📈 *আজকের সার্বিক স্টোর সারাংশ:*\n`;
-  msg += `  • 🛍️ মোট নতুন অর্ডার: ${storeCreatedToday} টি\n`;
-  msg += `  • 💰 মোট কনফার্মড সেলস: ৳ ${storeConfirmedRevenue.toLocaleString()}\n`;
-  msg += `  • ✅ কনফার্মড অর্ডার: ${storeConfirmedToday} টি\n`;
-  msg += `  • 🚚 কুরিয়ারে বুকিং: ${storeBookedToday} টি\n`;
-  msg += `  • ⏳ প্রসেসিং / পেন্ডিং: ${storePendingToday} টি\n`;
-  msg += `  • ❌ বাতিল অর্ডার: ${storeCancelledToday} টি\n`;
-  if (storeHoldToday > 0) {
-    msg += `  • ⏸️ হোল্ড / রি-কল: ${storeHoldToday} টি\n`;
+  // Build crisp, executive WhatsApp CEO Briefing (consistent Bengali digits, zero emoji clutter!)
+  const fmtTimeBn = (sec) => {
+    const hrs = Math.floor(sec / 3600);
+    const mins = Math.floor((sec % 3600) / 60);
+    return hrs > 0 ? `${toBnDigits(hrs)} ঘণ্টা ${toBnDigits(mins)} মি.` : `${toBnDigits(mins)} মি.`;
+  };
+
+  let msg = `*${storeName.toUpperCase()} — দৈনিক CEO পারফরম্যান্স রিপোর্ট*\n`;
+  msg += `${bnDate} · ${bnTime} (বাংলাদেশ সময়)\n`;
+  msg += `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+
+  msg += `*১. আজকের স্টোর সেলস ও অর্ডার*\n`;
+  msg += `• নতুন অর্ডার: ${toBnDigits(storeCreatedToday)} টি  |  পেন্ডিং: ${toBnDigits(storePendingToday)} টি\n`;
+  msg += `• কনফার্মড অর্ডার: ${toBnDigits(storeConfirmedToday)} টি  (কনভার্সন: ${toBnDigits(conversionRate)}%)\n`;
+  msg += `• মোট কনফার্মড সেলস: ৳${toBnDigits(storeConfirmedRevenue.toLocaleString('en-IN'))}\n`;
+  msg += `• কুরিয়ার বুকিং: ${toBnDigits(storeBookedToday)} টি  |  বাতিল: ${toBnDigits(storeCancelledToday)} টি`;
+  if (storeHoldToday > 0) msg += `  |  হোল্ড: ${toBnDigits(storeHoldToday)} টি`;
+  msg += `\n\n`;
+
+  msg += `*২. টিম হাজিরা ও আজকের সেরা*\n`;
+  msg += `• উপস্থিত: ${toBnDigits(activeStaff.length)} / ${toBnDigits(allStaffArr.length)} জন  |  অনুপস্থিত: ${toBnDigits(offlineStaff.length)} জন\n`;
+  if (topPerformer) {
+    msg += `• আজকের সেরা: *${topPerformer.name}* (${toBnDigits(topPerformer.confirmed)} কনফার্ম · ৳${toBnDigits(topPerformer.revenue.toLocaleString('en-IN'))})\n`;
   }
-  msg += `\n━━━━━━━━━━━━━━━━━━━━\n`;
-  msg += `👥 *স্টাফদের কাজের বিস্তারিত রিপোর্ট:*\n\n`;
+  msg += `\n`;
 
-  let topStaff = null;
-  let topStaffOrders = -1;
-  let staffCountShown = 0;
-
-  for (const [, s] of staffStats) {
-    const hasActivity = s.activeSeconds > 0 || s.confirmed > 0 || s.cancelled > 0 || s.booked > 0 || s.firstLogin;
-    if (s.role === 'owner' && !hasActivity) continue;
-
-    staffCountShown++;
-    if (s.confirmed > topStaffOrders && s.role !== 'owner') {
-      topStaffOrders = s.confirmed;
-      topStaff = s.name;
+  msg += `*৩. অ্যাক্টিভ স্টাফ পারফরম্যান্স*\n`;
+  if (activeStaff.length === 0) {
+    msg += `• আজ এখনো কোনো স্টাফ লগইন করেননি।\n\n`;
+  } else {
+    for (const s of activeStaff) {
+      const stLabel = s.status === 'active' ? 'সক্রিয়' : s.status === 'idle' ? 'আইডল' : 'অফলাইন';
+      const loginAt = s.firstLogin ? formatBengaliTime(s.firstLogin) : '—';
+      msg += `▸ *${s.name}* (${s.designation}) — ${stLabel}\n`;
+      msg += `  সময়: ${fmtTimeBn(s.activeSeconds)} সক্রিয় | ${fmtTimeBn(s.idleSeconds)} আইডল (লগইন: ${loginAt})\n`;
+      msg += `  অর্ডার: ${toBnDigits(s.confirmed)} কনফার্ম · ${toBnDigits(s.cancelled)} বাতিল · ${toBnDigits(s.booked)} বুকিং`;
+      if (s.revenue > 0) msg += ` · ৳${toBnDigits(s.revenue.toLocaleString('en-IN'))}`;
+      if (s.deliverySuccessRate != null) msg += ` | ডেলিভারি: ${toBnDigits(s.deliverySuccessRate)}%`;
+      msg += `\n`;
+      if (s.callsMade > 0) {
+        msg += `  কল: ${toBnDigits(s.callsMade)} টি (রিসিভ: ${toBnDigits(s.callsAnswered)} টি · ${toBnDigits(Math.round((s.callDurationSec || 0) / 60))} মি.)\n`;
+      }
+      msg += `\n`;
     }
-
-    const activeHrs = Math.floor(s.activeSeconds / 3600);
-    const activeMins = Math.floor((s.activeSeconds % 3600) / 60);
-    const idleHrs = Math.floor(s.idleSeconds / 3600);
-    const idleMins = Math.floor((s.idleSeconds % 3600) / 60);
-    const activeStr = activeHrs > 0 ? `${activeHrs} ঘণ্টা ${activeMins} মি.` : `${activeMins} মিনিট`;
-    const idleStr = idleHrs > 0 ? `${idleHrs} ঘণ্টা ${idleMins} মি.` : `${idleMins} মিনিট`;
-
-    const statusEmoji = s.status === 'active' ? '🟢 Active (অনলাইন)' : s.status === 'idle' ? '🟡 Away (আইডল)' : '⚪ Offline (অফলাইন)';
-    const firstLoginTime = s.firstLogin ? formatBengaliTime(s.firstLogin) : 'লগইন হয়নি';
-    const lastActiveTime = s.lastActive ? formatBengaliTime(s.lastActive) : 'N/A';
-
-    msg += `👤 *${s.name}* (${s.role.toUpperCase()})\n`;
-    msg += `  • স্ট্যাটাস: ${statusEmoji}\n`;
-    msg += `  • ⏱️ কাজের সময়: ${activeStr} (সক্রিয়) | আইডল: ${idleStr}\n`;
-    msg += `  • 🚪 প্রথম লগইন: ${firstLoginTime} | শেষ অ্যাক্টিভ: ${lastActiveTime}\n`;
-    msg += `  • 📦 প্রসেস করা অর্ডার: ${s.confirmed + s.cancelled} টি (কনফার্মড: ${s.confirmed}, বাতিল: ${s.cancelled})\n`;
-    msg += `  • 🚚 কুরিয়ার বুকিং: ${s.booked} টি\n`;
-    if (s.revenue > 0) {
-      msg += `  • 💰 মোট প্রসেসড সেলস: ৳ ${s.revenue.toLocaleString()}\n`;
-    }
-    if (s.callsMade > 0) {
-      const callMins = Math.round((s.callDurationSec || 0) / 60);
-      msg += `  • 📞 কাস্টমার কল: ${s.callsMade} টি (কথা হয়েছে: ${s.callsAnswered} টি, সময়: ${callMins} মিনিট)\n`;
-    }
-    msg += `\n`;
   }
 
-  if (staffCountShown === 0) {
-    msg += `  (আজকে কোনো স্টাফ সদস্য এখনও লগইন করেননি)\n\n`;
+  if (offlineStaff.length > 0) {
+    msg += `*৪. আজ অনুপস্থিত / অফলাইন (${toBnDigits(offlineStaff.length)} জন)*\n`;
+    msg += `• ${offlineStaff.map((s) => `${s.name} (${s.designation})`).join(', ')}\n\n`;
   }
 
-  msg += `━━━━━━━━━━━━━━━━━━━━\n`;
-  if (topStaff && topStaffOrders > 0) {
-    msg += `🏆 *আজকের সেরা পারফর্মার:* ${topStaff} (${topStaffOrders} টি কনফার্মড অর্ডার)\n`;
-  }
-  msg += `🔗 *লাইভ ড্যাশবোর্ড:* https://${domain}/wp-admin\n`;
+  msg += `━━━━━━━━━━━━━━━━━━━━━━\n`;
+  msg += `ড্যাশবোর্ড: https://${domain}/wp-admin`;
 
-  return msg;
+  return {
+    text: msg,
+    structured: {
+      storeName,
+      domain,
+      dateKey: todayKey,
+      bnDate,
+      bnTime,
+      summary: {
+        createdToday: storeCreatedToday,
+        confirmedToday: storeConfirmedToday,
+        confirmedRevenue: storeConfirmedRevenue,
+        conversionRate,
+        bookedToday: storeBookedToday,
+        pendingToday: storePendingToday,
+        cancelledToday: storeCancelledToday,
+        holdToday: storeHoldToday,
+      },
+      attendance: {
+        total: allStaffArr.length,
+        present: activeStaff.length,
+        absent: offlineStaff.length,
+      },
+      topPerformer,
+      activeStaff: activeStaff.map((s) => ({
+        ...s,
+        firstLoginBn: s.firstLogin ? formatBengaliTime(s.firstLogin) : '—',
+        lastActiveBn: s.lastActive ? formatBengaliTime(s.lastActive) : '—',
+      })),
+      offlineStaff: offlineStaff.map((s) => ({
+        username: s.username,
+        name: s.name,
+        designation: s.designation,
+        department: s.department,
+      })),
+    },
+  };
+}
+
+export function formatStaffDailyReport(monitoringData, hostDomain = '') {
+  return buildStructuredStaffDailyReport(monitoringData, hostDomain).text;
 }
 
 
@@ -17156,12 +17225,13 @@ app.get('/api/admin/staff/daily-report-preview', adminAuth, requireRole('owner',
   try {
     const settings = getSettings();
     const data = getStaffMonitoringData();
-    const reportText = formatStaffDailyReport(data, req.headers.host);
+    const built = buildStructuredStaffDailyReport(data, req.headers.host);
     const waStatus = getWhatsAppLiveStatus();
     res.json({
       ok: true,
-      preview: reportText,
-      phone: settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768',
+      preview: built.text,
+      structured: built.structured,
+      phone: settings.ownerWhatsappPhone || settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768',
       whatsappConnected: !!waStatus?.connected
     });
   } catch (err) {

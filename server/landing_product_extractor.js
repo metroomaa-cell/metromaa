@@ -230,9 +230,11 @@ export function extractLandingAsProduct(landing) {
     .join(' ')
     .toLowerCase();
 
+  const zeroDelCharges = landing.deliveryInside !== undefined && landing.deliveryInside !== '' && Number(landing.deliveryInside) === 0
+    && landing.deliveryOutside !== undefined && landing.deliveryOutside !== '' && Number(landing.deliveryOutside) === 0;
   const freeDeliveryFlag = isHtmlLanding
-    ? Boolean(landing.freeDelivery || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি/i.test(htmlReadable.slice(0, 1400)))
-    : Boolean(landing.freeDelivery || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি/i.test(`${landing.freeDeliveryText || ''} ${landing.deliveryBannerText || ''}`));
+    ? Boolean(landing.freeDelivery || zeroDelCharges || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি/i.test(htmlReadable.slice(0, 1400)))
+    : Boolean(landing.freeDelivery || zeroDelCharges || /ফ্রি\s*(?:হোম\s*)?ডেলিভারি/i.test(`${landing.freeDeliveryText || ''} ${landing.deliveryBannerText || ''}`));
 
   const productObj = {
     id: `lp_${slug}`,
@@ -318,4 +320,130 @@ export function resolvePreferredProductUrl(product, landings = [], domain = '') 
   // 3. Fallback to standard product page URL
   const prodSlug = String(product.slug || product.id || '').trim();
   return prodSlug ? `${base}/product/${prodSlug}` : base;
+}
+
+/**
+ * Determine whether a list of order items qualifies for Free Delivery
+ * by checking each item against active products AND live landing pages.
+ */
+export function isOrderItemsFreeDelivery(items = [], allProducts = [], landings = []) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return false;
+  const prods = Array.isArray(allProducts) ? allProducts : [];
+  const liveLps = (Array.isArray(landings) ? landings : []).filter((l) => l && l.status === 'live');
+
+  for (const it of list) {
+    if (!it) continue;
+    if (it.freeDelivery === true) return true;
+    const idLow = String(it.id || it.productId || '').trim().toLowerCase();
+    const nameLow = String(it.name || it.productName || '').trim().toLowerCase();
+
+    const prod = prods.find((p) => {
+      if (!p) return false;
+      const pid = String(p.id || '').toLowerCase();
+      const pslug = String(p.slug || '').toLowerCase();
+      const pname = String(p.name || '').toLowerCase();
+      return (idLow && (pid === idLow || `lp_${pslug}` === idLow))
+        || (nameLow && nameLow.length >= 4 && (pname === nameLow || pname.includes(nameLow) || nameLow.includes(pname)));
+    });
+    if (prod && (prod.freeDelivery === true || (Number(prod.customDeliveryInside) === 0 && Number(prod.customDeliveryOutside) === 0))) {
+      return true;
+    }
+
+    for (const lp of liveLps) {
+      const lpSlug = String(lp.slug || '').toLowerCase();
+      const lpTitle = String(lp.title || lp.productTitle || '').toLowerCase();
+      const pkgHit = Array.isArray(lp.packages) && lp.packages.some((pk) => pk && String(pk.id || '').toLowerCase() === idLow);
+      const slugHit = idLow && (`lp_${lpSlug}` === idLow || lpSlug === idLow);
+      const nameHit = nameLow && nameLow.length >= 4 && lpTitle && (lpTitle === nameLow || lpTitle.includes(nameLow) || nameLow.includes(lpTitle));
+      const saffronHit = /saffr[ao]n|জাফরান/.test(nameLow) && /saffr[ao]n|naturemix/.test(`${lpSlug} ${lpTitle}`);
+      if (pkgHit || slugHit || nameHit || saffronHit) {
+        const extracted = extractLandingAsProduct(lp);
+        if (extracted?.freeDelivery || lp.freeDelivery === true || (Number(lp.deliveryInside) === 0 && Number(lp.deliveryOutside) === 0)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Post-process AI reply across Messenger, WhatsApp, and Web Chat:
+ * 1) Hard Free-Delivery guard: if reply discusses Free-Delivery product(s) only, NEVER allow ৳80/৳130 or ৳70/৳120!
+ * 2) Anti-repeat card/link guard: if the exact product URL was already sent in the last 3 bot replies (and customer didn't ask for link/price), strip repeated 4-line pitch card!
+ * 3) Store delivery rate consistency + clean markdown (no raw **bold**).
+ */
+export function sanitizeAiSalesReply(replyText, opts = {}) {
+  let out = String(replyText || '').trim();
+  if (!out) return '';
+
+  const {
+    mentionedProducts = [],
+    allProducts = [],
+    landings = [],
+    recentBotReplies = [],
+    delIn = 80,
+    delOut = 130,
+    explicitLinkAsk = false,
+    allowSingleBold = false,
+  } = opts;
+
+  // Strip stray double asterisks (Messenger/Web/WhatsApp never want **text**)
+  out = out.replace(/\*\*([^*]+)\*\*/g, allowSingleBold ? '*$1*' : '$1');
+
+  // Identify products referenced in this reply
+  const low = out.toLowerCase();
+  const matchedInText = [];
+  const pool = [...(Array.isArray(mentionedProducts) ? mentionedProducts : []), ...(Array.isArray(allProducts) ? allProducts : [])];
+  const seenIds = new Set();
+  for (const p of pool) {
+    if (!p?.id || seenIds.has(String(p.id))) continue;
+    const pName = String(p.name || '').toLowerCase();
+    const pRaw = String(p.rawTitle || '').toLowerCase();
+    const pSlug = String(p.slug || '').toLowerCase();
+    const hit = (pSlug && pSlug.length >= 4 && low.includes(pSlug))
+      || (pName && pName.length >= 5 && low.includes(pName.slice(0, Math.min(pName.length, 16))))
+      || (pRaw && pRaw.length >= 5 && low.includes(pRaw))
+      || (/saffr[ao]n|জাফরান/.test(low) && /saffr[ao]n|naturemix/.test(`${pName} ${pRaw} ${pSlug}`));
+    if (hit) {
+      seenIds.add(String(p.id));
+      matchedInText.push(p);
+    }
+  }
+
+  // 1. Free-Delivery Hard Guard (only when reply talks about Free Delivery item(s) and no paid-delivery item!)
+  const hasFreeItem = matchedInText.some((p) => p.freeDelivery === true);
+  const hasPaidItem = matchedInText.some((p) => !p.freeDelivery);
+  if (hasFreeItem && !hasPaidItem) {
+    const freeTxt = allowSingleBold ? '*সম্পূর্ণ ফ্রি হোম ডেলিভারি* (ক্যাশ অন ডেলিভারি)' : 'সম্পূর্ণ ফ্রি হোম ডেলিভারি (ক্যাশ অন ডেলিভারি)';
+    out = out
+      .replace(/ডেলিভারি\s*চার্জ\s*ঢাকার\s*(?:ভেতরে|মধ্যে|সিটির\s*(?:ভেতরে|মধ্যে))\s*[৳0-9০-৯,\s]+(?:টাকা)?\s*(?:এবং|ও|,)\s*(?:ঢাকার\s*)?বাইরে\s*[৳0-9০-৯,\s]+(?:টাকা)?[।.]?/gi, `ডেলিভারি: ${freeTxt}।`)
+      .replace(/🚚\s*ডেলিভারি\s*:?\s*ঢাকার\s*(?:ভেতরে|মধ্যে)[^\n]*/gi, `🚚 ডেলিভারি: ${freeTxt}`);
+  }
+
+  // 2. Fix stale hardcoded ৳৭০/৳১২০ when store delivery settings are different (e.g. 80/130)
+  if (Number(delIn) !== 70 || Number(delOut) !== 120) {
+    out = out
+      .replace(/ঢাকা(?:র| সিটির)?\s*(?:ভেতরে|মধ্যে)\s*(?:ডেলিভারি\s*চার্জ\s*)?৳?\s*(?:৭০|70)\s*(?:টাকা)?\s*(?:এবং|ও|,)\s*(?:ঢাকার\s*)?বাইরে\s*(?:\([^)]*\)\s*)?৳?\s*(?:১২০|120)\s*(?:টাকা)?/gi,
+        `ঢাকার ভেতরে ৳${delIn} এবং ঢাকার বাইরে ৳${delOut}`);
+  }
+
+  // 3. Anti-Repeat Product Card / URL Guard (prevents repeating the same 4-line card 4x in a row!)
+  const recentStr = (Array.isArray(recentBotReplies) ? recentBotReplies : []).slice(-3).join('\n').toLowerCase();
+  if (!explicitLinkAsk && recentStr) {
+    const urlsInReply = out.match(/https?:\/\/[^\s)]+\/(?:page|product)\/[^\s)]+/gi) || [];
+    for (const u of urlsInReply) {
+      if (recentStr.includes(u.toLowerCase())) {
+        // Strip repeated multi-line product card block containing this exact URL if there is other prose before it
+        const cardRegex = new RegExp(`(?:\\n\\s*)?(?:আপনার সুবিধার্থে[^\\n]*\\n\\s*)?✨[^\\n]*\\n(?:\\s*[💰💵][^\\n]*\\n)?(?:\\s*🚚[^\\n]*\\n)?\\s*🔗[^\\n]*${u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^\\n]*`, 'gi');
+        const stripped = out.replace(cardRegex, '').replace(/\n{3,}/g, '\n\n').trim();
+        if (stripped.length >= 25) {
+          out = stripped;
+        }
+      }
+    }
+  }
+
+  return out.replace(/\n{3,}/g, '\n\n').trim();
 }
