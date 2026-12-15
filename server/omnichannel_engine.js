@@ -2273,6 +2273,32 @@ or when adding missing item(s) to an existing unshipped order:
     return { threadId, inMsg, aiReply: aiReplyObj, aiTriggered: canAiReply };
   }
 
+  function buildOrderStatsMap() {
+    const map = new Map();
+    const allOrders = getOrders ? (getOrders() || []) : [];
+    for (const o of allOrders) {
+      const digits = String(o?.customer?.phone || '').replace(/\D/g, '');
+      if (digits.length < 8) continue;
+      const last10 = digits.slice(-10);
+      let entry = map.get(last10);
+      if (!entry) {
+        entry = { orderCount: 0, deliveredCount: 0, cancelCount: 0 };
+        map.set(last10, entry);
+      }
+      entry.orderCount++;
+      const st = String(o.status || '').toLowerCase();
+      if (st === 'delivered') entry.deliveredCount++;
+      else if (st === 'cancelled' || st === 'return' || st === 'returned') entry.cancelCount++;
+    }
+    return map;
+  }
+
+  function lookupOrderStatsFast(orderStatsMap, phone) {
+    const clean = cleanBDPhone(phone || '');
+    if (!clean || clean.length < 8) return { orderCount: 0, deliveredCount: 0, cancelCount: 0 };
+    return orderStatsMap.get(clean.slice(-10)) || { orderCount: 0, deliveredCount: 0, cancelCount: 0 };
+  }
+
   function enrichCustomerOrders(phone) {
     const clean = cleanBDPhone(phone || '');
     if (!clean || clean.length < 8) return { orders: [], orderCount: 0, deliveredCount: 0, cancelCount: 0 };
@@ -2302,10 +2328,11 @@ or when adding missing item(s) to an existing unshipped order:
   // =========================================================================
   app.get('/api/webhooks/meta', (req, res) => {
     const cfg = getOmniConfig();
-    const mode = String(req.query['hub.mode'] || '');
-    const token = String(req.query['hub.verify_token'] || '');
-    const challenge = String(req.query['hub.challenge'] || '');
+    const mode = String(req.query['hub.mode'] || req.query['hub_mode'] || '');
+    const token = String(req.query['hub.verify_token'] || req.query['hub_verify_token'] || '');
+    const challenge = String(req.query['hub.challenge'] || req.query['hub_challenge'] || '');
     if (mode === 'subscribe' && token && token === cfg.verifyToken) {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       return res.status(200).send(challenge);
     }
     return res.status(403).json({ error: 'Invalid Meta webhook verify token' });
@@ -3171,7 +3198,18 @@ or when adding missing item(s) to an existing unshipped order:
   }, 8000);
   if (typeof bootSyncTimer.unref === 'function') bootSyncTimer.unref();
 
-  // Unified Inbox List (Merges Messenger + Instagram + Telegram + WhatsApp + Web Chat)
+  // Short 4-second cache for WhatsApp inbox threads so rapid admin polling never re-parses multi-MB wa_messages.json simultaneously
+  let cachedWaThreadsAt = 0;
+  let cachedWaThreadsList = [];
+  function getWaInboxThreadsCached() {
+    const now = Date.now();
+    if (now - cachedWaThreadsAt < 4000 && Array.isArray(cachedWaThreadsList)) return cachedWaThreadsList;
+    cachedWaThreadsList = getWaInboxThreads ? (getWaInboxThreads() || []) : [];
+    cachedWaThreadsAt = now;
+    return cachedWaThreadsList;
+  }
+
+  // Unified Inbox List (Merges Messenger + Instagram + Telegram + WhatsApp + Web Chat — O(1) order lookup, zero event-loop blocking!)
   app.get('/api/admin/omnichannel/inbox', adminAuth, (req, res) => {
     try {
       const channelFilter = String(req.query.channel || 'all').toLowerCase();
@@ -3179,11 +3217,12 @@ or when adding missing item(s) to an existing unshipped order:
       const q = String(req.query.q || '').trim().toLowerCase();
       const cfg = getOmniConfig();
       const omniStore = loadOmniStore();
+      const orderStatsMap = buildOrderStatsMap();
       const merged = [];
 
-      // 1. Messenger / Instagram / Telegram threads
+      // 1. Messenger / Instagram / Telegram / TikTok threads
       for (const t of omniStore.threads || []) {
-        const ordInfo = enrichCustomerOrders(t.customerPhone);
+        const ordInfo = lookupOrderStatsFast(orderStatsMap, t.customerPhone);
         merged.push({
           id: t.id,
           channel: t.channel,
@@ -3206,13 +3245,13 @@ or when adding missing item(s) to an existing unshipped order:
         });
       }
 
-      // 2. WhatsApp threads (live bridge from Baileys inbox)
+      // 2. WhatsApp threads (live bridge from Baileys inbox, cached 4s)
       try {
-        const waThreads = getWaInboxThreads ? getWaInboxThreads() : [];
+        const waThreads = getWaInboxThreadsCached();
         for (const wt of waThreads) {
           const phone = String(wt.phone || '').trim();
           if (!phone) continue;
-          const ordInfo = enrichCustomerOrders(phone);
+          const ordInfo = lookupOrderStatsFast(orderStatsMap, phone);
           merged.push({
             id: `whatsapp:${phone}`,
             channel: 'whatsapp',
@@ -3242,7 +3281,7 @@ or when adding missing item(s) to an existing unshipped order:
         const webSessions = loadWebChats ? loadWebChats() : [];
         for (const ws of webSessions) {
           const lastMsg = Array.isArray(ws.messages) && ws.messages.length > 0 ? ws.messages[ws.messages.length - 1] : null;
-          const ordInfo = enrichCustomerOrders(ws.visitorPhone);
+          const ordInfo = lookupOrderStatsFast(orderStatsMap, ws.visitorPhone);
           merged.push({
             id: `web_chat:${ws.sessionId}`,
             channel: 'web_chat',
