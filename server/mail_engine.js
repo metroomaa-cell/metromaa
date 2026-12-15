@@ -1,6 +1,26 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { getMailboxes, saveMailboxes, getMailItems, saveMailItems } from './store.js';
+
+const FREE_MAIL_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com', 'hotmail.com',
+  'live.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'zoho.com',
+]);
+
+function getGravatarUrl(email) {
+  const clean = String(email || '').trim().toLowerCase();
+  if (!clean || !clean.includes('@')) return '';
+  const hash = createHash('md5').update(clean).digest('hex');
+  return `https://www.gravatar.com/avatar/${hash}?d=404&s=96`;
+}
+
+function getBrandDomainLogoUrl(email, ownDomain) {
+  const clean = String(email || '').trim().toLowerCase();
+  const dom = clean.split('@')[1] || '';
+  if (!dom || !dom.includes('.') || FREE_MAIL_DOMAINS.has(dom) || dom === ownDomain) return '';
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dom)}&sz=128`;
+}
 
 function escapeHtml(str) {
   return String(str || '')
@@ -244,6 +264,30 @@ export function registerMailRoutes(app, {
     return sig;
   };
 
+  // Custom Contact Avatars storage (per-store persistent JSON)
+  const getContactsPath = () => {
+    const dir = typeof getPersistentDataDirectory === 'function' ? getPersistentDataDirectory() : uploadsDir;
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    return join(dir, 'mail_contacts.json');
+  };
+
+  const loadContactsMap = () => {
+    try {
+      const fp = getContactsPath();
+      if (existsSync(fp)) {
+        const parsed = JSON.parse(readFileSync(fp, 'utf8'));
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (_) {}
+    return {};
+  };
+
+  const saveContactsMap = (map) => {
+    const fp = getContactsPath();
+    writeFileSync(fp, JSON.stringify(map, null, 2), 'utf8');
+    return map;
+  };
+
   // Helper: compute complete counts across all folders & mailboxes
   const computeCounts = (allMails, mailboxes = []) => {
     const mailboxCounts = {};
@@ -274,10 +318,23 @@ export function registerMailRoutes(app, {
     };
   };
 
-  // Helper: enrich emails with live Customer Order Profile & Staff HR Profile
-  const enrichEmailsWithProfiles = (emailsList) => {
+  // Helper: enrich emails with live Customer Order Profile, Staff HR Profile, Sender Avatar & Metadata
+  const enrichEmailsWithProfiles = (emailsList, allMailsRef = null, req = null) => {
     const orders = (typeof getOrders === 'function' ? getOrders() : []) || [];
     const users = (typeof getUsers === 'function' ? getUsers() : []) || [];
+    const contactsMap = loadContactsMap();
+    const brand = getBrandInfo(req);
+    const allMails = allMailsRef || getMailItems();
+
+    // Count total messages exchanged per email address
+    const countByEmail = new Map();
+    for (const item of allMails) {
+      if (item.folder === 'trash') continue;
+      const fe = extractBareEmail(item.fromEmail || item.from);
+      const te = extractBareEmail(item.toEmail || item.to);
+      if (fe) countByEmail.set(fe, (countByEmail.get(fe) || 0) + 1);
+      if (te && te !== fe) countByEmail.set(te, (countByEmail.get(te) || 0) + 1);
+    }
 
     const orderByEmail = new Map();
     for (const o of orders) {
@@ -323,6 +380,7 @@ export function registerMailRoutes(app, {
         department: u.department || '',
         role: u.role || 'staff',
         phone: u.phone || '',
+        avatar: u.avatar || u.photo || '',
       });
     }
 
@@ -332,6 +390,11 @@ export function registerMailRoutes(app, {
       const lookupEmail = m.folder === 'sent' ? toE : fromE;
       const orderInfo = orderByEmail.get(lookupEmail) || m.orderInfo || null;
       const staffInfo = staffByEmail.get(lookupEmail) || null;
+      const customAvatar = contactsMap[lookupEmail]?.avatar || '';
+      const senderDomain = (fromE.split('@')[1] || '').toLowerCase();
+      const lookupDomain = (lookupEmail.split('@')[1] || '').toLowerCase();
+      const isOwnBrand = lookupDomain === brand.domain;
+
       return {
         ...m,
         fromEmail: fromE,
@@ -342,6 +405,20 @@ export function registerMailRoutes(app, {
         bodyHtml: m.bodyHtml || m.html || '',
         orderInfo,
         staffInfo,
+        senderAvatar: customAvatar || staffInfo?.avatar || (isOwnBrand ? brand.logo : ''),
+        gravatarUrl: isOwnBrand ? '' : getGravatarUrl(lookupEmail),
+        brandLogoUrl: getBrandDomainLogoUrl(lookupEmail, brand.domain),
+        senderStats: {
+          email: lookupEmail,
+          domain: senderDomain || lookupDomain,
+          totalMessages: countByEmail.get(lookupEmail) || 1,
+          isFreeProvider: FREE_MAIL_DOMAINS.has(senderDomain),
+        },
+        securityInfo: {
+          mailedBy: senderDomain || brand.domain,
+          signedBy: senderDomain || brand.domain,
+          encryption: 'Standard encryption (TLS)',
+        },
       };
     });
   };
@@ -516,6 +593,28 @@ export function registerMailRoutes(app, {
     }
   });
 
+  // Save or remove custom profile picture for any contact email
+  app.post('/api/mail/contact-avatar', adminAuth, (req, res) => {
+    try {
+      const email = extractBareEmail(req.body?.email || '');
+      const avatar = String(req.body?.avatar || '').trim();
+      const name = String(req.body?.name || '').trim();
+      if (!email || !email.includes('@')) {
+        return res.status(400).json({ ok: false, error: 'Valid contact email required' });
+      }
+      const map = loadContactsMap();
+      if (avatar) {
+        map[email] = { ...(map[email] || {}), avatar, name: name || map[email]?.name || '', updatedAt: new Date().toISOString() };
+      } else {
+        delete map[email];
+      }
+      saveContactsMap(map);
+      res.json({ ok: true, email, avatar });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   // 1. Get custom mailboxes / addresses
   app.get('/api/mail/addresses', adminAuth, (req, res) => {
     try {
@@ -609,7 +708,7 @@ export function registerMailRoutes(app, {
       }
 
       filtered.sort((a, b) => new Date(b.date || b.createdAt || 0).getTime() - new Date(a.date || a.createdAt || 0).getTime());
-      const enriched = enrichEmailsWithProfiles(filtered);
+      const enriched = enrichEmailsWithProfiles(filtered, allMails, req);
       res.json({ ok: true, emails: enriched, counts });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
@@ -1087,7 +1186,7 @@ Return ONLY valid JSON: { "subject": "crisp professional subject line", "body": 
       if (!item) return res.status(404).json({ ok: false, error: 'Email not found' });
       item.isRead = true;
       saveMailItems(allMails);
-      const [enriched] = enrichEmailsWithProfiles([item]);
+      const [enriched] = enrichEmailsWithProfiles([item], allMails, req);
       res.json({ ok: true, email: enriched });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });

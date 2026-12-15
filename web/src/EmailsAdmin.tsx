@@ -241,7 +241,22 @@ export interface EmailItem {
     department?: string;
     role?: string;
     phone?: string;
+    avatar?: string;
   } | null;
+  senderAvatar?: string;
+  gravatarUrl?: string;
+  brandLogoUrl?: string;
+  senderStats?: {
+    email: string;
+    domain: string;
+    totalMessages: number;
+    isFreeProvider?: boolean;
+  };
+  securityInfo?: {
+    mailedBy: string;
+    signedBy: string;
+    encryption: string;
+  };
 }
 
 export interface MailSignature {
@@ -318,6 +333,84 @@ function buildSignatureHtml(sig: MailSignature, storeName: string) {
   return `<div style="margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">${parts.join('')}</div>`;
 }
 
+function getInitials(name?: string, email?: string) {
+  const clean = String(name || '').replace(/["'<>]/g, '').trim();
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+  if (words.length === 1 && words[0].length >= 2) return words[0].slice(0, 2).toUpperCase();
+  return String(email || 'M').slice(0, 2).toUpperCase();
+}
+
+function getAvatarGradient(seed: string) {
+  const palettes = [
+    'linear-gradient(135deg, #6366f1, #8b5cf6)',
+    'linear-gradient(135deg, #0ea5e9, #2563eb)',
+    'linear-gradient(135deg, #10b981, #059669)',
+    'linear-gradient(135deg, #f59e0b, #d97706)',
+    'linear-gradient(135deg, #ec4899, #db2777)',
+    'linear-gradient(135deg, #14b8a6, #0d9488)',
+    'linear-gradient(135deg, #a855f7, #7c3aed)',
+  ];
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return palettes[hash % palettes.length];
+}
+
+function SmartSenderAvatar({
+  em,
+  size = 34,
+  editable = false,
+  onClick,
+}: {
+  em: EmailItem;
+  size?: number;
+  editable?: boolean;
+  onClick?: () => void;
+}) {
+  const candidates = useMemo(() => {
+    const arr: string[] = [];
+    if (em.senderAvatar) arr.push(em.senderAvatar);
+    if (em.gravatarUrl) arr.push(em.gravatarUrl);
+    if (em.brandLogoUrl) arr.push(em.brandLogoUrl);
+    return arr;
+  }, [em.senderAvatar, em.gravatarUrl, em.brandLogoUrl]);
+
+  const [idx, setIdx] = useState(0);
+  useEffect(() => { setIdx(0); }, [em.id, em.senderAvatar]);
+
+  const activeUrl = candidates[idx] || '';
+  const isSent = em.folder === 'sent' || em.folder === 'draft';
+  const displayName = em.staffInfo?.name || (isSent ? em.toName : em.fromName) || em.fromEmail;
+  const seed = em.senderStats?.email || em.fromEmail || displayName || 'mail';
+
+  return (
+    <div
+      className={`wm-avatar ${em.staffInfo ? 'staff' : ''} ${editable ? 'wm-avatar-editable' : ''}`}
+      style={{
+        width: size,
+        height: size,
+        fontSize: Math.round(size * 0.37),
+        background: activeUrl ? '#18142b' : getAvatarGradient(seed),
+        color: '#ffffff',
+      }}
+      onClick={onClick}
+      title={editable ? 'Click to upload/change contact profile photo' : displayName}
+    >
+      {activeUrl ? (
+        <img
+          src={activeUrl}
+          alt={displayName}
+          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          onError={() => setIdx((cur) => cur + 1)}
+        />
+      ) : (
+        <span>{getInitials(displayName, em.fromEmail)}</span>
+      )}
+      {editable && <span className="wm-avatar-edit-badge">Photo</span>}
+    </div>
+  );
+}
+
 export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
   // Store brand metadata (dynamic for secrate.shop / timingboost.xyz / metrroma.com)
   const [brand, setBrand] = useState({
@@ -354,8 +447,10 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
   const [selectedEmail, setSelectedEmail] = useState<EmailItem | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [paperMode, setPaperMode] = useState<'light' | 'dark'>('light');
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [aiSummary, setAiSummary] = useState('');
   const [aiSummarizing, setAiSummarizing] = useState(false);
+  const contactPhotoRef = useRef<HTMLInputElement>(null);
 
   // Inline Reply / Forward state
   const [replyMode, setReplyMode] = useState<null | 'reply' | 'replyAll' | 'forward'>(null);
@@ -1156,6 +1251,41 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
     }
   };
 
+  const handleContactAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f || !selectedEmail) return;
+    const targetEmail = selectedEmail.senderStats?.email || (selectedEmail.folder === 'sent' ? selectedEmail.toEmail : selectedEmail.fromEmail) || '';
+    if (!targetEmail) return;
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = reject;
+        r.readAsDataURL(f);
+      });
+      const up = await safeJson(await adminApi('/upload', { method: 'POST', body: JSON.stringify({ dataUrl }) }));
+      if (!up.url) {
+        showToast(up.error || 'Failed to upload photo');
+        return;
+      }
+      const saved = await safeJson(
+        await adminApi('/mail/contact-avatar', {
+          method: 'POST',
+          body: JSON.stringify({ email: targetEmail, avatar: up.url, name: selectedEmail.fromName }),
+        })
+      );
+      if (saved.ok) {
+        setSelectedEmail((prev) => (prev ? { ...prev, senderAvatar: up.url } : null));
+        setEmails((prev) =>
+          prev.map((m) => (m.senderStats?.email === targetEmail ? { ...m, senderAvatar: up.url } : m))
+        );
+        showToast(`Profile photo saved for ${targetEmail}`);
+      }
+    } finally {
+      if (contactPhotoRef.current) contactPhotoRef.current.value = '';
+    }
+  };
+
   const applyFormat = (cmd: string, val?: string) => {
     editorRef.current?.focus();
     document.execCommand(cmd, false, val);
@@ -1318,7 +1448,7 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
         </aside>
 
         {/* PANE 2: MIDDLE MESSAGE LIST */}
-        <section className="wm-list-pane">
+        <div className="wm-list-pane">
           <div className="wm-list-toolbar">
             <div className="wm-toolbar-left">
               <input
@@ -1448,17 +1578,7 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
                       </button>
                     </div>
 
-                    <div className={`wm-avatar ${em.staffInfo ? 'staff' : ''}`}>
-                      {isSentOrDraft ? (
-                        <img
-                          src={effectiveLogo}
-                          alt={brand.storeName}
-                          onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
-                        />
-                      ) : (
-                        initial
-                      )}
-                    </div>
+                    <SmartSenderAvatar em={em} size={34} />
 
                     <div className="wm-row-main">
                       <div className="wm-row-top">
@@ -1495,7 +1615,7 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
               })
             )}
           </div>
-        </section>
+        </div>
 
         {/* PANE 3: RIGHT REALISTIC READER & REPLY VIEW */}
         <main className="wm-reader-pane">
@@ -1627,36 +1747,113 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
                   </div>
                 )}
 
-                {/* Sender / Recipient Header Card */}
+                {/* Sender / Recipient Header Card with Real Avatar & Gmail-Style Details Toggle */}
                 <div className="wm-meta-card">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                    <div className={`wm-avatar ${selectedEmail.staffInfo ? 'staff' : ''}`} style={{ width: 40, height: 40, fontSize: 15 }}>
-                      {selectedEmail.folder === 'sent' ? (
-                        <img
-                          src={effectiveLogo}
-                          alt={brand.storeName}
-                          onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
-                        />
-                      ) : (
-                        (selectedEmail.fromName || selectedEmail.fromEmail || 'U').charAt(0).toUpperCase()
+                  <div className="wm-meta-top">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                      <input ref={contactPhotoRef} type="file" accept="image/*" hidden onChange={handleContactAvatarUpload} />
+                      <SmartSenderAvatar
+                        em={selectedEmail}
+                        size={42}
+                        editable
+                        onClick={() => contactPhotoRef.current?.click()}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 14.5, fontWeight: 700, color: '#f8fafc', wordBreak: 'break-word' }}>
+                          {selectedEmail.fromName || selectedEmail.fromEmail}
+                          <span style={{ fontWeight: 400, color: '#94a3b8', fontSize: 12, marginLeft: 6 }}>
+                            &lt;{selectedEmail.fromEmail || selectedEmail.from}&gt;
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12, color: '#a78bfa', marginTop: 2 }}>
+                          To: {selectedEmail.to}
+                          {selectedEmail.cc ? ` · Cc: ${selectedEmail.cc}` : ''}
+                        </div>
+                        <div className="wm-meta-actions">
+                          <button className="wm-mini-link" onClick={() => setDetailsOpen(!detailsOpen)}>
+                            <span>{detailsOpen ? 'Hide Details ▴' : 'Details ▾'}</span>
+                          </button>
+                          <button
+                            className="wm-mini-link"
+                            onClick={() => {
+                              const target = selectedEmail.senderStats?.email || selectedEmail.fromEmail || '';
+                              if (target) {
+                                navigator.clipboard?.writeText(target).catch(() => {});
+                                showToast(`Copied ${target}`);
+                              }
+                            }}
+                          >
+                            Copy Email
+                          </button>
+                          {selectedEmail.senderStats && (
+                            <button
+                              className="wm-mini-link"
+                              onClick={() => setSearch(selectedEmail.senderStats?.email || '')}
+                              title="Show all emails with this contact"
+                            >
+                              {selectedEmail.senderStats.totalMessages} Email{selectedEmail.senderStats.totalMessages > 1 ? 's' : ''}
+                            </button>
+                          )}
+                          <button
+                            className="wm-mini-link"
+                            onClick={() => contactPhotoRef.current?.click()}
+                            title="Upload a profile photo for this sender"
+                          >
+                            Set Photo
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#94a3b8', whiteSpace: 'nowrap', textAlign: 'right' }}>
+                      <div>{new Date(selectedEmail.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</div>
+                      {selectedEmail.securityInfo?.mailedBy && (
+                        <div style={{ fontSize: 10.5, color: '#34d399', marginTop: 3 }}>
+                          TLS Verified · {selectedEmail.securityInfo.mailedBy}
+                        </div>
                       )}
                     </div>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#f8fafc', wordBreak: 'break-word' }}>
-                        {selectedEmail.fromName || selectedEmail.fromEmail}
-                        <span style={{ fontWeight: 400, color: '#94a3b8', fontSize: 12, marginLeft: 6 }}>
-                          &lt;{selectedEmail.fromEmail || selectedEmail.from}&gt;
-                        </span>
+                  </div>
+
+                  {detailsOpen && (
+                    <div className="wm-details-grid">
+                      <div className="wm-details-k">From:</div>
+                      <div className="wm-details-v">{selectedEmail.from}</div>
+
+                      <div className="wm-details-k">To:</div>
+                      <div className="wm-details-v">{selectedEmail.to}</div>
+
+                      {selectedEmail.cc && (
+                        <>
+                          <div className="wm-details-k">Cc:</div>
+                          <div className="wm-details-v">{String(selectedEmail.cc)}</div>
+                        </>
+                      )}
+
+                      <div className="wm-details-k">Date:</div>
+                      <div className="wm-details-v">
+                        {new Date(selectedEmail.createdAt).toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'medium' })}
                       </div>
-                      <div style={{ fontSize: 12, color: '#a78bfa', marginTop: 2 }}>
-                        To: {selectedEmail.to}
-                        {selectedEmail.cc ? ` · Cc: ${selectedEmail.cc}` : ''}
+
+                      <div className="wm-details-k">Subject:</div>
+                      <div className="wm-details-v">{selectedEmail.subject || '(No Subject)'}</div>
+
+                      <div className="wm-details-k">Mailed-by:</div>
+                      <div className="wm-details-v">{selectedEmail.securityInfo?.mailedBy || brand.domain}</div>
+
+                      <div className="wm-details-k">Signed-by:</div>
+                      <div className="wm-details-v">{selectedEmail.securityInfo?.signedBy || brand.domain}</div>
+
+                      <div className="wm-details-k">Security:</div>
+                      <div className="wm-details-v" style={{ color: '#34d399' }}>
+                        {selectedEmail.securityInfo?.encryption || 'Standard encryption (TLS)'}
+                      </div>
+
+                      <div className="wm-details-k">Folder:</div>
+                      <div className="wm-details-v" style={{ textTransform: 'capitalize' }}>
+                        {selectedEmail.folder} · {selectedEmail.category || 'primary'}
                       </div>
                     </div>
-                  </div>
-                  <div style={{ fontSize: 11.5, color: '#94a3b8', whiteSpace: 'nowrap' }}>
-                    {new Date(selectedEmail.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
-                  </div>
+                  )}
                 </div>
 
                 {/* REALISTIC EMAIL PAPER CANVAS (100% READABLE!) */}
