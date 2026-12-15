@@ -267,8 +267,8 @@ export function registerStaffEnterpriseRoutes(app, deps) {
     const key = String(username || '').toLowerCase();
     const saved = store.staffProfiles?.[key] || {};
     return {
-      department: saved.department || (userObj?.role === 'manager' ? 'manager' : 'telesales'),
-      baseSalary: Number(saved.baseSalary ?? 10000),
+      department: saved.department || userObj?.department || (userObj?.role === 'manager' ? 'manager' : 'telesales'),
+      baseSalary: Number(saved.baseSalary ?? userObj?.baseSalary ?? 10000),
       deliveredCommission: Number(saved.deliveredCommission ?? userObj?.commissionPerOrder ?? 15),
       returnPenalty: Number(saved.returnPenalty ?? 20),
       returnPenaltyThresholdPct: Number(saved.returnPenaltyThresholdPct ?? 15),

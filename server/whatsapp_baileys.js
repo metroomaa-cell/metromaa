@@ -35,6 +35,11 @@ let connectedPhone = '';
 let connectionError = null;
 let consecutiveFailures = 0;
 const recentMessageMap = new Map(); // id -> message proto
+let _hrInboundWhatsAppHandler = null;
+export function setHrInboundWhatsAppHandler(fn) {
+  _hrInboundWhatsAppHandler = typeof fn === 'function' ? fn : null;
+}
+
 const processedIncomingMessageIds = new Map(); // message id -> processed timestamp
 const profilePictureCache = new Map();
 const profilePictureInflight = new Map();
@@ -743,6 +748,16 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
   if (automationPause) {
     console.log(`[Bot Silenced] Automation paused for ${remoteJid} (${automationPause.reason}) until the handoff window expires.`);
     return;
+  }
+
+  // 0. Saika AI Corporate HR Two-Way Staff Check-In Reply Interceptor
+  if (_hrInboundWhatsAppHandler && phone && rawText) {
+    try {
+      const handledByHr = await _hrInboundWhatsAppHandler(phone, rawText);
+      if (handledByHr) return;
+    } catch (hrErr) {
+      console.error('[Saika HR WA Reply Intercept Error]:', hrErr?.message || hrErr);
+    }
   }
 
   // If human representative has spoken in this chat within the last 2 hours, STAY COMPLETELY SILENT!

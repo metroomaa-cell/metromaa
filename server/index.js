@@ -25,7 +25,7 @@ try {
 try { dns.setDefaultResultOrder('ipv4first'); } catch {}
 import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, setStaffUnavailableChecker, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit, getPaymentSmsLogs, addPaymentSmsLog, markPaymentSmsMatched } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
-import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber } from './whatsapp_baileys.js';
+import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber, setHrInboundWhatsAppHandler } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, pauseAiForChat, resumeAiForChat, isAiPausedForChat, setWhatsAppVerifierDeps } from './whatsapp_ai_agent.js';
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate } from './mail_engine.js';
@@ -36,9 +36,11 @@ import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_orde
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
 import { extractLiveLandingProducts, extractLandingAsProduct, resolvePreferredProductUrl } from './landing_product_extractor.js';
 import { registerStaffEnterpriseRoutes } from './staff_enterprise_engine.js';
+import { registerCorporateHrAndSupervisorRoutes, validateEmployeeAccess, generateNextEmployeeId } from './corporate_hr_engine.js';
 
 let omniNotifyOrderLifecycle = null;
 let staffEnterpriseApi = null;
+let corporateHrApi = null;
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 initStorageProtection();
@@ -2333,7 +2335,29 @@ function resolveAuth(req) {
     session.role = currentUser.role;
     session.name = currentUser.name;
     session.email = currentUser.email || '';
+    session.phone = currentUser.phone || '';
+    session.employeeId = currentUser.employeeId || '';
+    session.tier = currentUser.tier || 'management_executive';
+    session.designation = currentUser.designation || '';
+    session.department = currentUser.department || '';
     session.allowedProducts = Array.isArray(currentUser.allowedProducts) ? currentUser.allowedProducts : [];
+    session.allowedTabs = Array.isArray(currentUser.allowedTabs) ? currentUser.allowedTabs : null;
+    session.permissions = currentUser.permissions || {};
+    session.canAccessSaika = !!(currentUser.canAccessSaika || currentUser.permissions?.canAccessSaika);
+    session.panelLoginEnabled = currentUser.panelLoginEnabled !== false;
+    session.suspended = !!currentUser.suspended;
+    session.expiresAtAccount = currentUser.expiresAt || '';
+    session.enforceShiftHours = !!currentUser.enforceShiftHours;
+    session.shiftStart = currentUser.shiftStart || '10:00';
+    session.shiftEnd = currentUser.shiftEnd || '20:00';
+    session.singleDeviceOnly = !!currentUser.singleDeviceOnly;
+    session.maxDiscountTk = Number(currentUser.maxDiscountTk ?? 0);
+    session.mustChangePassword = !!currentUser.mustChangePassword;
+  }
+  const nowMs = Date.now();
+  const prevActiveMs = session.lastActive ? new Date(session.lastActive).getTime() : 0;
+  if (!prevActiveMs || (nowMs - prevActiveMs) > 60000) {
+    session.lastActive = new Date(nowMs).toISOString();
     persistAdminSessions();
   }
   return session;
@@ -2342,6 +2366,22 @@ function adminAuth(req, res, next) {
   if (!hasAdminAccess()) return res.status(503).json({ error: 'admin disabled: set ADMIN_TOKEN' });
   const auth = resolveAuth(req);
   if (!auth) return res.status(401).json({ error: 'unauthorized: session expired or invalid' });
+  if (auth.role !== 'owner') {
+    const accessCheck = validateEmployeeAccess({
+      ...auth,
+      expiresAt: auth.expiresAtAccount || '',
+    });
+    if (!accessCheck.allowed) {
+      if (['ACCOUNT_SUSPENDED', 'ACCESS_EXPIRED', 'HR_ONLY_ACCOUNT'].includes(accessCheck.code)) {
+        const tok = req.get('x-admin-token') || req.query?.token || '';
+        if (tok) {
+          sessions.delete(sessionKey(tok));
+          persistAdminSessions();
+        }
+      }
+      return res.status(403).json({ error: accessCheck.error, code: accessCheck.code });
+    }
+  }
   if (staffEnterpriseApi && typeof staffEnterpriseApi.isIpAllowedForStaff === 'function') {
     const ipCheck = staffEnterpriseApi.isIpAllowedForStaff(auth, getClientIp(req));
     if (ipCheck && ipCheck.allowed === false) {
@@ -2592,6 +2632,20 @@ app.post('/api/admin/login', async (req, res) => {
     return res.status(401).json({ error: 'Wrong email, username, or password. All 3 credentials must match.' });
   }
 
+  // Corporate HR Access Guardrails (Suspended, HR-Only, Contract Expiry, Shift-Hours Lock — Owner NEVER locked!)
+  const corpAccess = validateEmployeeAccess(user);
+  if (!corpAccess.allowed) {
+    addLoginAudit({
+      username: user.username || u,
+      email: emailInput,
+      ip: clientIp,
+      userAgent: req.headers['user-agent'] || '',
+      status: 'failed',
+      reason: `Blocked: ${corpAccess.code}`,
+    });
+    return res.status(403).json({ error: corpAccess.error, code: corpAccess.code });
+  }
+
   if (staffEnterpriseApi && typeof staffEnterpriseApi.isIpAllowedForStaff === 'function') {
     const ipCheck = staffEnterpriseApi.isIpAllowedForStaff(user, clientIp);
     if (ipCheck && ipCheck.allowed === false) {
@@ -2612,8 +2666,8 @@ app.post('/api/admin/login', async (req, res) => {
   const ig = getIntegrations();
   const emailActive = !!(ig.email?.enabled && (ig.email?.resendApiKey || ig.email?.host));
 
-  // Security Policy: OTP verification code strictly required for Owner and ALL Staff
-  if (emailActive) {
+  // Security Policy: OTP verification code required unless skipOtp is explicitly enabled by Owner
+  if (emailActive && !user.skipOtp) {
     const targetEmail = user.role === 'owner'
       ? getOwnerEmail().trim()
       : String(user.email || '').trim();
@@ -2685,6 +2739,13 @@ app.post('/api/admin/login', async (req, res) => {
   }
 
   // Fallback: direct 30-day session if email is disabled or skipOtp is enabled
+  if (user.role !== 'owner' && user.singleDeviceOnly) {
+    for (const [oldKey, oldSess] of sessions.entries()) {
+      if (String(oldSess.username || '').toLowerCase() === String(user.username || '').toLowerCase()) {
+        sessions.delete(oldKey);
+      }
+    }
+  }
   const token = 's_' + randomBytes(24).toString('hex');
   const expiresAt = Date.now() + SESSION_TTL_MS;
   const sKey = sessionKey(token);
@@ -2750,7 +2811,17 @@ app.post('/api/admin/verify-otp', (req, res) => {
     return res.status(400).json({ error: `Invalid OTP code. Please check your email. (${5 - pending.attempts} attempts remaining)` });
   }
 
-  // Valid OTP! Issue 30-day session
+  // Valid OTP! Issue 30-day session (enforce Single-Device Lock if configured on user)
+  const freshOtpUser = pending.role !== 'owner'
+    ? getUsers().find((x) => String(x.username || '').toLowerCase() === String(pending.username || '').toLowerCase())
+    : null;
+  if (freshOtpUser?.singleDeviceOnly) {
+    for (const [oldKey, oldSess] of sessions.entries()) {
+      if (String(oldSess.username || '').toLowerCase() === String(pending.username || '').toLowerCase()) {
+        sessions.delete(oldKey);
+      }
+    }
+  }
   const token = 's_' + randomBytes(24).toString('hex');
   const expiresAt = Date.now() + SESSION_TTL_MS;
   const sKey = sessionKey(token);
@@ -3010,6 +3081,7 @@ app.post('/api/admin/change-password', adminAuth, (req, res) => {
   const { salt, hash } = makeHash(String(newPassword));
   u.salt = salt;
   u.hash = hash;
+  u.mustChangePassword = false;
   saveUsers(users);
   for (const [key, session] of sessions) if (session.username === admin.username) sessions.delete(key);
   persistAdminSessions();
@@ -3033,6 +3105,12 @@ app.get('/api/admin/me', adminAuth, (req, res) => {
   const hasSaika = isOwner || !!(freshUser ? (freshUser.canAccessSaika || freshUser.permissions?.canAccessSaika) : (admin.canAccessSaika || admin.permissions?.canAccessSaika));
   res.json({
     ...admin,
+    employeeId: freshUser?.employeeId || (isOwner ? 'CEO-001' : ''),
+    designation: freshUser?.designation || (isOwner ? 'Store Owner' : ''),
+    department: freshUser?.department || (isOwner ? 'Executive' : ''),
+    allowedTabs: isOwner ? null : (Array.isArray(freshUser?.allowedTabs) ? freshUser.allowedTabs : null),
+    mustChangePassword: isOwner ? false : !!freshUser?.mustChangePassword,
+    maxDiscountTk: isOwner ? 999999 : Number(freshUser?.maxDiscountTk ?? 0),
     canAccessSaika: hasSaika,
     permissions: { ...(admin.permissions || {}), ...(freshUser?.permissions || {}), canAccessSaika: hasSaika }
   });
@@ -3044,54 +3122,147 @@ app.post('/api/admin/logout', adminAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/admin/users', adminAuth, requireRole('owner'), (_q, res) => res.json(getUsers().map((u) => ({ id: u.id, username: u.username, name: u.name, email: u.email || '', role: u.role, skipOtp: !!u.skipOtp, allowedProducts: Array.isArray(u.allowedProducts) ? u.allowedProducts : [], canAccessSaika: !!u.canAccessSaika }))));
+function formatUserForDirectory(u) {
+  return {
+    id: u.id,
+    employeeId: u.employeeId || '',
+    username: u.username,
+    name: u.name,
+    email: u.email || '',
+    phone: u.phone || '',
+    role: u.role,
+    tier: u.tier || 'management_executive',
+    designation: u.designation || (u.role === 'manager' ? 'Manager' : 'Sales Executive / Telesales'),
+    department: u.department || 'Sales & Telesales',
+    joiningDate: u.joiningDate || String(u.createdAt || '').slice(0, 10),
+    reportsTo: u.reportsTo || 'owner',
+    baseSalary: Number(u.baseSalary || 0),
+    dailyTarget: Number(u.dailyTarget ?? 25),
+    commissionPerOrder: Number(u.commissionPerOrder ?? 0),
+    shiftStart: u.shiftStart || '10:00',
+    shiftEnd: u.shiftEnd || '20:00',
+    panelLoginEnabled: u.panelLoginEnabled !== false,
+    suspended: !!u.suspended,
+    expiresAt: u.expiresAt || '',
+    enforceShiftHours: !!u.enforceShiftHours,
+    singleDeviceOnly: !!u.singleDeviceOnly,
+    mustChangePassword: !!u.mustChangePassword,
+    maxDiscountTk: Number(u.maxDiscountTk ?? 0),
+    skipOtp: !!u.skipOtp,
+    allowedProducts: Array.isArray(u.allowedProducts) ? u.allowedProducts : [],
+    allowedTabs: Array.isArray(u.allowedTabs) ? u.allowedTabs : null,
+    permissions: u.permissions || {},
+    canAccessSaika: !!(u.canAccessSaika || u.permissions?.canAccessSaika),
+    createdAt: u.createdAt || '',
+  };
+}
+
+app.get('/api/admin/users', adminAuth, requireRole('owner'), (_q, res) => res.json(getUsers().map(formatUserForDirectory)));
 
 app.post('/api/admin/users', adminAuth, requireRole('owner'), async (req, res) => {
   const b = req.body || {};
-  const username = String(b.username || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+  const users = getUsers();
+  const panelLoginEnabled = b.panelLoginEnabled !== false;
+  const employeeId = String(b.employeeId || '').trim() || generateNextEmployeeId(users);
+  const rawUname = String(b.username || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+  const username = rawUname || (!panelLoginEnabled ? `hr_${employeeId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${Date.now().toString(36).slice(-3)}` : '');
   const name = String(b.name || '').trim() || username;
   const email = String(b.email || '').trim().toLowerCase();
+  const phone = String(b.phone || '').trim();
   const role = ['manager', 'staff'].includes(b.role) ? b.role : 'staff';
+  const tier = ['top_management', 'management_executive', 'support_staff'].includes(b.tier) ? b.tier : 'management_executive';
+  const designation = String(b.designation || '').trim() || (role === 'manager' ? 'Manager' : 'Sales Executive / Telesales');
+  const department = String(b.department || '').trim() || 'Sales & Telesales';
+  const joiningDate = String(b.joiningDate || '').trim() || new Date().toISOString().slice(0, 10);
+  const reportsTo = String(b.reportsTo || 'owner').trim().toLowerCase();
+  const baseSalary = Math.max(0, Number(b.baseSalary || 0));
+  const dailyTarget = Math.max(1, Number(b.dailyTarget ?? 25));
+  const commissionPerOrder = Math.max(0, Number(b.commissionPerOrder ?? 0));
+  const shiftStart = String(b.shiftStart || '10:00').trim();
+  const shiftEnd = String(b.shiftEnd || '20:00').trim();
   const allowedProducts = Array.isArray(b.allowedProducts) ? b.allowedProducts.map(String) : [];
-  const password = String(b.password || '');
+  const allowedTabs = Array.isArray(b.allowedTabs) ? b.allowedTabs.map(String) : null;
+  const permissions = (b.permissions && typeof b.permissions === 'object') ? { ...b.permissions } : { maskPhone: true, canExportCsv: false };
+  const password = String(b.password || '') || (!panelLoginEnabled ? randomBytes(16).toString('hex') : '');
   const skipOtp = !!b.skipOtp;
-  const canAccessSaika = !!b.canAccessSaika;
-  if (!username || password.length < 4) return res.status(400).json({ error: 'Username and a 4+ character password are required' });
-  if (!skipOtp && (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) {
+  const canAccessSaika = !!(b.canAccessSaika || permissions.canAccessSaika);
+  permissions.canAccessSaika = canAccessSaika;
+  const enforceShiftHours = !!b.enforceShiftHours;
+  const singleDeviceOnly = !!b.singleDeviceOnly;
+  const mustChangePassword = panelLoginEnabled && !!b.mustChangePassword;
+  const maxDiscountTk = Math.max(0, Number(b.maxDiscountTk ?? 0));
+  const expiresAt = String(b.expiresAt || '').trim();
+
+  if (panelLoginEnabled && (!username || password.length < 4)) {
+    return res.status(400).json({ error: 'Username and a 4+ character password are required' });
+  }
+  if (panelLoginEnabled && !skipOtp && (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) {
     return res.status(400).json({ error: 'স্টাফের নিজস্ব ভেরিফিকেশন কোডের জন্য একটি সঠিক ইমেইল ঠিকানা দেওয়া আবশ্যক।' });
   }
-  const users = getUsers();
   if (users.find((u) => u.username === username)) return res.status(400).json({ error: 'username already exists' });
   const { salt, hash } = makeHash(password);
-  const newUser = { id: 'u' + Date.now().toString(36), username, name, email, role, skipOtp, allowedProducts, canAccessSaika, salt, hash, createdAt: new Date().toISOString() };
+  const newUser = {
+    id: 'u' + Date.now().toString(36),
+    employeeId,
+    username,
+    name,
+    email,
+    phone,
+    role,
+    tier,
+    designation,
+    department,
+    joiningDate,
+    reportsTo,
+    baseSalary,
+    dailyTarget,
+    commissionPerOrder,
+    shiftStart,
+    shiftEnd,
+    panelLoginEnabled,
+    suspended: false,
+    expiresAt,
+    enforceShiftHours,
+    singleDeviceOnly,
+    mustChangePassword,
+    maxDiscountTk,
+    skipOtp,
+    allowedProducts,
+    allowedTabs,
+    permissions,
+    canAccessSaika,
+    salt,
+    hash,
+    createdAt: new Date().toISOString(),
+  };
   users.push(newUser);
   saveUsers(users);
 
   // Send onboarding email to new staff member
-  if (email) {
+  if (email && panelLoginEnabled) {
     const brand = resolveStoreBrand(req);
     const host = req.get('host') || brand.domain;
-    const loginUrl = `${req.protocol}://${host}/admin`;
+    const loginUrl = `${req.protocol}://${host}/wp-admin`;
     sendEmail(
       email,
-      `Welcome to ${brand.name} Admin Team — Your Login Credentials`,
+      `Welcome to ${brand.name} Corporate Team — ${designation} (${employeeId})`,
       `
-      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:520px;margin:0 auto;padding:28px;background:#17120E;color:#ECE4D8;border-radius:18px;border:1px solid rgba(231,180,134,0.3);">
-        <div style="font-size:24px;font-weight:700;margin-bottom:6px;color:#ECE4D8;">${brand.name.toLowerCase()}<span style="color:#E7B486;">.</span> <span style="font-size:14px;color:#A99E8E;font-weight:400;">staff onboarding</span></div>
-        <p style="color:#A99E8E;font-size:14px;margin:12px 0 20px;">Hi <b>${name}</b>, your admin account has been created with the role of <b>${role.toUpperCase()}</b>.</p>
-        <div style="background:rgba(231,180,134,0.08);border:1px solid rgba(231,180,134,0.25);border-radius:14px;padding:20px;margin:18px 0;line-height:1.7;">
-          <div style="margin-bottom:8px;"><span style="color:#A99E8E;font-size:13px;">Login URL:</span><br><a href="${loginUrl}" style="color:#E7B486;font-weight:600;word-break:break-all;">${loginUrl}</a></div>
-          <div style="margin-bottom:8px;"><span style="color:#A99E8E;font-size:13px;">Username:</span><br><code style="background:rgba(0,0,0,0.4);padding:4px 8px;border-radius:6px;color:#ECE4D8;font-size:14px;">${username}</code></div>
-          <div style="color:#A99E8E;font-size:13px;">For security, your temporary password is shared separately by the store owner. Never share your password or verification code.</div>
+      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:540px;margin:0 auto;padding:28px;background:#13111c;color:#e2e8f0;border-radius:16px;border:1px solid rgba(167,139,250,0.3);">
+        <div style="font-size:22px;font-weight:700;margin-bottom:6px;color:#ffffff;">${brand.name} <span style="font-size:13px;color:#a78bfa;font-weight:600;">· Corporate Onboarding</span></div>
+        <p style="color:#94a3b8;font-size:14px;margin:12px 0 18px;">Hi <b>${name}</b> (${employeeId}), welcome aboard as <b>${designation}</b> (${department}).</p>
+        <div style="background:#181628;border:1px solid rgba(139,92,246,0.25);border-radius:12px;padding:18px;margin:16px 0;line-height:1.75;font-size:13.5px;">
+          <div><span style="color:#94a3b8;">Login URL:</span> <a href="${loginUrl}" style="color:#c4b5fd;font-weight:600;">${loginUrl}</a></div>
+          <div><span style="color:#94a3b8;">Username:</span> <code style="background:rgba(0,0,0,0.4);padding:2px 8px;border-radius:6px;color:#fff;">${username}</code></div>
+          <div><span style="color:#94a3b8;">Shift Hours:</span> ${shiftStart} – ${shiftEnd}</div>
         </div>
-        <p style="color:#6F665A;font-size:12px;line-height:1.5;">🔒 Security Notice: Your session automatically expires every 30 days. When signing in, you will be prompted for an email OTP verification.</p>
+        <p style="color:#64748b;font-size:12px;line-height:1.5;">🔒 Your temporary password is shared separately by HR/Owner. Never share your credentials or OTP code.</p>
       </div>
       `,
       { req }
     ).catch(() => {});
   }
 
-  res.status(201).json({ username, name, email, role, skipOtp, allowedProducts });
+  res.status(201).json(formatUserForDirectory(newUser));
 });
 
 app.patch('/api/admin/users/:id', adminAuth, requireRole('owner'), (req, res) => {
@@ -3101,7 +3272,26 @@ app.patch('/api/admin/users/:id', adminAuth, requireRole('owner'), (req, res) =>
   const b = req.body || {};
   if (b.name != null) u.name = String(b.name).trim() || u.name;
   if (b.email != null) u.email = String(b.email).trim().toLowerCase();
+  if (b.phone != null) u.phone = String(b.phone).trim();
+  if (b.employeeId != null && String(b.employeeId).trim()) u.employeeId = String(b.employeeId).trim();
   if (b.role && ['manager', 'staff'].includes(b.role)) u.role = b.role;
+  if (b.tier && ['top_management', 'management_executive', 'support_staff'].includes(b.tier)) u.tier = b.tier;
+  if (b.designation != null) u.designation = String(b.designation).trim();
+  if (b.department != null) u.department = String(b.department).trim();
+  if (b.joiningDate != null) u.joiningDate = String(b.joiningDate).trim();
+  if (b.reportsTo != null) u.reportsTo = String(b.reportsTo).trim().toLowerCase();
+  if (b.baseSalary != null) u.baseSalary = Math.max(0, Number(b.baseSalary || 0));
+  if (b.dailyTarget != null) u.dailyTarget = Math.max(1, Number(b.dailyTarget || 25));
+  if (b.commissionPerOrder != null) u.commissionPerOrder = Math.max(0, Number(b.commissionPerOrder || 0));
+  if (b.shiftStart != null) u.shiftStart = String(b.shiftStart).trim();
+  if (b.shiftEnd != null) u.shiftEnd = String(b.shiftEnd).trim();
+  if (b.panelLoginEnabled != null) u.panelLoginEnabled = Boolean(b.panelLoginEnabled);
+  if (b.suspended != null) u.suspended = Boolean(b.suspended);
+  if (b.expiresAt != null) u.expiresAt = String(b.expiresAt).trim();
+  if (b.enforceShiftHours != null) u.enforceShiftHours = Boolean(b.enforceShiftHours);
+  if (b.singleDeviceOnly != null) u.singleDeviceOnly = Boolean(b.singleDeviceOnly);
+  if (b.mustChangePassword != null) u.mustChangePassword = Boolean(b.mustChangePassword);
+  if (b.maxDiscountTk != null) u.maxDiscountTk = Math.max(0, Number(b.maxDiscountTk || 0));
   if (b.skipOtp != null) u.skipOtp = !!b.skipOtp;
   if (b.canAccessSaika != null) {
     u.canAccessSaika = !!b.canAccessSaika;
@@ -3112,7 +3302,10 @@ app.patch('/api/admin/users/:id', adminAuth, requireRole('owner'), (req, res) =>
     if (b.permissions.canAccessSaika != null) u.canAccessSaika = !!b.permissions.canAccessSaika;
   }
   if (Array.isArray(b.allowedProducts)) u.allowedProducts = b.allowedProducts.map(String);
-  if (!u.skipOtp && (!u.email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(u.email))) {
+  if (b.allowedTabs === null || Array.isArray(b.allowedTabs)) {
+    u.allowedTabs = Array.isArray(b.allowedTabs) ? b.allowedTabs.map(String) : null;
+  }
+  if (u.panelLoginEnabled !== false && !u.skipOtp && (!u.email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(u.email))) {
     return res.status(400).json({ error: '2FA OTP চালু রাখতে স্টাফের নিজস্ব ইমেইল ঠিকানা অবশ্যই দিতে হবে।' });
   }
   if (b.password && String(b.password).length < 4) return res.status(400).json({ error: 'Password must be at least 4 characters' });
@@ -3121,8 +3314,14 @@ app.patch('/api/admin/users/:id', adminAuth, requireRole('owner'), (req, res) =>
     u.salt = salt;
     u.hash = hash;
   }
+  if (u.suspended || u.panelLoginEnabled === false) {
+    for (const [k, s] of sessions.entries()) {
+      if (String(s.username || '').toLowerCase() === String(u.username || '').toLowerCase()) sessions.delete(k);
+    }
+    persistAdminSessions();
+  }
   saveUsers(users);
-  res.json({ id: u.id, username: u.username, name: u.name, email: u.email || '', role: u.role, skipOtp: !!u.skipOtp, allowedProducts: Array.isArray(u.allowedProducts) ? u.allowedProducts : [] });
+  res.json(formatUserForDirectory(u));
 });
 
 app.post('/api/admin/users/:id/test-otp', adminAuth, requireRole('owner'), async (req, res) => {
@@ -3183,6 +3382,10 @@ setInterval(cleanExpiredOrderLocks, 10000);
 
 app.get('/api/orders', adminAuth, (req, res) => {
   let list = getOrders();
+  if (req.admin.role !== 'owner' && req.admin.permissions?.viewOnlyAssignedOrders) {
+    const uname = String(req.admin.username || '').toLowerCase();
+    list = list.filter((o) => String(o.assignedTo || '').toLowerCase() === uname);
+  }
   if (req.admin.role === 'staff' && Array.isArray(req.admin.allowedProducts) && req.admin.allowedProducts.length > 0) {
     const allowed = req.admin.allowedProducts;
     list = list.filter((o) => (o.items || []).some((it) => allowed.includes(String(it.id)) || allowed.includes(String(it.slug))));
@@ -3402,19 +3605,54 @@ app.post('/api/admin/orders', adminAuth, requireRole('owner', 'manager'), (req, 
 });
 
 app.patch('/api/orders/:id', adminAuth, (req, res) => {
-  if (req.admin.role === 'staff') {
-    const allowedFields = new Set(['status', 'courier', 'adminNote']);
-    const submittedFields = Object.keys(req.body || {});
-    if (submittedFields.some((field) => !allowedFields.has(field))) {
-      return res.status(403).json({ error: 'Staff can only update order status, courier details, and internal notes' });
-    }
-    const nextStatus = req.body?.status;
-    if (nextStatus && !['pending', 'approved', 'confirmed', 'shipped'].includes(String(nextStatus))) {
-      return res.status(403).json({ error: 'Staff cannot cancel, return, or mark an order delivered' });
-    }
-  }
   const before = getOrders().find((x) => x.id === req.params.id || x.id === 'DOT-' + req.params.id || 'DOT-' + x.id === req.params.id);
   if (!before) return res.status(404).json({ error: 'not found' });
+  const isOwner = req.admin.role === 'owner';
+  const perms = req.admin.permissions || {};
+
+  if (!isOwner) {
+    // 1. Protect Shipped / Delivered Orders from tampering or rollback
+    if (perms.protectShippedOrders !== false && ['shipped', 'delivered'].includes(String(before.status || '').toLowerCase())) {
+      const onlyNote = Object.keys(req.body || {}).every((k) => k === 'adminNote');
+      if (!onlyNote) {
+        return res.status(403).json({ error: 'Shipped/Delivered অর্ডার পরিবর্তন বা ক্যান্সেল করা অনুমোদিত নয়।' });
+      }
+    }
+    // 2. Enforce Only Assigned Orders guardrail
+    if (perms.viewOnlyAssignedOrders && String(before.assignedTo || '').toLowerCase() !== String(req.admin.username || '').toLowerCase()) {
+      return res.status(403).json({ error: 'শুধু আপনার অ্যাসাইন করা অর্ডারই আপডেট করতে পারবেন।' });
+    }
+    // 3. Enforce Max Discount Cap (৳)
+    if (req.body?.discount !== undefined) {
+      const newDisc = Math.max(0, Number(req.body.discount || 0));
+      const oldDisc = Math.max(0, Number(before.discount || 0));
+      const maxCap = Math.max(0, Number(req.admin.maxDiscountTk ?? 0));
+      if (newDisc !== oldDisc && newDisc > maxCap) {
+        return res.status(403).json({ error: `আপনার সর্বোচ্চ ডিসকাউন্ট লিমিট ৳${maxCap} — এর বেশি ডিসকাউন্ট দেওয়া অনুমোদিত নয়।` });
+      }
+    }
+  }
+
+  if (req.admin.role === 'staff') {
+    const allowedFields = new Set(['status', 'courier', 'adminNote']);
+    if (perms.canEditPrice) {
+      allowedFields.add('discount');
+      allowedFields.add('delivery');
+      allowedFields.add('total');
+      allowedFields.add('itemsTotal');
+      allowedFields.add('items');
+    }
+    const submittedFields = Object.keys(req.body || {});
+    if (submittedFields.some((field) => !allowedFields.has(field))) {
+      return res.status(403).json({ error: 'এই ফিল্ড পরিবর্তন করার অনুমতি আপনার অ্যাকাউন্টে নেই।' });
+    }
+    const nextStatus = String(req.body?.status || '').toLowerCase();
+    const allowedStatuses = ['pending', 'approved', 'confirmed', 'processing', 'hold', 'shipped'];
+    if (perms.canCancel) allowedStatuses.push('cancelled');
+    if (nextStatus && !allowedStatuses.includes(nextStatus)) {
+      return res.status(403).json({ error: 'এই স্ট্যাটাস পরিবর্তন করার অনুমতি আপনার নেই।' });
+    }
+  }
   if (req.admin.role === 'staff' && Array.isArray(req.admin.allowedProducts) && req.admin.allowedProducts.length > 0) {
     const allowed = req.admin.allowedProducts;
     const hasAccess = (before.items || []).some((it) => allowed.includes(String(it.id)) || allowed.includes(String(it.slug)));
@@ -3471,6 +3709,14 @@ app.patch('/api/orders/:id', adminAuth, (req, res) => {
 app.delete('/api/orders/:id', adminAuth, requireRole('owner', 'manager'), (req, res) => {
   const before = getOrders().find((x) => x.id === req.params.id || x.id === 'DOT-' + req.params.id || 'DOT-' + x.id === req.params.id);
   if (!before) return res.status(404).json({ error: 'not found' });
+  if (req.admin.role !== 'owner') {
+    if (req.admin.permissions?.canDeleteOrder === false) {
+      return res.status(403).json({ error: 'অর্ডার ডিলিট করার অনুমতি আপনার অ্যাকাউন্টে নেই।' });
+    }
+    if (['shipped', 'delivered'].includes(String(before.status || '').toLowerCase())) {
+      return res.status(403).json({ error: 'Shipped/Delivered অর্ডার ডিলিট করা অনুমোদিত নয়।' });
+    }
+  }
   if (req.admin.role === 'staff' && Array.isArray(req.admin.allowedProducts) && req.admin.allowedProducts.length > 0) {
     const allowed = req.admin.allowedProducts;
     const hasAccess = (before.items || []).some((it) => allowed.includes(String(it.id)) || allowed.includes(String(it.slug)));
@@ -5014,6 +5260,34 @@ staffEnterpriseApi = registerStaffEnterpriseRoutes(app, {
   loadOmniStore: omniEngineApi?.loadOmniStore,
 });
 setStaffUnavailableChecker((uname) => Boolean(staffEnterpriseApi?.isStaffOnBreakOrLeave?.(uname)));
+
+// Register Corporate HR Access Portal (29+ Designations, Org Chart, Live Sessions, Suspend/Force-Logout)
+// + Saika AI 24/7 HR & Mistake Supervisor (WhatsApp + Email Attendance Check-In, Two-Way Reply, Reports)
+corporateHrApi = registerCorporateHrAndSupervisorRoutes(app, {
+  adminAuth,
+  requireRole,
+  getPersistentDataDirectory,
+  getUsers,
+  saveUsers,
+  getOrders,
+  getSettings,
+  getIntegrations,
+  getStaffActivity,
+  getStaffMonitoringData,
+  addStaffNotification,
+  sendBaileysMessage,
+  sendEmail,
+  resolveStoreBrand,
+  sessions,
+  persistAdminSessions,
+  getOwnerEmail,
+  getStorefrontChatGeminiKey: () => getStorefrontChatGeminiKey(),
+  getCallCenterGeminiApiKey: () => getCallCenterGeminiApiKey(),
+  getStaffEnterpriseApi: () => staffEnterpriseApi,
+  getWaInboxThreads,
+  loadOmniStore: omniEngineApi?.loadOmniStore,
+});
+setHrInboundWhatsAppHandler((phone, text) => corporateHrApi?.handleIncomingStaffWhatsAppReply?.(phone, text));
 
 // Register AI Content Studio & Regular Auto-Publisher (Posters, High-Demand Videos, 5★ Review Cards & Screenshots)
 registerContentStudioRoutes(app, {

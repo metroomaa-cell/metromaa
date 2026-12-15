@@ -20,6 +20,7 @@ import { SmartAdvanceGuardAdmin } from './SmartAdvanceGuardAdmin';
 import { OmnichannelInboxAdmin } from './OmnichannelInboxAdmin';
 import { ContentStudioAdmin } from './ContentStudioAdmin';
 import { StaffEnterpriseHub } from './StaffEnterpriseHub';
+import { CorporateTeamPortal } from './CorporateTeamPortal';
 import { BD_GEO } from './bd-geo';
 
 const KEY = 'dot_admin';
@@ -2567,9 +2568,12 @@ export function Admin() {
   const role = me?.role || 'owner';
   const perms = me?.permissions || {};
   const canUseSaika = role === 'owner' || !!me?.canAccessSaika || !!perms.canAccessSaika;
+  const customTabs = role !== 'owner' && Array.isArray(me?.allowedTabs) && me.allowedTabs.length > 0 ? me.allowedTabs : null;
   const allowed = role === 'owner'
     ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'omnichannel_inbox', 'content_studio', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'staff_hub', 'integrations', 'settings']
-    : role === 'manager'
+    : customTabs
+      ? Array.from(new Set(['staff_hub', ...customTabs, ...(canUseSaika ? ['saika'] : [])]))
+      : role === 'manager'
       ? [
           'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'content_studio', 'web_chat', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'staff_hub', 'integrations', 'settings',
           ...(canUseSaika ? ['saika'] : []),
@@ -2586,7 +2590,7 @@ export function Admin() {
           ...(perms.canViewWhatsApp ? ['message_marketing'] : []),
           ...(perms.canViewFinance ? ['finance', 'reports'] : []),
         ];
-  const cur = allowed.includes(nav) ? nav : 'dashboard';
+  const cur = allowed.includes(nav) ? nav : (allowed[0] || 'dashboard');
   const newOrders = cur === 'orders' || lastSeen == null || orderTotal == null ? 0 : Math.max(0, orderTotal - lastSeen);
   const [unreadEmails, setUnreadEmails] = useState(0);
   const [unreadWebChats, setUnreadWebChats] = useState(0);
@@ -3675,6 +3679,16 @@ export function Admin() {
             setShowGlobalCreateOrder(false);
             window.dispatchEvent(new CustomEvent('admin-orders-updated', { detail: newOrder }));
             setNav('orders');
+          }}
+        />
+      )}
+
+      {/* Force Password Change on First Login Modal */}
+      {me?.mustChangePassword && role !== 'owner' && (
+        <ForcePasswordChangeModal
+          onDone={() => {
+            localStorage.removeItem(KEY);
+            setAuthed(false);
           }}
         />
       )}
@@ -38634,8 +38648,31 @@ function StaffAdmin() {
         </div>
       )}
 
-      {/* TAB 4: TEAM ACCOUNTS & ACCESS */}
+      {/* TAB 4: CORPORATE TEAM ACCOUNTS, HR ACCESS & SAIKA SUPERVISOR */}
       {staffTab === 'team' && (
+        <CorporateTeamPortal
+          products={products}
+          ownerEmail={ownerEmail}
+          resendConnected={!!(emailCfg?.enabled && (emailCfg?.provider === 'resend' || emailCfg?.resendApiKey || (emailCfg?.provider === 'smtp' && emailCfg?.hasPass)))}
+          resendSender={emailCfg?.fromEmail || emailCfg?.user || ''}
+          onUpdateOwnerEmail={async (nextEmail: string) => {
+            const clean = String(nextEmail || '').trim();
+            if (!clean || !clean.includes('@')) return;
+            const r = await aFetch('/admin/security-email', {
+              method: 'PUT',
+              body: JSON.stringify({ email: clean }),
+            });
+            if (r.ok) {
+              setOwnerEmail(clean);
+            }
+          }}
+          onSendOwnerTestOtp={async () => {
+            const targetUser = list.find((u) => u.email) || { id: 'test', name: 'Owner', email: ownerEmail };
+            await sendStaffTestOtp(targetUser);
+          }}
+        />
+      )}
+      {false && staffTab === 'team' && (
         <div>
 
 
@@ -41162,6 +41199,58 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function ForcePasswordChangeModal({ onDone }: { onDone: () => void }) {
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPw.length < 8) {
+      setErr('নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।');
+      return;
+    }
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await aFetch('/admin/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword: curPw, newPassword: newPw }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setErr(d?.error || 'Password update failed');
+      } else {
+        onDone();
+      }
+    } catch {
+      setErr('Network error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 99999, background: 'rgba(6,5,12,0.86)', backdropFilter: 'blur(10px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18 }}>
+      <form onSubmit={submit} style={{ width: '100%', maxWidth: 420, background: '#141220', border: '1px solid rgba(167,139,250,0.35)', borderRadius: 16, padding: 24, boxShadow: '0 24px 64px rgba(0,0,0,0.7)' }}>
+        <h3 style={{ margin: '0 0 6px', fontSize: 18, color: '#fff' }}>Update Your Temporary Password</h3>
+        <p style={{ margin: '0 0 16px', fontSize: 13, color: '#94a3b8', lineHeight: 1.5 }}>
+          নিরাপত্তার জন্য প্রথম লগইনেই আপনার নিজস্ব নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর) সেট করুন।
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+          <input type="password" placeholder="Current Temporary Password" value={curPw} onChange={(e) => setCurPw(e.target.value)} required />
+          <input type="password" placeholder="New Password (min 8 chars)" value={newPw} onChange={(e) => setNewPw(e.target.value)} required />
+          {err && <div style={{ color: '#fca5a5', fontSize: 12.5 }}>{err}</div>}
+          <button type="submit" disabled={busy} className="sa-btn full" style={{ marginTop: 4 }}>
+            {busy ? 'Updating...' : 'Set New Password & Re-Login'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
