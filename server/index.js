@@ -23,7 +23,7 @@ try {
   GoogleGenAI = _genai.GoogleGenAI;
 } catch (_) {}
 try { dns.setDefaultResultOrder('ipv4first'); } catch {}
-import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit, getPaymentSmsLogs, addPaymentSmsLog, markPaymentSmsMatched } from './store.js';
+import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, setStaffUnavailableChecker, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit, getPaymentSmsLogs, addPaymentSmsLog, markPaymentSmsMatched } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
 import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, pauseAiForChat, resumeAiForChat, isAiPausedForChat, setWhatsAppVerifierDeps } from './whatsapp_ai_agent.js';
@@ -35,8 +35,10 @@ import { registerContentStudioRoutes } from './content_studio_engine.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
 import { extractLiveLandingProducts, extractLandingAsProduct, resolvePreferredProductUrl } from './landing_product_extractor.js';
+import { registerStaffEnterpriseRoutes } from './staff_enterprise_engine.js';
 
 let omniNotifyOrderLifecycle = null;
+let staffEnterpriseApi = null;
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 initStorageProtection();
@@ -2340,6 +2342,12 @@ function adminAuth(req, res, next) {
   if (!hasAdminAccess()) return res.status(503).json({ error: 'admin disabled: set ADMIN_TOKEN' });
   const auth = resolveAuth(req);
   if (!auth) return res.status(401).json({ error: 'unauthorized: session expired or invalid' });
+  if (staffEnterpriseApi && typeof staffEnterpriseApi.isIpAllowedForStaff === 'function') {
+    const ipCheck = staffEnterpriseApi.isIpAllowedForStaff(auth, getClientIp(req));
+    if (ipCheck && ipCheck.allowed === false) {
+      return res.status(403).json({ error: ipCheck.error, code: 'OFFICE_IP_LOCKED' });
+    }
+  }
   req.admin = auth;
   next();
 }
@@ -2582,6 +2590,21 @@ app.post('/api/admin/login', async (req, res) => {
       reason: 'Wrong email, username, or password'
     });
     return res.status(401).json({ error: 'Wrong email, username, or password. All 3 credentials must match.' });
+  }
+
+  if (staffEnterpriseApi && typeof staffEnterpriseApi.isIpAllowedForStaff === 'function') {
+    const ipCheck = staffEnterpriseApi.isIpAllowedForStaff(user, clientIp);
+    if (ipCheck && ipCheck.allowed === false) {
+      addLoginAudit({
+        username: user.username || u,
+        email: emailInput,
+        ip: clientIp,
+        userAgent: req.headers['user-agent'] || '',
+        status: 'failed',
+        reason: 'Blocked by Office Wi-Fi IP Lock',
+      });
+      return res.status(403).json({ error: ipCheck.error, code: 'OFFICE_IP_LOCKED' });
+    }
   }
 
   recordLoginSuccess(clientIp);
@@ -4966,6 +4989,31 @@ const omniMarketingApi = registerOmnichannelMarketingRoutes(app, {
 if (omniEngineApi && typeof omniEngineApi.setMarketingHooks === 'function') {
   omniEngineApi.setMarketingHooks(omniMarketingApi);
 }
+
+// Register Enterprise Staff Management System (9 Upgrades: SLA Auto-Reassign, Delivered-Only Payroll,
+// Smart Priority Queue, Anti-Cheat/Break/IP Lock/Masked Phone, Quality Leaderboard, Saika AI Auditor,
+// Department Role Presets, Upsell & Magic Sales Scripts, Warehouse Packing Desk, Tasks/Leaves/Advances)
+staffEnterpriseApi = registerStaffEnterpriseRoutes(app, {
+  adminAuth,
+  requireRole,
+  getPersistentDataDirectory,
+  getUsers,
+  saveUsers,
+  getOrders,
+  updateOrder,
+  getSettings,
+  getIntegrations,
+  getStaffMonitoringData,
+  getStaffActivity,
+  addStaffNotification,
+  sendBaileysMessage,
+  resolveStoreBrand,
+  getClientIp,
+  getStorefrontChatGeminiKey: () => getStorefrontChatGeminiKey(),
+  getCallCenterGeminiApiKey: () => getCallCenterGeminiApiKey(),
+  loadOmniStore: omniEngineApi?.loadOmniStore,
+});
+setStaffUnavailableChecker((uname) => Boolean(staffEnterpriseApi?.isStaffOnBreakOrLeave?.(uname)));
 
 // Register AI Content Studio & Regular Auto-Publisher (Posters, High-Demand Videos, 5★ Review Cards & Screenshots)
 registerContentStudioRoutes(app, {
@@ -14777,8 +14825,8 @@ function executeAutoStaffDirection(customDirective = '', triggeredBy = 'সা�
     for (const o of orders) {
       if (String(o.status || '').toLowerCase() === 'pending' && !o.assignedTo) {
         const assigned = autoAssignOnlineStaff();
-        if (assigned) {
-          updateOrder(o.id, { assignedTo: assigned.username, assignedName: assigned.name });
+        if (assigned && assigned.assignedTo) {
+          updateOrder(o.id, { assignedTo: assigned.assignedTo, assignedToName: assigned.assignedToName, assignedAt: assigned.assignedAt });
           assignedCount++;
         }
       }

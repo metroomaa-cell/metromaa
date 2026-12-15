@@ -19,6 +19,7 @@ import { EcomDriveDashboard } from './EcomDriveDashboard';
 import { SmartAdvanceGuardAdmin } from './SmartAdvanceGuardAdmin';
 import { OmnichannelInboxAdmin } from './OmnichannelInboxAdmin';
 import { ContentStudioAdmin } from './ContentStudioAdmin';
+import { StaffEnterpriseHub } from './StaffEnterpriseHub';
 import { BD_GEO } from './bd-geo';
 
 const KEY = 'dot_admin';
@@ -2567,10 +2568,10 @@ export function Admin() {
   const perms = me?.permissions || {};
   const canUseSaika = role === 'owner' || !!me?.canAccessSaika || !!perms.canAccessSaika;
   const allowed = role === 'owner'
-    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'omnichannel_inbox', 'content_studio', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings']
+    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'omnichannel_inbox', 'content_studio', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'staff_hub', 'integrations', 'settings']
     : role === 'manager'
       ? [
-          'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'content_studio', 'web_chat', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'integrations', 'settings',
+          'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'content_studio', 'web_chat', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'staff_hub', 'integrations', 'settings',
           ...(canUseSaika ? ['saika'] : []),
           ...(perms.canViewCampaigns !== false ? ['campaigns'] : []),
           ...(perms.canViewWhatsApp !== false ? ['whatsapp'] : []),
@@ -2578,7 +2579,7 @@ export function Admin() {
           ...(perms.canViewFinance !== false ? ['finance', 'reports'] : []),
         ]
       : [
-          'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'web_chat', 'customers', 'courier_intelligence', 'calls', 'emails',
+          'dashboard', 'orders', 'scanner', 'omnichannel_inbox', 'web_chat', 'customers', 'courier_intelligence', 'calls', 'emails', 'staff_hub',
           ...(canUseSaika ? ['saika'] : []),
           ...(perms.canViewCampaigns ? ['campaigns'] : []),
           ...(perms.canViewWhatsApp ? ['whatsapp'] : []),
@@ -3449,6 +3450,7 @@ export function Admin() {
               <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
             </svg>,
             [
+              { id: 'staff_hub', label: 'Staff Command Center' },
               { id: 'customers', label: 'Customer CRM' },
               { id: 'reviews', label: 'Customer Feedback' },
             ]
@@ -3498,6 +3500,7 @@ export function Admin() {
               <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
             </svg>,
             [
+              { id: 'staff_hub', label: 'Staff Command Center' },
               { id: 'staff', label: 'Staff & Roles' },
               { id: 'integrations', label: 'Integrations (APIs)' },
               { id: 'settings', label: 'All Store Settings', action: () => navigateSettingsTab('store', 'All Store Settings') },
@@ -3659,6 +3662,7 @@ export function Admin() {
         {cur === 'fraud' && <FraudDetectorAdmin />}
         {cur === 'courier_intelligence' && <CourierIntelligenceAdmin />}
         {cur === 'staff' && <StaffAdmin />}
+        {cur === 'staff_hub' && <StaffEnterpriseHub me={me} onOpenOrder={(oid) => navigateOrders('Order List', 'all', oid)} />}
         {cur === 'integrations' && <IntegrationsAdmin focusCourier={activeSubItem === 'Courier API Setup'} />}
         {cur === 'settings' && <SettingsAdmin initialTab={settingsTab} />}
       </main>

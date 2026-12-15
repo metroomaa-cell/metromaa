@@ -2286,11 +2286,24 @@ export function markStaffNotificationsRead(username, ids = []) {
   return changed;
 }
 
+let _staffUnavailableChecker = null;
+export function setStaffUnavailableChecker(fn) {
+  _staffUnavailableChecker = typeof fn === 'function' ? fn : null;
+}
+
 export function autoAssignOnlineStaff(campaignName = '') {
   const settings = getSettings();
   if (!settings.autoAssignOrders) return null;
   const mon = getStaffMonitoringData('today');
-  const onlineStaff = (mon.staff || []).filter(s => s.role !== 'owner' && s.status === 'active');
+  const onlineStaff = (mon.staff || []).filter((s) => {
+    if (s.role === 'owner' || s.status !== 'active') return false;
+    if (_staffUnavailableChecker) {
+      try {
+        if (_staffUnavailableChecker(s.username)) return false;
+      } catch (_) {}
+    }
+    return true;
+  });
   if (onlineStaff.length === 0) return null;
 
   const spends = getCampaignSpends();
