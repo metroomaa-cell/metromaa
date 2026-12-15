@@ -388,7 +388,7 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
 
   function getOwnerContact(cfg) {
     const st = getSettings ? (getSettings() || {}) : {};
-    const phone = String(cfg.ownerAlertPhone || st.whatsappPhone || st.supportPhone || '').trim();
+    const phone = String(cfg.ownerAlertPhone || st.ownerWhatsappPhone || st.superAdminReportPhone || st.whatsappPhone || st.supportPhone || '').trim();
     const email = String(cfg.ownerAlertEmail || (getOwnerEmail ? getOwnerEmail() : '') || '').trim();
     return { phone, email };
   }
@@ -987,11 +987,14 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
         permissions: u.permissions || {},
       }));
       const liveSessions = buildLiveSessionsList();
+      const st = getSettings ? (getSettings() || {}) : {};
       res.json({
         ok: true,
         tiers: CORPORATE_TIERS,
         designations: CORPORATE_DESIGNATIONS,
         menuMatrix: MENU_MATRIX_ITEMS,
+        ownerWhatsappPhone: String(st.ownerWhatsappPhone || st.superAdminReportPhone || '').trim(),
+        storeWhatsappPhone: String(st.whatsappPhone || st.whatsapp || st.supportPhone || '').trim(),
         users,
         liveSessions,
       });

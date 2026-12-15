@@ -755,7 +755,7 @@ NEVER use "**bold**" double asterisks. Output pure Bengali text only.`;
 
     let whatsappSent = false;
     if (sendToOwnerWhatsApp && typeof sendBaileysMessage === 'function') {
-      const ownerPhone = settings.whatsappPhone || settings.supportPhone || '';
+      const ownerPhone = settings.ownerWhatsappPhone || settings.superAdminReportPhone || settings.whatsappPhone || settings.supportPhone || '';
       if (ownerPhone) {
         try {
           const wr = await sendBaileysMessage(ownerPhone, `🤖 *Saika AI স্টাফ সুপারভাইজার রিপোর্ট (${storeName})*\n\n${summaryBn}`, '', 'staff_ai_audit');

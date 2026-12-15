@@ -139,8 +139,9 @@ export function CorporateTeamPortal({
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [wf, setWf] = useState<typeof EMPTY_WIZARD>({ ...EMPTY_WIZARD });
 
-  // Owner email edit
+  // Owner email & personal WhatsApp edit
   const [editOwnerEmail, setEditOwnerEmail] = useState(ownerEmail || '');
+  const [editOwnerWa, setEditOwnerWa] = useState('');
   useEffect(() => {
     if (ownerEmail) setEditOwnerEmail(ownerEmail);
   }, [ownerEmail]);
@@ -160,6 +161,9 @@ export function CorporateTeamPortal({
       setMeta(m);
       setSupervisor(sup);
       setSupDraft((prev: any) => prev || sup.config);
+      if (m?.ownerWhatsappPhone !== undefined) {
+        setEditOwnerWa((prev) => prev || m.ownerWhatsappPhone || '');
+      }
     } catch (err: any) {
       notify(err?.message || 'Failed to load corporate HR data', 'err');
     } finally {
@@ -491,6 +495,38 @@ export function CorporateTeamPortal({
     }
   };
 
+  const handleSaveOwnerWa = async () => {
+    setBusy('save_owner_wa');
+    try {
+      const r = await hrFetch('/api/admin/owner-whatsapp', {
+        method: 'PUT',
+        body: JSON.stringify({ phone: editOwnerWa.trim() }),
+      });
+      setEditOwnerWa(r.ownerWhatsappPhone || '');
+      notify(L('Store Owner personal WhatsApp number saved!', 'স্টোর ওনারের পার্সোনাল WhatsApp নম্বর সেভ হয়েছে!'));
+      await loadAll(true);
+    } catch (err: any) {
+      notify(err?.message || 'Failed to save WhatsApp number', 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleTestOwnerWa = async () => {
+    setBusy('test_owner_wa');
+    try {
+      const r = await hrFetch('/api/admin/owner-whatsapp/test', {
+        method: 'POST',
+        body: JSON.stringify({ phone: editOwnerWa.trim() }),
+      });
+      notify(L(`Test WhatsApp delivered to ${r.sentTo}!`, `${r.sentTo} নম্বরে টেস্ট WhatsApp পাঠানো হয়েছে!`));
+    } catch (err: any) {
+      notify(err?.message || 'Test WhatsApp failed', 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+
   // Group menuMatrix by group for Step 2
   const menuGroups = useMemo(() => {
     const g: Record<string, any[]> = {};
@@ -761,7 +797,9 @@ export function CorporateTeamPortal({
                   <span className="ct-badge amber">CEO-001</span>
                 </div>
                 <div style={{ fontSize: 12, color: '#fcd34d', marginTop: 3 }}>Chairman / Super Admin</div>
-                <div style={{ fontSize: 11.5, color: '#7c8197', marginTop: 6 }}>{ownerEmail} · 100% Master Control</div>
+                <div style={{ fontSize: 11.5, color: '#7c8197', marginTop: 6 }}>
+                  {ownerEmail} {meta?.ownerWhatsappPhone ? `· WA: ${meta.ownerWhatsappPhone}` : ''} · 100% Master Control
+                </div>
               </div>
               {users.filter((u) => u.tier === 'top_management').map((u) => (
                 <div key={u.id} className="ct-org-card tier1">
@@ -1080,6 +1118,32 @@ export function CorporateTeamPortal({
                     <button type="button" onClick={() => onUpdateOwnerEmail(editOwnerEmail)} className="ct-btn primary">
                       {L('Update', 'আপডেট')}
                     </button>
+                  )}
+                </div>
+              </div>
+              <div style={{ paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                <span className="ct-field-lbl">
+                  {L('Store Owner Personal WhatsApp Number (Separate from Store WhatsApp)', 'স্টোর ওনারের পার্সোনাল WhatsApp নম্বর (স্টোরের নম্বর থেকে আলাদা)')}
+                </span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    type="text"
+                    style={{ flex: '1 1 180px' }}
+                    placeholder="e.g. 017XXXXXXXX or 88017XXXXXXXX"
+                    value={editOwnerWa}
+                    onChange={(e) => setEditOwnerWa(e.target.value)}
+                  />
+                  <button type="button" disabled={busy === 'save_owner_wa'} onClick={handleSaveOwnerWa} className="ct-btn primary">
+                    {busy === 'save_owner_wa' ? '...' : L('Save Number', 'সেভ করুন')}
+                  </button>
+                  <button type="button" disabled={busy === 'test_owner_wa' || !editOwnerWa.trim()} onClick={handleTestOwnerWa} className="ct-btn soft-emerald">
+                    {Icons.send} {busy === 'test_owner_wa' ? '...' : L('Test WA', 'টেস্ট WA')}
+                  </button>
+                </div>
+                <div style={{ fontSize: 11.5, color: '#8b8fa3', marginTop: 6, lineHeight: 1.55 }}>
+                  {L(
+                    `All CEO daily reports, Saika AI HR absence alerts, mistake reports & security warnings go strictly to this personal number.${meta?.storeWhatsappPhone ? ` (Store Customer WA: ${meta.storeWhatsappPhone})` : ''}`,
+                    `সব CEO রিপোর্ট, Saika AI HR অনুপস্থিতি খোঁজখবর, ভুলের রিপোর্ট ও সিকিউরিটি অ্যালার্ট সরাসরি আপনার এই পার্সোনাল নম্বরে আসবে।${meta?.storeWhatsappPhone ? ` (স্টোরের কাস্টমার WhatsApp: ${meta.storeWhatsappPhone})` : ''}`
                   )}
                 </div>
               </div>

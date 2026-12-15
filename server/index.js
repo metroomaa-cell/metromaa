@@ -3098,6 +3098,41 @@ app.put('/api/admin/security-email', adminAuth, requireRole('owner'), (req, res)
   res.json({ ok: true, adminEmail: cleanEmail });
 });
 
+app.put('/api/admin/owner-whatsapp', adminAuth, requireRole('owner'), (req, res) => {
+  const raw = String(req.body?.phone ?? '').trim();
+  const clean = raw.replace(/[^0-9+]/g, '').trim();
+  if (raw && clean.replace(/\D/g, '').length < 10) {
+    return res.status(400).json({ error: 'সঠিক WhatsApp নম্বর দিন (যেমন: 017XXXXXXXX বা 88017XXXXXXXX)' });
+  }
+  const st = getSettings();
+  saveSettings({
+    ...st,
+    ownerWhatsappPhone: clean,
+    superAdminReportPhone: clean || st.superAdminReportPhone || '',
+  });
+  res.json({ ok: true, ownerWhatsappPhone: clean });
+});
+
+app.post('/api/admin/owner-whatsapp/test', adminAuth, requireRole('owner'), async (req, res) => {
+  try {
+    const st = getSettings();
+    const target = String(req.body?.phone || st.ownerWhatsappPhone || st.superAdminReportPhone || '').trim();
+    if (!target) {
+      return res.status(400).json({ error: 'আগে স্টোর ওনারের পার্সোনাল WhatsApp নম্বর সেভ করুন।' });
+    }
+    const brand = resolveStoreBrand(req);
+    const storeName = (st.storeName && st.storeName !== 'dot.' && st.storeName !== 'Dot Store') ? st.storeName : brand.name;
+    const msg = `✅ *${storeName} — Store Owner Personal WhatsApp Connected!*\n\nআসসালামু আলাইকুম! এখন থেকে সব **CEO রিপোর্ট, Saika AI HR অ্যালার্ট, স্টাফ অনুপস্থিতি ও সিকিউরিটি নোটিফিকেশন** সরাসরি আপনার এই পার্সোনাল WhatsApp নম্বরে আসবে।`;
+    const r = await sendBaileysMessage(target, msg, '', 'owner_wa_test');
+    if (!r?.sent) {
+      return res.status(400).json({ error: r?.reason || 'WhatsApp পাঠানো যায়নি — WhatsApp Automation কানেকশন চেক করুন।' });
+    }
+    res.json({ ok: true, sentTo: target });
+  } catch (err) {
+    res.status(500).json({ error: err?.message || 'Test message failed' });
+  }
+});
+
 app.get('/api/admin/me', adminAuth, (req, res) => {
   const admin = req.admin || {};
   const isOwner = admin.role === 'owner';
@@ -15226,7 +15261,7 @@ app.post('/api/admin/ai-copilot/ask', adminAuth, requireSaikaPermission, async (
     if (lower.includes('হোয়াটসঅ্যাপ') || lower.includes('হোয়াটসঅ্যাপ') || lower.includes('whatsapp')) {
       if (lower.includes('পাঠা') || lower.includes('মেসেজ') || lower.includes('রিপোর্ট') || lower.includes('দাও') || lower.includes('সেন্ড') || lower.includes('বলো') || lower.includes('লিখ')) {
         const storeSettings = getSettings() || {};
-        const ownerPhone = storeSettings.whatsappPhone || storeSettings.supportPhone || '01878374762';
+        const ownerPhone = storeSettings.ownerWhatsappPhone || storeSettings.superAdminReportPhone || storeSettings.whatsappPhone || storeSettings.supportPhone || '01878374762';
         let targetPhone = ownerPhone;
         let waText = '';
         if (phoneMatch && phoneMatch[0] !== ownerPhone) {
@@ -17139,7 +17174,7 @@ app.post('/api/admin/staff/send-daily-report', adminAuth, requireRole('owner', '
   try {
     const settings = getSettings();
     const phoneInput = req.body?.phone;
-    const recipient = phoneInput || settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768';
+    const recipient = phoneInput || settings.ownerWhatsappPhone || settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768';
     const cleanPhone = String(recipient).replace(/\D/g, '');
     if (!cleanPhone) {
       return res.status(400).json({ error: 'No recipient phone number configured for Super Admin WhatsApp' });
@@ -17183,7 +17218,7 @@ setInterval(async () => {
     if (hr === 23 && min === 0 && lastNightlyReportDateSent !== today) {
       lastNightlyReportDateSent = today;
       const settings = getSettings();
-      const recipient = settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768';
+      const recipient = settings.ownerWhatsappPhone || settings.superAdminReportPhone || settings.whatsapp || settings.phone || '8801916691768';
       const cleanPhone = String(recipient).replace(/\D/g, '');
       if (cleanPhone) {
         console.log(`[StaffMonitor] Auto-dispatching nightly report to ${cleanPhone}...`);
