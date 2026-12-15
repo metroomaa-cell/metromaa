@@ -379,7 +379,7 @@ export function registerCorporateHrAndSupervisorRoutes(app, deps) {
           storeName,
           bodyHtml: textBn.replace(/\n/g, '<br/>'),
         });
-        const er = await sendEmail(email, subject, html);
+        const er = await sendEmail(email, subject, html, { fromName: `${storeName} HR`, preferResend: true });
         emailOk = Boolean(er?.ok);
       } catch (_) {}
     }

@@ -416,7 +416,7 @@ export function registerMailRoutes(app, { adminAuth, sendEmail, getCustomers, ge
       // Deliver through integrated email provider
       let deliveryRes = { ok: true };
       if (typeof sendEmail === 'function') {
-        deliveryRes = await sendEmail(to, subject, html, { from, fromName, cc, bcc, attachments });
+        deliveryRes = await sendEmail(to, subject, html, { from, fromName, cc, bcc, attachments, req });
       }
 
       // Store in sent folder

@@ -3295,7 +3295,7 @@ app.post('/api/admin/users', adminAuth, requireRole('owner'), async (req, res) =
         <p style="color:#64748b;font-size:12px;line-height:1.5;">🔒 Your temporary password is shared separately by HR/Owner. Never share your credentials or OTP code.</p>
       </div>
       `,
-      { req }
+      { req, fromName: `${brand.name} HR`, preferResend: true }
     ).catch(() => {});
   }
 
@@ -5025,12 +5025,28 @@ app.post('/api/admin/push/broadcast', adminAuth, requireRole('owner', 'manager')
 // ---- integrations: email (SMTP), bulk SMS (generic HTTP), couriers (generic templated API) ----
 function fillTpl(tpl, map) { return String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => (map[k] != null ? String(map[k]) : '')); }
 async function sendEmail(to, subject, html, opts = {}) {
+  // Support both positional sendEmail(to, subject, html, opts) and object sendEmail({ to, subject, html, ... })
+  if (to && typeof to === 'object' && !Array.isArray(to)) {
+    const obj = to;
+    opts = { ...obj, ...(opts || {}) };
+    to = obj.to;
+    subject = obj.subject;
+    html = obj.html || obj.text || '';
+  }
   const e = getIntegrations().email;
   if (!e || !e.enabled) return { ok: false, error: 'email not configured or disabled' };
   const brand = resolveStoreBrand(opts?.req);
   const st = getSettings(opts?.req) || {};
   const defaultBrand = (st.storeName && st.storeName !== 'dot.' && st.storeName !== 'Dot Store') ? st.storeName : brand.name;
-  const fromName = (opts.fromName && opts.fromName !== 'dot.') ? opts.fromName : ((e.fromName && e.fromName !== 'dot.') ? e.fromName : defaultBrand);
+  const isOtpLike = !!opts.forAdminCode || !!opts.isSecurityOtp ||
+    (typeof subject === 'string' && /verification code|password reset code|security code|otp/i.test(subject));
+  const configuredFromName = String(e.fromName || '').trim();
+  const isGenericOtpName = /^otp$/i.test(configuredFromName);
+  const fallbackFromName = (configuredFromName && configuredFromName !== 'dot.' && (!isGenericOtpName || isOtpLike))
+    ? configuredFromName
+    : defaultBrand;
+  const fromName = (opts.fromName && opts.fromName !== 'dot.') ? opts.fromName : fallbackFromName;
+  const requestedFromAddr = String(opts.from || opts.fromEmail || '').trim();
 
   // Wrap with branded store email template if raw HTML is provided
   let finalHtml = html;
@@ -5047,6 +5063,8 @@ async function sendEmail(to, subject, html, opts = {}) {
     });
   }
 
+  const hostLower = String(e.host || '').trim().toLowerCase();
+  const hasExternalSmtp = !!(e.host && !['127.0.0.1', 'localhost'].includes(hostLower) && e.user && e.pass);
   const hasSmtp = !!(e.host && e.user && e.pass);
   const hasResend = !!(e.resendApiKey || process.env.RESEND_API_KEY);
 
@@ -5057,7 +5075,7 @@ async function sendEmail(to, subject, html, opts = {}) {
     const pass = isGmail ? String(e.pass || '').replace(/\s+/g, '') : String(e.pass || '');
     const port = Number(e.port) || (isGmail ? 465 : (host === '127.0.0.1' || host === 'localhost' ? 25 : 587));
     const secure = port === 465 ? true : !!e.secure;
-    const senderAddr = opts.from ? opts.from : ((isGmail || !e.fromEmail || e.fromEmail.includes('dot.metromaa.com')) ? (user || 'shakil@secrate.shop') : e.fromEmail);
+    const senderAddr = requestedFromAddr ? requestedFromAddr : ((isGmail || !e.fromEmail || e.fromEmail.includes('dot.metromaa.com')) ? (user || `support@${brand.domain || 'secrate.shop'}`) : e.fromEmail);
     try {
       const txConfig = {
         host,
@@ -5133,20 +5151,35 @@ async function sendEmail(to, subject, html, opts = {}) {
   const tryResend = async () => {
     const key = e.resendApiKey || process.env.RESEND_API_KEY;
     if (!key) return { ok: false, error: 'Resend API key missing' };
-    let from = opts.from ? `"${fromName}" <${opts.from}>` : (e.fromEmail ? `"${fromName}" <${e.fromEmail}>` : `"${fromName}" <onboarding@resend.dev>`);
+    const senderAddr = requestedFromAddr || e.fromEmail || 'onboarding@resend.dev';
+    let from = `"${fromName}" <${senderAddr}>`;
     try {
+      const siteOrigin = String(brand.url || 'https://secrate.shop').replace(/\/+$/, '');
       let resendHtml = finalHtml;
       if (resendHtml.includes('cid:store_logo')) {
-        resendHtml = resendHtml.replace(/cid:store_logo/g, 'https://secrate.shop/uploads/secrate_mail_logo.png');
+        resendHtml = resendHtml.replace(/cid:store_logo/g, `${siteOrigin}/uploads/secrate_mail_logo.png`);
       }
       if (resendHtml.includes('cid:store_emblem')) {
-        resendHtml = resendHtml.replace(/cid:store_emblem/g, 'https://secrate.shop/uploads/secrate_mail_emblem.png');
+        resendHtml = resendHtml.replace(/cid:store_emblem/g, `${siteOrigin}/uploads/secrate_mail_emblem.png`);
       }
       const payload = { from, to, subject, html: resendHtml };
       if (opts.text) payload.text = opts.text;
       if (opts.headers) payload.headers = opts.headers;
       if (opts.cc) payload.cc = opts.cc;
       if (opts.bcc) payload.bcc = opts.bcc;
+      if (Array.isArray(opts.attachments) && opts.attachments.length > 0) {
+        const resendAtts = [];
+        for (const a of opts.attachments) {
+          const p = a.path || (a.url && a.url.startsWith('/') ? join(UPLOADS, a.url.replace(/^\/uploads\/?/, '')) : null);
+          if (p && existsSync(p)) {
+            resendAtts.push({
+              filename: a.filename || a.name || 'attachment',
+              content: readFileSync(p).toString('base64'),
+            });
+          }
+        }
+        if (resendAtts.length > 0) payload.attachments = resendAtts;
+      }
       let r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -5154,8 +5187,12 @@ async function sendEmail(to, subject, html, opts = {}) {
       });
       let d = await r.json();
       if (!r.ok && d?.message && (d.message.includes('domain is not verified') || d.message.includes('not verified') || d.message.includes('validation_error'))) {
-        from = `"${fromName}" <onboarding@resend.dev>`;
-        payload.from = from;
+        if (e.fromEmail && requestedFromAddr && requestedFromAddr.toLowerCase() !== e.fromEmail.toLowerCase()) {
+          payload.from = `"${fromName}" <${e.fromEmail}>`;
+          payload.reply_to = requestedFromAddr;
+        } else {
+          payload.from = `"${fromName}" <onboarding@resend.dev>`;
+        }
         r = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -5170,22 +5207,19 @@ async function sendEmail(to, subject, html, opts = {}) {
     }
   };
 
-  // User Rule: Resend is ONLY used for admin panel verification/security/OTP codes.
-  // For all regular business emails, custom mailboxes, and customer orders: Resend is STRICTLY forbidden.
-  const isAdminSecurityCode = !!opts.forAdminCode || !!opts.isSecurityOtp ||
-    (typeof subject === 'string' && /verification code|password reset code|security code|login credentials|staff email verification/i.test(subject)) ||
+  const providerIsResend = String(e.provider || '').trim().toLowerCase() === 'resend';
+  const isAdminSecurityCode = !!opts.forAdminCode || !!opts.isSecurityOtp || !!opts.preferResend ||
+    (typeof subject === 'string' && /verification code|password reset code|security code|login credentials|staff email verification|official onboarding|corporate team|saika ai hr/i.test(subject)) ||
     (typeof html === 'string' && /security code|verification code|reset code/i.test(html));
 
-  if (!isAdminSecurityCode) {
-    // Regular business mail / customer mail: ONLY use custom SMTP server
-    return await trySmtp();
-  }
-
-  // Admin Security / OTP Codes ONLY: use Resend for high-speed delivery, with SMTP fallback
-  if (hasResend) {
+  // Route via Resend API whenever Resend is configured AND:
+  // - Provider is set to 'resend', OR
+  // - No external authenticated SMTP is configured (prevents raw local Postfix 127.0.0.1 Gmail 550-5.7.1 bounces), OR
+  // - It is an Admin/Staff Security/OTP/Onboarding/HR email.
+  if (hasResend && (providerIsResend || !hasExternalSmtp || isAdminSecurityCode)) {
     const resendRes = await tryResend();
     if (resendRes.ok) return resendRes;
-    if (hasSmtp || e.host) {
+    if (hasExternalSmtp) {
       const smtpFallback = await trySmtp();
       if (smtpFallback.ok) return smtpFallback;
     }
@@ -15333,7 +15367,7 @@ app.post('/api/admin/ai-copilot/ask', adminAuth, requireSaikaPermission, async (
           </div>
         `;
         try {
-          await sendEmail({ to: ownerEmail, subject: emailSubject, html: emailHtml });
+          await sendEmail(ownerEmail, emailSubject, emailHtml, { req, preferResend: true });
           executedActions.push({ type: 'email_sent', to: ownerEmail, detail: 'Owner Email dispatch sent' });
         } catch (_) {}
       }
