@@ -268,7 +268,7 @@ export const getCategories = (): Promise<Category[]> =>
   });
 
 export const getProducts = (category?: string): Promise<Product[]> =>
-  getJsonOnce<Product[]>('/api/products' + (category ? `?category=${encodeURIComponent(category)}` : '')).then((data) => {
+  getJsonOnce<Product[]>('/api/products?slim=1' + (category ? `&category=${encodeURIComponent(category)}` : '')).then((data) => {
     if (!category && Array.isArray(data) && data.length > 0) {
       try { localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(data)); } catch {}
     }
