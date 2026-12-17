@@ -1,9 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const ALLOWED_VOICES = ['Leda', 'Kore', 'Aoede', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
+
+function normalizeVoiceName(v) {
+  const s = String(v || '').trim().toLowerCase();
+  return ALLOWED_VOICES.find((x) => x.toLowerCase() === s) || '';
+}
 
 const DEFAULT_VOICE_CONFIG = {
   autoVoiceMode: 'smart', // 'smart' (Auto Brain) | 'always' | 'mirror' | 'off'
@@ -17,6 +22,7 @@ const DEFAULT_VOICE_CONFIG = {
 };
 
 const inFlightTts = new Map(); // cacheKey -> Promise<result>
+const inFlightWav = new Map(); // hash -> Promise<{ ok, error? }>
 let ffmpegChecked = false;
 let ffmpegAvailable = false;
 
@@ -51,23 +57,25 @@ export function loadVoiceConfig(dataDir, getSaikaCallingVoice) {
   // Resolve effective voice: empty voiceName always tracks Saika Calling's live voice
   const callingVoice = (() => {
     try {
-      const v = typeof getSaikaCallingVoice === 'function' ? String(getSaikaCallingVoice() || '').trim() : '';
-      return ALLOWED_VOICES.includes(v) ? v : 'Leda';
+      const v = typeof getSaikaCallingVoice === 'function' ? normalizeVoiceName(getSaikaCallingVoice()) : '';
+      return v || 'Leda';
     } catch (_) {
       return 'Leda';
     }
   })();
   cfg.callingVoice = callingVoice;
-  cfg.effectiveVoice = (cfg.voiceName && ALLOWED_VOICES.includes(cfg.voiceName)) ? cfg.voiceName : callingVoice;
+  const savedVoice = normalizeVoiceName(cfg.voiceName);
+  cfg.effectiveVoice = savedVoice || callingVoice;
   return cfg;
 }
 
 export function saveVoiceConfig(dataDir, patch = {}, getSaikaCallingVoice) {
   const cur = loadVoiceConfig(dataDir, getSaikaCallingVoice);
   const rawVoice = patch.voiceName !== undefined ? String(patch.voiceName || '').trim() : cur.voiceName;
+  const normVoice = normalizeVoiceName(rawVoice);
   const next = {
     autoVoiceMode: ['off', 'mirror', 'smart', 'always'].includes(patch.autoVoiceMode) ? patch.autoVoiceMode : cur.autoVoiceMode,
-    voiceName: rawVoice === '' ? '' : (ALLOWED_VOICES.includes(rawVoice) ? rawVoice : cur.voiceName),
+    voiceName: rawVoice === '' ? '' : (normVoice || cur.voiceName),
     style: typeof patch.style === 'string' && patch.style.trim() ? patch.style.trim().slice(0, 140) : cur.style,
     autoPlayOnWeb: patch.autoPlayOnWeb !== undefined ? Boolean(patch.autoPlayOnWeb) : cur.autoPlayOnWeb,
     enableWebChat: patch.enableWebChat !== undefined ? Boolean(patch.enableWebChat) : cur.enableWebChat,
@@ -90,10 +98,12 @@ export function cleanTextForSpeech(rawText, maxChars = 380) {
     .replace(/www\.\S+/gi, '')
     .replace(/[*_`~#>]/g, '')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
-    .replace(/৳\s*([0-9০-৯,.]+)(?!\s*টাকা)/g, '$1 টাকা')
-    .replace(/৳\s*([0-9০-৯,.]+)(?=\s*টাকা)/g, '$1')
-    .replace(/\b(?:tk|taka|bdt)\.?\s*([0-9০-৯,.]+)(?!\s*টাকা)/gi, '$1 টাকা')
-    .replace(/([0-9০-৯,.]+)\s*(?:tk|bdt)\b(?!\s*টাকা)/gi, '$1 টাকা')
+    .replace(/৳\s*([0-9০-৯,.]+)\s*(টাকা)/g, '$1 $2')
+    .replace(/৳\s*([0-9০-৯,.]+)/g, '$1 টাকা')
+    .replace(/\b(?:tk|taka|bdt)\.?\s*([0-9০-৯,.]+)\s*(টাকা)/gi, '$1 $2')
+    .replace(/\b(?:tk|taka|bdt)\.?\s*([0-9০-৯,.]+)/gi, '$1 টাকা')
+    .replace(/([0-9০-৯,.]+)\s*(?:tk|bdt)\b/gi, '$1 টাকা')
+    .replace(/টাকা\s+টাকা/g, 'টাকা')
     .replace(/[•▪▫▪|]/g, ', ')
     .replace(/\n+/g, '। ')
     .replace(/।\s*।+/g, '। ')
@@ -234,59 +244,98 @@ function extractAudioBase64(data) {
   return '';
 }
 
-async function fetchGeminiTtsWav({ clean, apiKey, voice, style }) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 16000);
-    try {
-      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': String(apiKey).trim(),
-        },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          model: 'gemini-3.8-flash-tts',
-          input: [{
-            type: 'user_input',
-            content: [{
-              type: 'text',
-              text: clean,
-              annotations: [{
-                type: 'speech_metadata',
-                style: style || 'warm, polite, friendly, and natural',
+async function fetchGeminiTtsWav({ clean, apiKey, apiKeys = [], voice, style }) {
+  const keys = [...new Set([
+    ...(Array.isArray(apiKeys) ? apiKeys : []),
+    apiKey,
+  ].map((k) => String(k || '').trim()).filter(Boolean))];
+  if (!keys.length) return { ok: false, status: 0, error: 'Gemini API key missing' };
+
+  // Primary high-quality model + fast Lite failover on 503/high-demand (both use exact same Leda voice!)
+  const models = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+  let lastErr = 'TTS synthesis failed';
+  let lastStatus = 0;
+
+  for (const model of models) {
+    for (let ki = 0; ki < Math.min(keys.length, 3); ki++) {
+      const k = keys[ki];
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 14000);
+      try {
+        const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': k,
+          },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            model,
+            input: [{
+              type: 'user_input',
+              content: [{
+                type: 'text',
+                text: clean,
+                annotations: [{
+                  type: 'speech_metadata',
+                  style: style || 'warm, polite, friendly, and natural',
+                }],
               }],
             }],
-          }],
-          response_format: { type: 'audio', mime_type: 'audio/wav' },
-          generation_config: {
-            speech_config: [{ voice: voice || 'Leda' }],
-          },
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      const b64 = extractAudioBase64(data);
-      if (res.ok && b64) {
-        return { ok: true, buffer: Buffer.from(b64, 'base64'), model: 'gemini-3.8-flash-tts' };
+            response_format: { type: 'audio', mime_type: 'audio/wav' },
+            generation_config: {
+              speech_config: [{ voice: voice || 'Leda' }],
+            },
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        const b64 = extractAudioBase64(data);
+        if (res.ok && b64) {
+          return { ok: true, buffer: Buffer.from(b64, 'base64'), model };
+        }
+        lastStatus = res.status;
+        lastErr = data?.error?.message || `TTS failed (${res.status})`;
+        // If 503/overloaded, move directly to the faster fallback model (unless another key may help on 429)
+        if (res.status === 503 || /high demand|unavailable|overloaded/i.test(lastErr)) {
+          break;
+        }
+        if (res.status !== 429 && res.status !== 403 && res.status !== 401) {
+          break;
+        }
+      } catch (err) {
+        lastErr = String(err?.message || err);
+        lastStatus = 0;
+      } finally {
+        clearTimeout(timer);
       }
-      const errMsg = data?.error?.message || `TTS failed (${res.status})`;
-      if (attempt === 0 && (res.status === 503 || res.status === 429 || /high demand|unavailable|overloaded/i.test(errMsg))) {
-        await new Promise((r) => setTimeout(r, 1200));
-        continue;
-      }
-      return { ok: false, status: res.status, error: errMsg };
-    } catch (err) {
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 900));
-        continue;
-      }
-      return { ok: false, status: 0, error: String(err?.message || err) };
-    } finally {
-      clearTimeout(timer);
     }
   }
-  return { ok: false, status: 0, error: 'TTS retries exhausted' };
+  return { ok: false, status: lastStatus, error: lastErr };
+}
+
+async function ensureCachedWav({ hash, wavPath, clean, apiKey, apiKeys, voice, style }) {
+  if (existsSync(wavPath) && statSync(wavPath).size >= 1000) return { ok: true };
+  if (inFlightWav.has(hash)) return inFlightWav.get(hash);
+  const p = (async () => {
+    try {
+      const tts = await fetchGeminiTtsWav({ clean, apiKey, apiKeys, voice, style });
+      if (!tts.ok || !tts.buffer) return { ok: false, error: tts.error || 'TTS synthesis failed' };
+      const tmpWav = `${wavPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 6)}`;
+      writeFileSync(tmpWav, tts.buffer);
+      try {
+        renameSync(tmpWav, wavPath);
+      } catch (_) {
+        try { unlinkSync(tmpWav); } catch (__) {}
+      }
+      return { ok: true, model: tts.model };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      inFlightWav.delete(hash);
+    }
+  })();
+  inFlightWav.set(hash, p);
+  return p;
 }
 
 /**
@@ -296,6 +345,7 @@ async function fetchGeminiTtsWav({ clean, apiKey, voice, style }) {
 export async function synthesizeSaikaVoice({
   text,
   apiKey,
+  apiKeys = [],
   voice = 'Leda',
   style = 'warm, polite, friendly, and natural',
   format = 'mp3', // 'mp3' (Web Chat / Messenger / IG) | 'ogg' (WhatsApp PTT)
@@ -304,11 +354,12 @@ export async function synthesizeSaikaVoice({
 }) {
   const clean = cleanTextForSpeech(text, maxChars);
   if (!clean || clean.length < 2) return { ok: false, error: 'Empty text for speech' };
-  if (!apiKey) return { ok: false, error: 'Gemini API key missing' };
+  const hasAnyKey = Boolean(apiKey || (Array.isArray(apiKeys) && apiKeys.some(Boolean)));
+  if (!hasAnyKey) return { ok: false, error: 'Gemini API key missing' };
   if (!uploadsDir) return { ok: false, error: 'uploadsDir missing' };
   if (!hasFfmpeg()) return { ok: false, error: 'ffmpeg unavailable' };
 
-  const safeVoice = ALLOWED_VOICES.includes(String(voice || '').trim()) ? String(voice).trim() : 'Leda';
+  const safeVoice = normalizeVoiceName(voice) || 'Leda';
   const safeStyle = String(style || DEFAULT_VOICE_CONFIG.style).trim();
   const cacheDir = getVoiceCacheDir(uploadsDir);
   const hash = createHash('sha256').update(`${safeVoice}|${safeStyle}|${clean}`).digest('hex').slice(0, 20);
@@ -337,13 +388,10 @@ export async function synthesizeSaikaVoice({
 
   const job = (async () => {
     try {
-      // Reuse cached WAV if we already synthesized this phrase for another format (e.g. mp3 -> ogg)
-      if (!existsSync(wavPath) || statSync(wavPath).size < 1000) {
-        const tts = await fetchGeminiTtsWav({ clean, apiKey, voice: safeVoice, style: safeStyle });
-        if (!tts.ok || !tts.buffer) {
-          return { ok: false, error: tts.error || 'TTS synthesis failed' };
-        }
-        writeFileSync(wavPath, tts.buffer);
+      // Reuse cached WAV atomically if we already synthesized this phrase for another format (e.g. mp3 -> ogg)
+      const wavRes = await ensureCachedWav({ hash, wavPath, clean, apiKey, apiKeys, voice: safeVoice, style: safeStyle });
+      if (!wavRes.ok) {
+        return { ok: false, error: wavRes.error || 'TTS synthesis failed' };
       }
 
       convertAudioWithFfmpeg(wavPath, outPath, ext);
@@ -379,6 +427,7 @@ export async function generateAutoVoiceIfEligible({
   dataDir,
   uploadsDir,
   apiKey,
+  apiKeys = [],
   getSaikaCallingVoice,
   channel = 'web',
   format = 'mp3',
@@ -404,6 +453,7 @@ export async function generateAutoVoiceIfEligible({
     const out = await synthesizeSaikaVoice({
       text: aiText,
       apiKey,
+      apiKeys,
       voice: cfg.effectiveVoice,
       style: decision.style || cfg.style,
       format,
@@ -471,9 +521,15 @@ export function registerVoiceRoutes(app, {
   adminAuth,
   getPersistentDataDirectory,
   getGeminiApiKey,
+  getGeminiApiKeys,
   getSaikaCallingVoice,
   uploadsDir,
 }) {
+  const resolveKeys = () => {
+    const list = typeof getGeminiApiKeys === 'function' ? getGeminiApiKeys() : [];
+    const one = typeof getGeminiApiKey === 'function' ? getGeminiApiKey() : '';
+    return { apiKey: one, apiKeys: Array.isArray(list) ? list : [] };
+  };
   // Public voice config for storefront chat widget
   app.get('/api/voice/config', (_req, res) => {
     const cfg = loadVoiceConfig(getPersistentDataDirectory(), getSaikaCallingVoice);
@@ -503,10 +559,11 @@ export function registerVoiceRoutes(app, {
       const sample = String(req.body?.text || '').trim()
         || 'আসসালামু আলাইকুম! আমি সাইকা বলছি। আপনি কোন প্রোডাক্টটি সম্পর্কে জানতে বা অর্ডার করতে চাচ্ছেন বলুন, আমি এখনই সাহায্য করছি।';
       const voice = String(req.body?.voice || cfg.effectiveVoice || 'Leda');
-      const apiKey = typeof getGeminiApiKey === 'function' ? getGeminiApiKey() : '';
+      const { apiKey, apiKeys } = resolveKeys();
       const out = await synthesizeSaikaVoice({
         text: sample,
         apiKey,
+        apiKeys,
         voice,
         style: 'warm, welcoming, polite, and smiling',
         format: req.body?.format === 'ogg' ? 'ogg' : 'mp3',
@@ -528,8 +585,8 @@ export function registerVoiceRoutes(app, {
       const cfg = loadVoiceConfig(getPersistentDataDirectory(), getSaikaCallingVoice);
       const voice = String(req.body?.voice || cfg.effectiveVoice || 'Leda');
       const style = String(req.body?.style || cfg.style);
-      const apiKey = typeof getGeminiApiKey === 'function' ? getGeminiApiKey() : '';
-      const out = await synthesizeSaikaVoice({ text, apiKey, voice, style, format, uploadsDir, maxChars: cfg.maxChars });
+      const { apiKey, apiKeys } = resolveKeys();
+      const out = await synthesizeSaikaVoice({ text, apiKey, apiKeys, voice, style, format, uploadsDir, maxChars: cfg.maxChars });
       if (!out.ok) return res.status(400).json(out);
       res.json(out);
     } catch (err) {

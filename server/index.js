@@ -5387,9 +5387,14 @@ setWhatsAppVerifierDeps({
 
 // Register Saika AI Auto Brain Voice Message Engine (synced with Saika Calling's exact voice)
 const getSaikaVoiceGeminiKey = () => getAdminSaikaApiKey() || getCallCenterGeminiApiKey() || getStorefrontChatGeminiKey();
+const getSaikaVoiceGeminiKeys = () => [
+  ...(getAdminSaikaApiKeysList() || []),
+  getCallCenterGeminiApiKey(),
+  getStorefrontChatGeminiKey(),
+].filter(Boolean);
 const getSaikaCallingLiveVoice = () => {
   try {
-    return getUnifiedSaikaControlConfig()?.liveVoiceName || 'Leda';
+    return getUnifiedSaikaControlConfig()?.liveVoiceName || getTelephonySettings()?.aiCalling?.voiceName || 'Leda';
   } catch (_) {
     return 'Leda';
   }
@@ -5398,6 +5403,7 @@ registerVoiceRoutes(app, {
   adminAuth,
   getPersistentDataDirectory,
   getGeminiApiKey: getSaikaVoiceGeminiKey,
+  getGeminiApiKeys: getSaikaVoiceGeminiKeys,
   getSaikaCallingVoice: getSaikaCallingLiveVoice,
   uploadsDir: UPLOADS,
 });
@@ -5406,6 +5412,7 @@ setWhatsAppVoiceHook((opts) => generateAutoVoiceIfEligible({
   dataDir: getPersistentDataDirectory(),
   uploadsDir: UPLOADS,
   apiKey: getSaikaVoiceGeminiKey(),
+  apiKeys: getSaikaVoiceGeminiKeys(),
   getSaikaCallingVoice: getSaikaCallingLiveVoice,
 }));
 
@@ -5445,6 +5452,7 @@ const omniEngineApi = registerOmnichannelRoutes(app, {
     dataDir: getPersistentDataDirectory(),
     uploadsDir: UPLOADS,
     apiKey: getSaikaVoiceGeminiKey(),
+    apiKeys: getSaikaVoiceGeminiKeys(),
     getSaikaCallingVoice: getSaikaCallingLiveVoice,
   }),
 });
@@ -11470,6 +11478,12 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
       audioDuration: validAudioUrl ? audioDuration : undefined,
       ts: now
     };
+    // Capture last staff activity BEFORE overwriting session.updatedAt = now (fixes auto-resume never triggering!)
+    const prevLastAgentMsg = [...(session.messages || [])].reverse().find((m) => m && m.role === 'agent');
+    const prevLastStaffMs = Number(session.staffRepliedAt || 0)
+      || Number(prevLastAgentMsg?.ts || 0)
+      || Number(session.updatedAt || 0);
+
     session.messages.push(userMsgObj);
     session.unreadAdmin = (session.unreadAdmin || 0) + 1;
     session.updatedAt = now;
@@ -11478,9 +11492,15 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const omniCfgWeb = getIntegrations()?.omnichannel || {};
     const resumeWebMins = Number.isFinite(Number(omniCfgWeb.staffTakeoverResumeMinutes)) ? Math.max(0, Number(omniCfgWeb.staffTakeoverResumeMinutes)) : 30;
     if (session.humanTakeover && resumeWebMins > 0) {
-      const lastStaffMs = Number(session.staffRepliedAt || 0) || new Date(session.staffRepliedAt || session.updatedAt || 0).getTime();
-      if (lastStaffMs > 0 && (Date.now() - lastStaffMs) >= resumeWebMins * 60 * 1000) {
+      if (prevLastStaffMs > 0 && (now - prevLastStaffMs) >= resumeWebMins * 60 * 1000) {
         session.humanTakeover = false;
+        session.assignedAgent = '';
+        session.messages.push({
+          id: `m_sys_res_${now}`,
+          role: 'sys',
+          text: 'সাইকা AI কনসিয়ার্জ পুনরায় সক্রিয় হয়েছে।',
+          ts: now,
+        });
       }
     }
 
@@ -12067,6 +12087,7 @@ STRICT RULES:
         dataDir: getPersistentDataDirectory(),
         uploadsDir: UPLOADS,
         apiKey: getSaikaVoiceGeminiKey(),
+        apiKeys: getSaikaVoiceGeminiKeys(),
         getSaikaCallingVoice: getSaikaCallingLiveVoice,
         channel: 'web',
         format: 'mp3',
@@ -12225,6 +12246,7 @@ app.post('/api/admin/web-chats/:sessionId/reply', adminAuth, async (req, res) =>
       const tts = await synthesizeSaikaVoice({
         text,
         apiKey: getSaikaVoiceGeminiKey(),
+        apiKeys: getSaikaVoiceGeminiKeys(),
         voice: cfg.effectiveVoice,
         style: cfg.style,
         format: 'mp3',
@@ -12266,6 +12288,7 @@ app.post('/api/admin/web-chats/:sessionId/reply', adminAuth, async (req, res) =>
     };
     s.messages.push(msg);
     s.unreadAdmin = 0;
+    s.staffRepliedAt = Date.now();
     s.updatedAt = Date.now();
     saveWebChats(sessions);
     res.json({ ok: true, session: s, message: msg });
@@ -12285,6 +12308,7 @@ app.post('/api/admin/web-chats/:sessionId/takeover', adminAuth, (req, res) => {
     const agentName = req.admin?.name || req.admin?.username || 'Support Agent';
     s.humanTakeover = enable;
     s.assignedAgent = enable ? agentName : '';
+    s.staffRepliedAt = enable ? Date.now() : 0;
     s.unreadAdmin = 0;
     s.messages.push({
       id: `m_sys_${Date.now()}`,

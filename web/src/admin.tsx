@@ -41085,7 +41085,10 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
   const recTimerRef = useRef<any>(null);
+  const recStartAtRef = useRef<number>(0);
   const recCancelRef = useRef(false);
+  const sendingRef = useRef(false);
+  const testAudioRef = useRef<HTMLAudioElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
 
   const loadVoiceCfg = async () => {
@@ -41115,7 +41118,9 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
       if (d?.ok && d.url) {
         setVoiceTestUrl(d.url);
         try {
+          if (testAudioRef.current) { testAudioRef.current.pause(); testAudioRef.current = null; }
           const a = new Audio(d.url);
+          testAudioRef.current = a;
           await a.play();
         } catch (_) {}
       } else {
@@ -41151,7 +41156,12 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
     loadData();
     loadVoiceCfg();
     const iv = setInterval(loadData, 4000);
-    return () => clearInterval(iv);
+    return () => {
+      clearInterval(iv);
+      clearInterval(recTimerRef.current);
+      try { if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') { recCancelRef.current = true; mediaRecRef.current.stop(); } } catch (_) {}
+      try { testAudioRef.current?.pause(); } catch (_) {}
+    };
   }, []);
 
   const selected = sessions.find((s) => s.sessionId === selectedId) || null;
@@ -41166,14 +41176,16 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
     setTimeout(() => { threadEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, 60);
   }, [selected?.messages?.length, selectedId]);
 
-  const sendReply = async (opts?: { asSaikaVoice?: boolean; audioUrl?: string; audioDuration?: number }) => {
-    if (!selected || sending) return;
-    const txt = replyText.trim();
+  const sendReply = async (opts?: { asSaikaVoice?: boolean; audioUrl?: string; audioDuration?: number; sessionId?: string }) => {
+    const targetSid = opts?.sessionId || selected?.sessionId || '';
+    if (!targetSid || sendingRef.current) return;
+    const txt = opts?.audioUrl ? '' : replyText.trim();
     if (!txt && !opts?.audioUrl) return;
+    sendingRef.current = true;
     setSending(true);
     setVoiceErr('');
     try {
-      const r = await aFetch(`/admin/web-chats/${encodeURIComponent(selected.sessionId)}/reply`, {
+      const r = await aFetch(`/admin/web-chats/${encodeURIComponent(targetSid)}/reply`, {
         method: 'POST',
         body: JSON.stringify({
           text: txt,
@@ -41191,24 +41203,27 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
       }
     } catch (_) {}
     finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
 
   const startStaffRecording = async () => {
-    if (recording || sending || !selected) return;
+    if (recording || sendingRef.current || !selected) return;
+    const targetSid = selected.sessionId;
     setVoiceErr('');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mr = new MediaRecorder(stream);
       recChunksRef.current = [];
       recCancelRef.current = false;
+      recStartAtRef.current = Date.now();
       mr.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data); };
       mr.onstop = async () => {
         stream.getTracks().forEach((tr) => tr.stop());
         clearInterval(recTimerRef.current);
         setRecording(false);
-        const dur = Math.max(1, recSec);
+        const dur = Math.max(1, Math.round((Date.now() - recStartAtRef.current) / 1000));
         setRecSec(0);
         if (recCancelRef.current || recChunksRef.current.length === 0) return;
         const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'audio/webm' });
@@ -41216,6 +41231,7 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
         reader.onloadend = async () => {
           const dataUrl = typeof reader.result === 'string' ? reader.result : '';
           if (!dataUrl) return;
+          sendingRef.current = true;
           setSending(true);
           try {
             const up = await aFetch('/admin/voice/upload', {
@@ -41224,14 +41240,17 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
             });
             const ud = await up.json();
             if (ud?.ok && ud.url) {
+              sendingRef.current = false;
               setSending(false);
-              await sendReply({ audioUrl: ud.url, audioDuration: ud.durationSec || dur });
+              await sendReply({ audioUrl: ud.url, audioDuration: ud.durationSec || dur, sessionId: targetSid });
             } else {
               setVoiceErr(ud?.error || 'Voice upload failed');
+              sendingRef.current = false;
               setSending(false);
             }
           } catch (e: any) {
             setVoiceErr(e?.message || 'Voice upload failed');
+            sendingRef.current = false;
             setSending(false);
           }
         };
@@ -41241,7 +41260,7 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
       mr.start();
       setRecording(true);
       setRecSec(0);
-      recTimerRef.current = setInterval(() => setRecSec((s) => s + 1), 1000);
+      recTimerRef.current = setInterval(() => setRecSec(Math.floor((Date.now() - recStartAtRef.current) / 1000)), 500);
     } catch (_) {
       setVoiceErr('মাইক্রোফোন পারমিশন পাওয়া যায়নি। ব্রাউজারে মাইক Allow করুন।');
     }

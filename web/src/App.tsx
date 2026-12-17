@@ -1088,11 +1088,14 @@ function SmartWhatsAppChat() {
   const [voiceListening, setVoiceListening] = useState(false);
   const [chatRecActive, setChatRecActive] = useState(false);
   const [chatRecSec, setChatRecSec] = useState(0);
+  const [chatVoiceUploading, setChatVoiceUploading] = useState(false);
   const [chatVoiceMuted, setChatVoiceMuted] = useState(false);
   const chatMediaRecRef = useRef<MediaRecorder | null>(null);
   const chatRecChunksRef = useRef<Blob[]>([]);
   const chatRecTimerRef = useRef<any>(null);
+  const chatRecStartAtRef = useRef<number>(0);
   const chatRecCancelRef = useRef(false);
+  const chatHydratedRef = useRef(false);
   const lastPlayedVoiceIdRef = useRef<string>('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const chatFileRef = useRef<HTMLInputElement | null>(null);
@@ -1563,6 +1566,11 @@ function SmartWhatsAppChat() {
           setChatHumanActive(!!d.session.humanTakeover);
           setChatAgentName(d.session.assignedAgent || '');
           if (Array.isArray(d.session.messages) && d.session.messages.length > 0) {
+            if (!chatHydratedRef.current) {
+              const latest = d.session.messages[d.session.messages.length - 1];
+              if (latest?.id) lastPlayedVoiceIdRef.current = latest.id;
+              chatHydratedRef.current = true;
+            }
             setChatMsgs((prev) => {
               const nextMsgs = d.session.messages;
               if (prev.length === nextMsgs.length && prev[prev.length - 1]?.id === nextMsgs[nextMsgs.length - 1]?.id) {
@@ -1590,10 +1598,16 @@ function SmartWhatsAppChat() {
     }
   }, [chatMsgs, chatSending, hubTab, open]);
 
-  // Auto-play latest Saika AI / Agent voice message when visitor has chat open & unmuted
+  // Auto-play ONLY newly received Saika AI / Agent voice messages while visitor has chat open & unmuted
   useEffect(() => {
-    if (!open || hubTab !== 'chat' || chatVoiceMuted || !chatMsgs.length) return;
+    if (!open || hubTab !== 'chat' || !chatMsgs.length) return;
     const latest = chatMsgs[chatMsgs.length - 1];
+    if (!chatHydratedRef.current) {
+      if (latest?.id) lastPlayedVoiceIdRef.current = latest.id;
+      chatHydratedRef.current = true;
+      return;
+    }
+    if (chatVoiceMuted) return;
     if (latest && (latest.role === 'ai' || latest.role === 'agent') && latest.audioUrl && latest.autoPlay !== false && latest.id !== lastPlayedVoiceIdRef.current) {
       lastPlayedVoiceIdRef.current = latest.id;
       try {
@@ -1731,18 +1745,19 @@ function SmartWhatsAppChat() {
   };
 
   const startVisitorVoiceNote = async () => {
-    if (chatRecActive || chatSending) return;
+    if (chatRecActive || chatSending || chatVoiceUploading) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mr = new MediaRecorder(stream);
       chatRecChunksRef.current = [];
       chatRecCancelRef.current = false;
+      chatRecStartAtRef.current = Date.now();
       mr.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chatRecChunksRef.current.push(ev.data); };
       mr.onstop = async () => {
         stream.getTracks().forEach((tr) => tr.stop());
         clearInterval(chatRecTimerRef.current);
         setChatRecActive(false);
-        const dur = Math.max(1, chatRecSec);
+        const dur = Math.max(1, Math.round((Date.now() - chatRecStartAtRef.current) / 1000));
         setChatRecSec(0);
         if (chatRecCancelRef.current || chatRecChunksRef.current.length === 0) return;
         const blob = new Blob(chatRecChunksRef.current, { type: mr.mimeType || 'audio/webm' });
@@ -1750,6 +1765,7 @@ function SmartWhatsAppChat() {
         reader.onloadend = async () => {
           const dataUrl = typeof reader.result === 'string' ? reader.result : '';
           if (!dataUrl) return;
+          setChatVoiceUploading(true);
           try {
             const up = await fetch('/api/voice/upload-public', {
               method: 'POST',
@@ -1758,9 +1774,14 @@ function SmartWhatsAppChat() {
             });
             const ud = await up.json();
             if (ud?.ok && ud.url) {
+              setChatVoiceUploading(false);
               await sendStoreChat('', { audioUrl: ud.url, audioDuration: ud.durationSec || dur });
+            } else {
+              setChatVoiceUploading(false);
             }
-          } catch (_) {}
+          } catch (_) {
+            setChatVoiceUploading(false);
+          }
         };
         reader.readAsDataURL(blob);
       };
@@ -1768,7 +1789,7 @@ function SmartWhatsAppChat() {
       mr.start();
       setChatRecActive(true);
       setChatRecSec(0);
-      chatRecTimerRef.current = setInterval(() => setChatRecSec((s) => s + 1), 1000);
+      chatRecTimerRef.current = setInterval(() => setChatRecSec(Math.floor((Date.now() - chatRecStartAtRef.current) / 1000)), 500);
     } catch (_) {
       alert(language === 'bn' ? 'ভয়েস মেসেজ পাঠাতে ব্রাউজারে মাইক্রোফোন Allow করুন।' : 'Please allow microphone access to send a voice note.');
     }
@@ -3140,8 +3161,9 @@ function SmartWhatsAppChat() {
                   </button>
                   <button
                     type="button"
+                    disabled={chatVoiceUploading || chatSending}
                     onClick={() => (chatRecActive ? stopVisitorVoiceNote(false) : startVisitorVoiceNote())}
-                    title={chatRecActive ? (isBn ? 'ভয়েস পাঠান' : 'Send voice note') : (isBn ? 'ভয়েস মেসেজ রেকর্ড করুন' : 'Record voice message')}
+                    title={chatVoiceUploading ? (isBn ? 'ভয়েস পাঠানো হচ্ছে…' : 'Uploading voice…') : chatRecActive ? (isBn ? 'ভয়েস পাঠান' : 'Send voice note') : (isBn ? 'ভয়েস মেসেজ রেকর্ড করুন' : 'Record voice message')}
                     style={{
                       width: chatRecActive ? 'auto' : 34,
                       padding: chatRecActive ? '0 8px' : 0,
@@ -3160,7 +3182,9 @@ function SmartWhatsAppChat() {
                       flexShrink: 0
                     }}
                   >
-                    {chatRecActive ? (
+                    {chatVoiceUploading ? (
+                      <>⏳</>
+                    ) : chatRecActive ? (
                       <>🔴 0:{String(chatRecSec).padStart(2, '0')} ➤</>
                     ) : (
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
