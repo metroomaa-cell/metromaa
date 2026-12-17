@@ -214,47 +214,78 @@ function probeDurationSec(filePath) {
   }
 }
 
+function extractAudioBase64(data) {
+  if (!data || typeof data !== 'object') return '';
+  if (data.output_audio?.data) return data.output_audio.data;
+  if (Array.isArray(data.steps)) {
+    for (const step of data.steps) {
+      if (Array.isArray(step?.content)) {
+        const hit = step.content.find((c) => c && (c.type === 'audio' || String(c.mime_type || '').startsWith('audio/')) && c.data);
+        if (hit?.data) return hit.data;
+      }
+      if (step?.data && String(step.mime_type || '').startsWith('audio/')) return step.data;
+    }
+  }
+  if (Array.isArray(data.outputs)) {
+    const hit = data.outputs.find((o) => o && o.data);
+    if (hit?.data) return hit.data;
+  }
+  return '';
+}
+
 async function fetchGeminiTtsWav({ clean, apiKey, voice, style }) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 16000);
-  try {
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': String(apiKey).trim(),
-      },
-      signal: ctrl.signal,
-      body: JSON.stringify({
-        model: 'gemini-3.8-flash-tts',
-        input: [{
-          type: 'user_input',
-          content: [{
-            type: 'text',
-            text: clean,
-            annotations: [{
-              type: 'speech_metadata',
-              style: style || 'warm, polite, friendly, and natural',
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 16000);
+    try {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': String(apiKey).trim(),
+        },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          model: 'gemini-3.8-flash-tts',
+          input: [{
+            type: 'user_input',
+            content: [{
+              type: 'text',
+              text: clean,
+              annotations: [{
+                type: 'speech_metadata',
+                style: style || 'warm, polite, friendly, and natural',
+              }],
             }],
           }],
-        }],
-        response_format: { type: 'audio', mime_type: 'audio/wav' },
-        generation_config: {
-          speech_config: [{ voice: voice || 'Leda' }],
-        },
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    const b64 = data?.output_audio?.data || data?.outputs?.find?.((o) => o?.data)?.data || '';
-    if (res.ok && b64) {
-      return { ok: true, buffer: Buffer.from(b64, 'base64'), model: 'gemini-3.8-flash-tts' };
+          response_format: { type: 'audio', mime_type: 'audio/wav' },
+          generation_config: {
+            speech_config: [{ voice: voice || 'Leda' }],
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const b64 = extractAudioBase64(data);
+      if (res.ok && b64) {
+        return { ok: true, buffer: Buffer.from(b64, 'base64'), model: 'gemini-3.8-flash-tts' };
+      }
+      const errMsg = data?.error?.message || `TTS failed (${res.status})`;
+      if (attempt === 0 && (res.status === 503 || res.status === 429 || /high demand|unavailable|overloaded/i.test(errMsg))) {
+        await new Promise((r) => setTimeout(r, 1200));
+        continue;
+      }
+      return { ok: false, status: res.status, error: errMsg };
+    } catch (err) {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      return { ok: false, status: 0, error: String(err?.message || err) };
+    } finally {
+      clearTimeout(timer);
     }
-    return { ok: false, status: res.status, error: data?.error?.message || `TTS failed (${res.status})` };
-  } catch (err) {
-    return { ok: false, status: 0, error: String(err?.message || err) };
-  } finally {
-    clearTimeout(timer);
   }
+  return { ok: false, status: 0, error: 'TTS retries exhausted' };
 }
 
 /**
