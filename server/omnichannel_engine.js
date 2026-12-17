@@ -568,7 +568,7 @@ export function registerOmnichannelRoutes(app, deps) {
     }
   }
 
-  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], audioUrl = '', cfg, businessConnectionId = '', metaTag = '' }) {
+  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], audioUrl = '', audioFilePath = '', cfg, businessConnectionId = '', metaTag = '' }) {
     const cleanText = String(text || '').trim();
     const cleanAudioUrl = String(audioUrl || '').trim();
     const cleanImgs = [];
@@ -701,6 +701,8 @@ export function registerOmnichannelRoutes(app, deps) {
           }
         }
         // Send Saika AI / Staff voice message attachment if available (public HTTPS MP3 URL)
+        let audioOk = false;
+        let audioError = '';
         if (cleanAudioUrl && /^https:\/\//i.test(cleanAudioUrl)) {
           try {
             const rAud = await fetch(endpoint, {
@@ -716,14 +718,43 @@ export function registerOmnichannelRoutes(app, deps) {
             if (rAud.ok && jAud.message_id) {
               lastMsgId = jAud.message_id;
               markBotSentMetaMid(jAud.message_id);
+              audioOk = true;
             } else if (!cleanText && finalImgs.length === 0) {
-              return { ok: false, error: jAud?.error?.message || `Meta audio HTTP ${rAud.status}` };
+              audioError = jAud?.error?.message || `Meta audio HTTP ${rAud.status}`;
+            } else {
+              audioError = jAud?.error?.message || `Meta audio HTTP ${rAud.status}`;
             }
           } catch (audErr) {
-            if (!cleanText && finalImgs.length === 0) return { ok: false, error: audErr?.message || 'Meta audio send error' };
+            audioError = audErr?.message || 'Meta audio send error';
           }
         }
-        return { ok: true, externalMsgId: lastMsgId };
+        // Messenger may reject a public URL attachment; upload the generated local MP3 and send its reusable attachment id.
+        if (!audioOk && channel === 'messenger' && audioFilePath) {
+          try {
+            const fs = await import('node:fs');
+            const bytes = fs.readFileSync(audioFilePath);
+            const form = new FormData();
+            form.append('message', JSON.stringify({ attachment: { type: 'audio', payload: { is_reusable: true } } }));
+            form.append('filedata', new Blob([bytes], { type: 'audio/mpeg' }), 'reply.mp3');
+            const uploadUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(targetNode)}/message_attachments?access_token=${encodeURIComponent(token)}`;
+            const uploadRes = await fetch(uploadUrl, { method: 'POST', body: form });
+            const uploadJson = await uploadRes.json().catch(() => ({}));
+            if (!uploadRes.ok || !uploadJson.attachment_id) throw new Error(uploadJson?.error?.message || `Meta attachment upload HTTP ${uploadRes.status}`);
+            const sendRes = await fetch(endpoint, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ recipient: { id: externalUserId }, messaging_type: 'RESPONSE', message: { attachment: { type: 'audio', payload: { attachment_id: uploadJson.attachment_id } } } }),
+            });
+            const sendJson = await sendRes.json().catch(() => ({}));
+            if (!sendRes.ok || !sendJson.message_id) throw new Error(sendJson?.error?.message || `Meta audio send HTTP ${sendRes.status}`);
+            lastMsgId = sendJson.message_id;
+            markBotSentMetaMid(sendJson.message_id);
+            audioOk = true;
+            audioError = '';
+          } catch (uploadErr) {
+            audioError = uploadErr?.message || 'Meta audio upload/send error';
+          }
+        }
+        return { ok: true, externalMsgId: lastMsgId, audioOk, audioError };
       } catch (e) {
         return { ok: false, error: e?.message || 'Meta Graph API error' };
       }
@@ -1171,10 +1202,10 @@ STRICT RULES:
      • ✨ Full Product Name + key offer/combo highlight (e.g. ১+১ ফ্রি / ২ প্যাকেট)
      • 💰 অফার মূল্য: ৳price
      • 🚚 ডেলিভারি: If product has FREE_DELIVERY → write "সম্পূর্ণ ফ্রি হোম ডেলিভারি (ক্যাশ অন ডেলিভারি)" (NEVER quote ৳${delIn}/৳${delOut} for a FREE_DELIVERY item!); otherwise quote ঢাকার ভেতরে ৳${delIn} ও বাইরে ৳${delOut}.
-     • 🔗 Always give the LANDING_URL (/page/...) FIRST whenever a product has a landing page!
+     • Include a product URL only when the customer explicitly asks for a link/URL/website/product page in this message. For normal questions, give useful details without a URL.
      • Polite 1-line CTA asking for Name, Mobile Number & Full Address to order.
    - SHORT FOLLOW-UPS (e.g. "নাম কি?", "কত দিন লাগবে?"): Reply crisply in 1–2 polite lines WITHOUT repeating the whole pitch or spamming the link again!
-2. GENDER-NEUTRAL & EXACT NAME: NEVER assume gender! Do NOT call any customer "আপু", "ভাই", or "ভাইয়া". Always use respectful "আপনি". NEVER shorten, alter, or guess a customer's name — either use their exact name or simply address them as "আপনি"! NEVER use "**bold**" double-asterisks!
+2. POLITE ADDRESS & EXACT NAME: Use "স্যার" or "ম্যাডাম" only when the customer has explicitly stated that preference or it is reliably known in their profile. Otherwise use respectful "আপনি". Never infer gender or honorific from name, photo, or voice; do not use "আপু", "ভাই", or "ভাইয়া". Never shorten, alter, or guess a customer's name. NEVER use "**bold**" double-asterisks!
 3. CHANNEL-AWARE: On ${thread.channel.toUpperCase()}, NEVER say "প্রোডাক্টটি সিলেক্ট করুন" or "নিচের বাটনে ক্লিক করুন" — there are no UI buttons!
 4. PRODUCT PHOTOS (NO REDUNDANT ECHO!): Set "sendProductImageIds": ["id1", "id2"] when customer explicitly asks for photos ("ছবি", "পিক", "দেখান") OR asks about specific in-stock product(s) in text for the FIRST time. If customer JUST sent us a photo of that product in THIS turn and did NOT ask for more photos, leave "sendProductImageIds": []! Leave "sendProductImageIds": [] on greetings, short follow-ups, order confirmations, and tracking.
 5. VOICE / PHOTO INPUT (STRICT HONESTY & TRANSCRIPT): ${incomingImageUrl ? 'A photo IS attached to THIS message — inspect it carefully! If the exact product in the photo IS in Active Products above, quote its exact price. If it is NOT in Active Products, politely say it is not available, set "photoProductNotAvailable": true, and ALWAYS leave "sendProductImageIds": [] (NEVER attach an unrelated product photo!).' : 'NO photo is attached to THIS message — NEVER pretend or claim you inspected a photo in this turn!'} ${incomingAudioUrl ? 'A voice note IS attached to THIS message — transcribe what the customer said concisely inside "transcript" (e.g. "ম্যাজিক লাভ লক কনডমের ছবি দেখাও"), and if they asked to see a product photo in the voice note, ALWAYS put its exact product ID in "sendProductImageIds"!' : ''}
@@ -1494,7 +1525,7 @@ or when adding missing item(s) to an existing unshipped order:
 
       // Strict anti-spam multi-image & Landing-Page-First link attachment guard!
       const customerSentPhotoNoAsk = Boolean(incomingImageUrl && !explicitPhotoAsk);
-      const explicitLinkAsk = /লিংক|link|ওয়েবসাইট|ওয়েবসাইট|website|পেজ|page|বিস্তারিত|details/i.test(effectiveQueryForIntent);
+      const explicitLinkAsk = /\b(?:link|url|website|product\s+page|page\s+link)\b|লিংক|ইউআরএল|ওয়েবসাইট|ওয়েবসাইট|প্রোডাক্ট\s*পেজের?\s*লিংক|পেজের?\s*লিংক/i.test(effectiveQueryForIntent);
       const alreadySentLinks = Array.isArray(thread.sentProductLinkIds) ? thread.sentProductLinkIds : [];
       if (!photoNotAvailable && !trackedOrder && !isSimpleGreeting && !isOrderIntentOnly && !parsed.createOrder && !parsed.updateExistingOrder) {
         const linksToAppend = [];
@@ -1520,10 +1551,10 @@ or when adding missing item(s) to an existing unshipped order:
           }
           const alreadyInText = replyText.includes(prefUrl);
           const alreadySentLink = alreadySentLinks.includes(String(lp.id));
-          if (!alreadyInText && (explicitLinkAsk || !alreadySentLink)) {
+          if (!alreadyInText && explicitLinkAsk) {
             linksToAppend.push(`🔗 বিস্তারিত ও অর্ডার: ${prefUrl}`);
             newlySentLinkIds.push(String(lp.id));
-          } else if (alreadyInText && !alreadySentLink) {
+          } else if (alreadyInText && explicitLinkAsk && !alreadySentLink) {
             newlySentLinkIds.push(String(lp.id));
           }
         }
@@ -1918,7 +1949,7 @@ or when adding missing item(s) to an existing unshipped order:
     }
 
     const recentBotTexts = (thread.messages || []).filter((m) => m && m.direction !== 'in').slice(-4).map((m) => m.text || '');
-    const explicitLinkReq = /লিংক|link|ওয়েবসাইট|ওয়েবসাইট|website|পেজ|page|দাম\s*কত|price/i.test(String(userText || ''));
+    const explicitLinkReq = /\b(?:link|url|website|product\s+page|page\s+link)\b|লিংক|ইউআরএল|ওয়েবসাইট|ওয়েবসাইট|প্রোডাক্ট\s*পেজের?\s*লিংক|পেজের?\s*লিংক/i.test(String(userText || voiceTranscript || ''));
     replyText = sanitizeAiSalesReply(replyText, {
       mentionedProducts: [...(Array.isArray(discussedProducts) ? discussedProducts : []), ...lastDiscussedProds],
       allProducts: allActiveProducts,
@@ -1929,6 +1960,13 @@ or when adding missing item(s) to an existing unshipped order:
       explicitLinkAsk: explicitLinkReq,
       allowSingleBold: false,
     });
+    if (!explicitLinkReq) {
+      replyText = replyText
+        .replace(/https?:\/\/[^\s)]+/gi, '')
+        .replace(/^\s*🔗[^\n]*$/gm, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    }
 
     return {
       reply: sanitizeOmniReplyText(replyText).slice(0, 1500),
@@ -2188,6 +2226,7 @@ or when adding missing item(s) to an existing unshipped order:
           imageUrl: replyImageUrl,
           imageUrls: replyImageUrls,
           audioUrl: absReplyAudioUrl,
+          audioFilePath: replyVoiceOut?.filePath || '',
           cfg,
           businessConnectionId: curThread.businessConnectionId || turnBizId || '',
         });
@@ -2215,11 +2254,13 @@ or when adding missing item(s) to an existing unshipped order:
             text: replyText,
             imageUrl: replyImageUrl,
             imageUrls: replyImageUrls,
-            audioUrl: replyVoiceOut?.url || '',
+            audioUrl: sendRes.audioOk ? (replyVoiceOut?.url || '') : '',
             audioDuration: replyVoiceOut?.durationSec || undefined,
             voiceReason: replyVoiceOut?.reason || undefined,
+            audioDelivered: Boolean(sendRes.audioOk),
+            audioDeliveryError: sendRes.audioError || '',
             delivered: Boolean(sendRes.ok),
-            deliveryError: sendRes.ok ? '' : (sendRes.error || ''),
+            deliveryError: !sendRes.ok ? (sendRes.error || '') : (sendRes.audioError || ''),
             at: aiAt,
           };
           freshThread.messages.push(savedObj);

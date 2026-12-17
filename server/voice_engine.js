@@ -150,7 +150,7 @@ export function shouldSendAutoVoice({
   if (channel === 'omnichannel' && !cfg.enableOmnichannel) return { send: false, reason: 'channel_off', style: cfg.style };
 
   const cleanAi = cleanTextForSpeech(aiText, cfg.maxChars || 380);
-  if (!cleanAi || cleanAi.length < 10) return { send: false, reason: 'empty_ai_text', style: cfg.style };
+  if (!cleanAi) return { send: false, reason: 'empty_ai_text', style: cfg.style };
 
   const u = String(userText || '').trim();
 
@@ -169,6 +169,9 @@ export function shouldSendAutoVoice({
   if (customerSentVoice) {
     return { send: true, reason: 'mirror_voice', style: 'warm, friendly, and conversational' };
   }
+
+  // Keep short text replies voice-enabled only when mirroring an incoming voice note.
+  if (cleanAi.length < 10) return { send: false, reason: 'short_text_only', style: cfg.style };
 
   // 2. Order confirmed -> warm thank-you + receive reminder (reduces RTO/returns!)
   if (orderCreated) {
