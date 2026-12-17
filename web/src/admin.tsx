@@ -11456,31 +11456,85 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
               <div className="sa-om-kv">
                 <span className="sa-om-k">Fulfillment Status</span>
                 <div className="sa-om-v" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <select className="sa-om-select" value={status} onChange={(e) => handleQuickStatus(e.target.value)}>
-                    {STATUSES.map((s) => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
-                  </select>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                    {['pending', 'approved', 'confirmed', 'shipped', 'delivered', 'hold', 'cancelled', 'return'].map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => handleQuickStatus(s)}
-                        style={{
-                          padding: '3px 8px',
-                          borderRadius: 5,
-                          fontSize: 11,
-                          fontWeight: status === s ? 700 : 500,
-                          background: status === s ? '#8b5cf6' : 'rgba(255,255,255,0.06)',
-                          color: status === s ? '#fff' : '#cbd5e1',
-                          border: status === s ? '1px solid #a78bfa' : '1px solid rgba(255,255,255,0.12)',
-                          cursor: 'pointer',
-                          textTransform: 'capitalize',
-                        }}
-                      >
-                        {status === s ? '✓ ' : ''}{s}
-                      </button>
-                    ))}
-                  </div>
+                  {(() => {
+                    const stLower = String(status || '').toLowerCase();
+                    if (!isEditing && stLower === 'delivered') {
+                      return (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span className="sa-badge b-delivered" style={{ padding: '5px 12px', fontSize: 12, fontWeight: 700 }}>✓ Delivered</span>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickStatus('return')}
+                            style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11.5, fontWeight: 600, background: 'rgba(244,63,94,0.1)', color: '#fda4af', border: '1px solid rgba(244,63,94,0.32)', cursor: 'pointer' }}
+                            title="Mark as Returned if customer sent the parcel back"
+                          >
+                            ↩ Return
+                          </button>
+                          <span className="dim" style={{ fontSize: 10.5, width: '100%', marginTop: 2 }}>
+                            {getStoreLanguage() === 'bn' ? 'স্ট্যাটাস পরিবর্তন করতে ওপরের Edit Order চাপুন।' : 'Use Edit Order above to override status.'}
+                          </span>
+                        </div>
+                      );
+                    }
+                    if (!isEditing && stLower === 'cancelled') {
+                      return (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span className="sa-badge b-cancelled" style={{ padding: '5px 12px', fontSize: 12, fontWeight: 700 }}>✕ Cancelled</span>
+                          {(['approved', 'pending'] as const).map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              onClick={() => handleQuickStatus(s)}
+                              style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11.5, fontWeight: 600, background: s === 'approved' ? 'rgba(16,185,129,0.14)' : 'rgba(255,255,255,0.06)', color: s === 'approved' ? '#6ee7b7' : '#cbd5e1', border: s === 'approved' ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(255,255,255,0.14)', cursor: 'pointer', textTransform: 'capitalize' }}
+                            >
+                              {s === 'approved' ? '✓ Re-Approve' : '↺ Pending'}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    }
+                    if (!isEditing && ['return', 'returned', 'lost'].includes(stLower)) {
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span className={'sa-badge ' + (stLower === 'lost' ? 'b-cancelled' : 'b-return')} style={{ padding: '5px 12px', fontSize: 12, fontWeight: 700, width: 'fit-content', textTransform: 'capitalize' }}>
+                            ↩ {stLower}
+                          </span>
+                          <span className="dim" style={{ fontSize: 10.5 }}>
+                            {getStoreLanguage() === 'bn' ? 'রিটার্ন হওয়া অর্ডার পুনরায় চালু হয় না — প্রয়োজনে Edit Order ব্যবহার করুন।' : 'Finalized return — use Edit Order only to correct a mistake.'}
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <>
+                        <select className="sa-om-select" value={status} onChange={(e) => handleQuickStatus(e.target.value)}>
+                          {STATUSES.map((s) => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
+                        </select>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                          {['pending', 'approved', 'confirmed', 'shipped', 'delivered', 'hold', 'cancelled', 'return'].map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              onClick={() => handleQuickStatus(s)}
+                              style={{
+                                padding: '3px 8px',
+                                borderRadius: 5,
+                                fontSize: 11,
+                                fontWeight: status === s ? 700 : 500,
+                                background: status === s ? '#8b5cf6' : 'rgba(255,255,255,0.06)',
+                                color: status === s ? '#fff' : '#cbd5e1',
+                                border: status === s ? '1px solid #a78bfa' : '1px solid rgba(255,255,255,0.12)',
+                                cursor: 'pointer',
+                                textTransform: 'capitalize',
+                              }}
+                            >
+                              {status === s ? '✓ ' : ''}{s}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
               <div className="sa-om-kv">
