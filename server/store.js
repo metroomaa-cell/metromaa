@@ -1295,15 +1295,21 @@ export function mergeCourierProfile(phone, incomingData = {}, meta = {}) {
     lastCheckedAt: new Date().toISOString()
   };
 
+  const isInternalCourierEntry = (c) => {
+    if (!c) return false;
+    const nm = String(c.courier || '').trim().toLowerCase();
+    return c.source === 'internal' || nm === 'store internal' || nm === 'store internal orders';
+  };
+
   const courierMap = {};
   if (Array.isArray(existing.couriers)) {
     existing.couriers.forEach((c) => {
-      if (c && c.courier) courierMap[String(c.courier).trim().toLowerCase()] = { ...c };
+      if (c && c.courier && !isInternalCourierEntry(c)) courierMap[String(c.courier).trim().toLowerCase()] = { ...c };
     });
   } else if (existing.couriers && typeof existing.couriers === 'object') {
     Object.keys(existing.couriers).forEach((k) => {
       const c = existing.couriers[k];
-      if (c && c.courier) courierMap[k.toLowerCase()] = { ...c };
+      if (c && c.courier && !isInternalCourierEntry(c)) courierMap[k.toLowerCase()] = { ...c };
     });
   }
 
@@ -1312,7 +1318,7 @@ export function mergeCourierProfile(phone, incomingData = {}, meta = {}) {
     : (Array.isArray(incomingData.couriersList) ? incomingData.couriersList : []);
 
   for (const inc of incomingCouriers) {
-    if (!inc || !inc.courier) continue;
+    if (!inc || !inc.courier || isInternalCourierEntry(inc)) continue;
     const nameKey = String(inc.courier).trim().toLowerCase();
     const prev = courierMap[nameKey] || {
       courier: inc.courier,
@@ -1340,30 +1346,8 @@ export function mergeCourierProfile(phone, incomingData = {}, meta = {}) {
     };
   }
 
-  if (meta.orderOutcome) {
-    const courierName = meta.courierName || 'Store Internal';
-    const nameKey = courierName.toLowerCase();
-    const prev = courierMap[nameKey] || {
-      courier: courierName,
-      source: 'internal',
-      total: 0,
-      delivered: 0,
-      cancelled: 0,
-      rate: 0
-    };
-
-    if (meta.orderOutcome === 'delivered') {
-      prev.delivered = (Number(prev.delivered) || 0) + 1;
-      prev.total = (Number(prev.total) || 0) + 1;
-    } else if (['cancelled', 'return', 'returned'].includes(meta.orderOutcome)) {
-      prev.cancelled = (Number(prev.cancelled) || 0) + 1;
-      prev.total = (Number(prev.total) || 0) + 1;
-    }
-    const d = Number(prev.delivered) || 0;
-    const c = Number(prev.cancelled) || 0;
-    prev.rate = (d + c > 0) ? Math.round((d / (d + c)) * 100) : 0;
-    courierMap[nameKey] = prev;
-  }
+  // Internal store orders are always computed live from orders.json inside fraudCheck()
+  // so we never persist duplicate/stale "Store Internal" rows or pre-ship cancels into courier_intelligence.json.
 
   let grandTotal = 0;
   let grandDelivered = 0;

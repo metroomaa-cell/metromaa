@@ -6470,43 +6470,83 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
   const p88 = normPhone(phone);
   if (!p0) return { ok: false, error: 'Valid phone number is required (e.g. 01XXXXXXXXX)' };
 
-  // Helper: count pre-ship store cancels (status === 'cancelled') live from store orders
-  const countLiveStoreCancelled = () => {
+  // Helper: compute live internal store stats directly from orders.json (never stale/duplicated!)
+  const getLiveStoreOrderStats = () => {
     try {
       const allOrds = getOrders() || [];
-      let cnt = 0;
+      let delivered = 0, returned = 0, storeCancelled = 0, inTransit = 0;
+      const courierGroups = {};
       for (const ord of allOrds) {
         const ph = cleanBDPhone(ord.customer?.phone);
         const ph2 = cleanBDPhone(ord.customer?.phone2);
         if ((ph && ph === p0) || (ph2 && ph2 === p0)) {
-          if (String(ord.status || '').toLowerCase() === 'cancelled') cnt++;
+          const cName = ord.courier?.name || 'Store Internal';
+          if (!courierGroups[cName]) courierGroups[cName] = { total: 0, delivered: 0, returned: 0, cancelled: 0 };
+          courierGroups[cName].total++;
+          const st = String(ord.status || '').toLowerCase();
+          if (st === 'delivered' || st === 'completed') { delivered++; courierGroups[cName].delivered++; }
+          else if (st === 'return' || st === 'returned' || st === 'failed') { returned++; courierGroups[cName].returned++; }
+          else if (st === 'cancelled') { storeCancelled++; courierGroups[cName].cancelled++; }
+          else { inTransit++; }
         }
       }
-      return cnt;
+      return { delivered, returned, storeCancelled, inTransit, parcelTotal: delivered + returned + inTransit, courierGroups };
     } catch (_) {
-      return 0;
+      return { delivered: 0, returned: 0, storeCancelled: 0, inTransit: 0, parcelTotal: 0, courierGroups: {} };
     }
   };
+  const countLiveStoreCancelled = () => getLiveStoreOrderStats().storeCancelled;
+  const isInternalRow = (c) => {
+    if (!c) return false;
+    const nm = String(c.courier || '').trim().toLowerCase();
+    return c.source === 'internal' || nm === 'store internal' || nm === 'store internal orders';
+  };
 
-  // 0. Cache check: If not forceRefresh, return saved profile immediately from persistent DB!
+  // 0. Cache check: If not forceRefresh, return saved external courier profile + LIVE internal store stats!
   if (!options.forceRefresh) {
     try {
       const savedProfile = getCourierProfile(p0);
       if (savedProfile && Array.isArray(savedProfile.couriers) && savedProfile.couriers.length > 0) {
-        const grandDelivered = Number(savedProfile.delivered) || 0;
-        const grandReturned = Number(savedProfile.returned ?? savedProfile.cancelled) || 0;
-        const liveStoreCancelled = countLiveStoreCancelled();
-        const grandTotal = Number(savedProfile.totalOrders) || (grandDelivered + grandReturned);
-        const successRate = (grandDelivered + grandReturned) > 0
-          ? Math.round((grandDelivered / (grandDelivered + grandReturned)) * 100)
-          : savedProfile.successRate;
-        const returnRate = (grandDelivered + grandReturned) > 0
-          ? Math.round((grandReturned / (grandDelivered + grandReturned)) * 100)
-          : savedProfile.returnRate;
-        const riskLevel = savedProfile.risk === 'high' ? 'high_risk' : (savedProfile.risk === 'moderate' ? 'medium' : 'safe');
+        const externalCouriers = savedProfile.couriers.filter((c) => !isInternalRow(c));
+        const liveStore = getLiveStoreOrderStats();
+        let extDelivered = 0, extReturned = 0, extTotal = 0;
+        for (const c of externalCouriers) {
+          if (Number(c.total || 0) > 0) {
+            extDelivered += Number(c.delivered || 0);
+            extReturned += Number(c.returned ?? c.cancelled ?? 0);
+            extTotal += Number(c.total || 0);
+          }
+        }
+        // Use external courier totals (already reflects dispatched parcels) + only fall back to store delivered/returned if no external courier data
+        const grandDelivered = extTotal > 0 ? extDelivered : liveStore.delivered;
+        const grandReturned = extTotal > 0 ? extReturned : liveStore.returned;
+        const grandTotal = extTotal > 0 ? extTotal : liveStore.parcelTotal;
+        const liveStoreCancelled = liveStore.storeCancelled;
+        const finished = grandDelivered + grandReturned;
+        const successRate = finished > 0 ? Math.round((grandDelivered / finished) * 100) : (grandTotal > 0 ? 100 : null);
+        const returnRate = finished > 0 ? Math.round((grandReturned / finished) * 100) : (grandTotal > 0 ? 0 : null);
+        const risk = finished === 0 ? (grandTotal > 0 ? 'low' : 'unknown') : (successRate >= 80 ? 'low' : successRate >= 60 ? 'medium' : 'high');
+        const riskLevel = risk === 'high' ? 'high_risk' : (risk === 'medium' ? 'medium' : 'safe');
         const reasons = [`Database Verified: ${successRate != null ? successRate + '%' : '100%'} Delivery Rate`];
-        if (liveStoreCancelled > 0) {
-          reasons.push(`Store Cancel (before ship): ${liveStoreCancelled}`);
+        if (liveStoreCancelled >= 2) {
+          reasons.push(`Note: ${liveStoreCancelled} pre-ship store cancel(s) — confirm before dispatch`);
+        }
+        const mergedCouriers = [...externalCouriers];
+        if (liveStore.parcelTotal > 0 || liveStore.storeCancelled > 0) {
+          const sf = liveStore.delivered + liveStore.returned;
+          mergedCouriers.push({
+            courier: 'Store Internal Orders',
+            source: 'internal',
+            total: liveStore.parcelTotal,
+            delivered: liveStore.delivered,
+            returned: liveStore.returned,
+            cancelled: liveStore.returned,
+            storeCancelled: liveStore.storeCancelled,
+            pending: liveStore.inTransit,
+            rate: sf > 0 ? Math.round((liveStore.delivered / sf) * 100) : (liveStore.parcelTotal > 0 ? 100 : 0),
+            returnRate: sf > 0 ? Math.round((liveStore.returned / sf) * 100) : 0,
+            breakdown: liveStore.courierGroups,
+          });
         }
         return {
           ok: true,
@@ -6521,7 +6561,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
           storeCancelled: liveStoreCancelled,
           rate: successRate,
           returnRate: returnRate,
-          risk: savedProfile.risk || 'unknown',
+          risk,
           riskVerdict: {
             level: riskLevel,
             label: riskLevel === 'high_risk' ? 'High Return Alert' : (riskLevel === 'medium' ? 'Moderate Returns' : 'Safe Customer'),
@@ -6529,7 +6569,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
             color: riskLevel === 'high_risk' ? 'red' : (riskLevel === 'medium' ? 'yellow' : 'green'),
             reasons,
           },
-          couriers: savedProfile.couriers,
+          couriers: mergedCouriers,
           lastCheckedAt: savedProfile.lastCheckedAt
         };
       }
@@ -6876,18 +6916,27 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
     }
   }
 
-  // 5. Grand Totals Calculation
-  let grandTotal = 0;
-  let grandDelivered = 0;
-  let grandCancelled = 0;
+  // 5. Grand Totals Calculation (external courier API rows only when present; avoids double-counting internal store orders)
+  let extTotal = 0, extDelivered = 0, extReturned = 0;
+  let intTotal = 0, intDelivered = 0, intReturned = 0;
 
   for (const item of couriersList) {
     if (item.total > 0) {
-      grandTotal += item.total;
-      grandDelivered += item.delivered;
-      grandCancelled += item.cancelled;
+      if (isInternalRow(item)) {
+        intTotal += item.total;
+        intDelivered += item.delivered;
+        intReturned += Number(item.returned ?? item.cancelled ?? 0);
+      } else {
+        extTotal += item.total;
+        extDelivered += item.delivered;
+        extReturned += Number(item.returned ?? item.cancelled ?? 0);
+      }
     }
   }
+
+  let grandTotal = extTotal > 0 ? extTotal : intTotal;
+  let grandDelivered = extTotal > 0 ? extDelivered : intDelivered;
+  let grandCancelled = extTotal > 0 ? extReturned : intReturned;
 
   const resolvedFinished = grandDelivered + grandCancelled;
   let successRate = resolvedFinished > 0
