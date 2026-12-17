@@ -6470,26 +6470,55 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
   const p88 = normPhone(phone);
   if (!p0) return { ok: false, error: 'Valid phone number is required (e.g. 01XXXXXXXXX)' };
 
+  // Helper: count pre-ship store cancels (status === 'cancelled') live from store orders
+  const countLiveStoreCancelled = () => {
+    try {
+      const allOrds = getOrders() || [];
+      let cnt = 0;
+      for (const ord of allOrds) {
+        const ph = cleanBDPhone(ord.customer?.phone);
+        const ph2 = cleanBDPhone(ord.customer?.phone2);
+        if ((ph && ph === p0) || (ph2 && ph2 === p0)) {
+          if (String(ord.status || '').toLowerCase() === 'cancelled') cnt++;
+        }
+      }
+      return cnt;
+    } catch (_) {
+      return 0;
+    }
+  };
+
   // 0. Cache check: If not forceRefresh, return saved profile immediately from persistent DB!
   if (!options.forceRefresh) {
     try {
       const savedProfile = getCourierProfile(p0);
       if (savedProfile && Array.isArray(savedProfile.couriers) && savedProfile.couriers.length > 0) {
         const grandDelivered = Number(savedProfile.delivered) || 0;
-        const grandCancelled = Number(savedProfile.cancelled) || 0;
-        const grandTotal = Number(savedProfile.totalOrders) || (grandDelivered + grandCancelled);
-        const successRate = savedProfile.successRate;
-        const returnRate = savedProfile.returnRate;
+        const grandReturned = Number(savedProfile.returned ?? savedProfile.cancelled) || 0;
+        const liveStoreCancelled = countLiveStoreCancelled();
+        const grandTotal = Number(savedProfile.totalOrders) || (grandDelivered + grandReturned);
+        const successRate = (grandDelivered + grandReturned) > 0
+          ? Math.round((grandDelivered / (grandDelivered + grandReturned)) * 100)
+          : savedProfile.successRate;
+        const returnRate = (grandDelivered + grandReturned) > 0
+          ? Math.round((grandReturned / (grandDelivered + grandReturned)) * 100)
+          : savedProfile.returnRate;
         const riskLevel = savedProfile.risk === 'high' ? 'high_risk' : (savedProfile.risk === 'moderate' ? 'medium' : 'safe');
+        const reasons = [`Database Verified: ${successRate != null ? successRate + '%' : '100%'} Delivery Rate`];
+        if (liveStoreCancelled > 0) {
+          reasons.push(`Store Cancel (before ship): ${liveStoreCancelled}`);
+        }
         return {
           ok: true,
           cached: true,
           phone: p0,
           total: grandTotal,
           success: grandDelivered,
-          cancel: grandCancelled,
+          cancel: grandReturned,
           delivered: grandDelivered,
-          cancelled: grandCancelled,
+          returned: grandReturned,
+          cancelled: grandReturned,
+          storeCancelled: liveStoreCancelled,
           rate: successRate,
           returnRate: returnRate,
           risk: savedProfile.risk || 'unknown',
@@ -6498,7 +6527,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
             label: riskLevel === 'high_risk' ? 'High Return Alert' : (riskLevel === 'medium' ? 'Moderate Returns' : 'Safe Customer'),
             action: riskLevel === 'high_risk' ? '⛔ Call customer before shipping' : '✓ OK to ship',
             color: riskLevel === 'high_risk' ? 'red' : (riskLevel === 'medium' ? 'yellow' : 'green'),
-            reasons: [`Database Verified: ${successRate != null ? successRate + '%' : '100%'} Delivery Rate`]
+            reasons,
           },
           couriers: savedProfile.couriers,
           lastCheckedAt: savedProfile.lastCheckedAt
@@ -6531,20 +6560,26 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
         address: custOrders[0]?.customer?.address || ''
       };
       let storeDelivered = 0;
+      let storeReturned = 0;
       let storeCancelled = 0;
       let storeInTransit = 0;
       const courierGroups = {};
 
       for (const ord of custOrders) {
         const cName = ord.courier?.name || 'Store Internal';
-        if (!courierGroups[cName]) courierGroups[cName] = { total: 0, delivered: 0, cancelled: 0 };
+        if (!courierGroups[cName]) courierGroups[cName] = { total: 0, delivered: 0, returned: 0, cancelled: 0 };
         courierGroups[cName].total++;
 
         const st = String(ord.status || '').toLowerCase();
         if (st === 'delivered' || st === 'completed') {
           storeDelivered++;
           courierGroups[cName].delivered++;
-        } else if (st === 'cancelled' || st === 'return' || st === 'returned' || st === 'failed') {
+        } else if (st === 'return' || st === 'returned' || st === 'failed') {
+          // Real parcel return / refusal
+          storeReturned++;
+          courierGroups[cName].returned++;
+        } else if (st === 'cancelled') {
+          // Customer changed mind / cancelled before shipping — tracked separately from returns!
           storeCancelled++;
           courierGroups[cName].cancelled++;
         } else {
@@ -6552,15 +6587,19 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
         }
       }
 
+      const storeParcelTotal = storeDelivered + storeReturned + storeInTransit;
+      const storeFinished = storeDelivered + storeReturned;
       couriersList.push({
         courier: 'Store Internal Orders',
         source: 'internal',
-        total: custOrders.length,
+        total: storeParcelTotal,
         delivered: storeDelivered,
-        cancelled: storeCancelled,
+        returned: storeReturned,
+        cancelled: storeReturned, // Keep aligned with real returns so pre-ship cancels never inflate return rate
+        storeCancelled,
         pending: storeInTransit,
-        rate: custOrders.length > 0 ? Math.round((storeDelivered / custOrders.length) * 100) : 0,
-        returnRate: custOrders.length > 0 ? Math.round((storeCancelled / custOrders.length) * 100) : 0,
+        rate: storeFinished > 0 ? Math.round((storeDelivered / storeFinished) * 100) : (storeParcelTotal > 0 ? 100 : 0),
+        returnRate: storeFinished > 0 ? Math.round((storeReturned / storeFinished) * 100) : 0,
         breakdown: courierGroups,
       });
     }
@@ -6603,6 +6642,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
           source: 'steadfast',
           total: t,
           delivered: d,
+          returned: c,
           cancelled: c,
           rate: t > 0 ? Math.round((d / t) * 100) : 0,
           returnRate: t > 0 ? Math.round((c / t) * 100) : 0,
@@ -6656,6 +6696,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
               source: 'pathao',
               total: t,
               delivered: d,
+              returned: c,
               cancelled: c,
               rate: t > 0 ? Math.round((d / t) * 100) : 0,
               returnRate: t > 0 ? Math.round((c / t) * 100) : 0,
@@ -6773,6 +6814,7 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
                 source: 'aggregator',
                 total: t,
                 delivered: d,
+                returned: c,
                 cancelled: c,
                 rate: subRate,
                 returnRate: subReturnRate,
@@ -6937,6 +6979,11 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
     console.error('Failed to save courier intelligence profile:', saveErr.message);
   }
 
+  const totalStoreCancelled = countLiveStoreCancelled();
+  if (totalStoreCancelled >= 2 && riskVerdict && Array.isArray(riskVerdict.reasons)) {
+    riskVerdict.reasons.push(`Note: ${totalStoreCancelled} pre-ship store cancel(s) — confirm before dispatch`);
+  }
+
   return {
     ok: true,
     phone: p0,
@@ -6944,7 +6991,9 @@ async function fraudCheck(phone, customFraudConfig, options = {}) {
     success: grandDelivered,
     cancel: grandCancelled,
     delivered: grandDelivered,
+    returned: grandCancelled,
     cancelled: grandCancelled,
+    storeCancelled: totalStoreCancelled,
     rate: successRate,
     returnRate: returnRate,
     risk,

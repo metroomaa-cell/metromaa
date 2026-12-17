@@ -6165,7 +6165,7 @@
 .sa .og-cell-cust div[title],.sa .og-cell-cust span[style*="monospace"] { color: #aaa1b6 !important; }
 .sa .og-cell-score { width: 100%; }
 .sa .og-score-rating { display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; }
-.sa .og-score-ring { --ring-color: var(--sa-success); width: 44px; height: 44px; flex: 0 0 44px; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(var(--ring-color) var(--score), rgba(255,255,255,.09) 0); position: relative; color: var(--ring-color); font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sa .og-score-ring { --ring-color: var(--sa-success); width: 44px; height: 44px; flex: 0 0 44px; display: grid; place-items: center; border-radius: 50%; background: var(--ring-bg, conic-gradient(var(--ring-color) var(--score), rgba(255,255,255,.09) 0)); position: relative; color: var(--ring-color); font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .sa .og-score-ring::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: var(--og-surface); }
 .sa .og-score-ring > span { position: relative; z-index: 1; }
 .sa .og-score-ring.good { --ring-color: var(--sa-success); }
@@ -6402,7 +6402,7 @@
 .sa.sa-light .og-total-payment .is-paid{background:#e8f6ef!important;color:#176b4c!important;border-color:#bfe6d1!important}
 .sa.sa-light .og-total-payment .is-cod{background:#fff5dc!important;color:#805600!important;border-color:#efdaa0!important}
 .sa.sa-light .og-total-payment .is-unpaid{background:#fff0f0!important;color:#a62d3e!important;border-color:#f0c5ca!important}
-.sa.sa-light .og-score-ring{--og-surface:#fff;background:conic-gradient(var(--ring-color) var(--score),#e8e3ec 0)!important}.sa.sa-light .og-score-ring:before{background:#fff!important}
+.sa.sa-light .og-score-ring{--og-surface:#fff;background:var(--ring-bg-light, var(--ring-bg, conic-gradient(var(--ring-color) var(--score),#e8e3ec 0)))!important}.sa.sa-light .og-score-ring:before{background:#fff!important}
 .sa.sa-light .og-score-copy,.sa.sa-light .og-score-copy strong{color:#302b40!important}.sa.sa-light .og-score-copy small{color:#6d667a!important}
 .sa.sa-light .og-action-trigger,.sa.sa-light .og-menu-courier-select{background:#faf9fc!important;color:#514761!important;border-color:#ddd5e6!important}
 .sa.sa-light .og-action-list,.sa.sa-light .og-manual-call-options{background:#fff!important;border-color:#e2dce9!important;box-shadow:0 12px 30px rgba(41,30,56,.15)!important}

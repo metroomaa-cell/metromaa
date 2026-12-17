@@ -7239,8 +7239,47 @@ function OrdersAdmin({
     finally { setSyncingAll(false); }
   };
   const phoneCount = useMemo(() => { const m: Record<string, number> = {}; (Array.isArray(orders) ? orders : []).forEach((o) => { const p = o?.customer?.phone; if (p) m[p] = (m[p] || 0) + 1; }); return m; }, [orders]);
-  const successByPhone = useMemo(() => { const m: Record<string, { d: number; c: number }> = {}; (Array.isArray(orders) ? orders : []).forEach((o) => { const p = o?.customer?.phone; if (!p) return; if (!m[p]) m[p] = { d: 0, c: 0 }; if (o.status === 'delivered') m[p].d++; else if (o.status === 'cancelled') m[p].c++; }); return m; }, [orders]);
-  const ratioFor = (phone: string) => { const r = successByPhone[phone]; if (!r || r.d + r.c === 0) return null; return Math.round((r.d / (r.d + r.c)) * 100); };
+  const buildCourierRingGradient = (delivered: number, returned: number, storeCancelled: number, gapColor: string) => {
+    const segs: Array<{ val: number; color: string }> = [];
+    if (delivered > 0) segs.push({ val: delivered, color: '#34d399' });
+    if (returned > 0) segs.push({ val: returned, color: '#f43f5e' });
+    if (storeCancelled > 0) segs.push({ val: storeCancelled, color: '#fbbf24' });
+    const total = segs.reduce((s, x) => s + x.val, 0);
+    if (total === 0) return `conic-gradient(${gapColor === '#ffffff' ? '#e8e3ec' : 'rgba(255,255,255,0.1)'} 0deg 360deg)`;
+    if (segs.length === 1) return `conic-gradient(${segs[0].color} 0deg 360deg)`;
+    const gap = 3.5;
+    const usable = 360 - gap * segs.length;
+    const stops: string[] = [];
+    let cur = 0;
+    for (const seg of segs) {
+      const span = Math.max(4, (seg.val / total) * usable);
+      stops.push(`${seg.color} ${cur.toFixed(1)}deg ${(cur + span).toFixed(1)}deg`);
+      stops.push(`${gapColor} ${(cur + span).toFixed(1)}deg ${(cur + span + gap).toFixed(1)}deg`);
+      cur += span + gap;
+    }
+    return `conic-gradient(${stops.join(', ')})`;
+  };
+  const successByPhone = useMemo(() => {
+    const m: Record<string, { d: number; r: number; c: number }> = {};
+    (Array.isArray(orders) ? orders : []).forEach((o) => {
+      const p = o?.customer?.phone;
+      if (!p) return;
+      const keys = Array.from(new Set([p, normalizeBDMobile(p)].filter(Boolean)));
+      const st = String(o.status || '').toLowerCase();
+      for (const k of keys) {
+        if (!m[k]) m[k] = { d: 0, r: 0, c: 0 };
+        if (st === 'delivered' || st === 'completed') m[k].d++;
+        else if (st === 'return' || st === 'returned' || st === 'failed') m[k].r++;
+        else if (st === 'cancelled') m[k].c++;
+      }
+    });
+    return m;
+  }, [orders]);
+  const ratioFor = (phone: string) => {
+    const h = successByPhone[phone] || successByPhone[normalizeBDMobile(phone)];
+    if (!h || h.d + h.r === 0) return null;
+    return Math.round((h.d / (h.d + h.r)) * 100);
+  };
   const [courierHistoryByPhone, setCourierHistoryByPhone] = useState<Record<string, any>>({});
   const courierHistoryCache = useRef<Record<string, any>>(getCourierScoreSessionCache());
   const quickStatus = async (id: string, status: string) => {
@@ -8386,13 +8425,14 @@ function OrdersAdmin({
           const courierApiIssues = (Array.isArray(courierHistory?.couriers) ? courierHistory.couriers : []).filter((c: any) => c?.source !== 'internal' && ['error', 'inactive'].includes(String(c?.status || '').toLowerCase()));
           const courierApiIssueText = courierApiIssues.map((c: any) => `${c.courier}: ${c.notice || c.status}`).join(' · ');
           let apiDelivered = Number(courierHistory?.delivered) || 0;
-          let apiCancelled = Number(courierHistory?.cancelled) || 0;
-          if (apiDelivered === 0 && apiCancelled === 0 && apiCourierRows.length > 0) {
+          let apiReturned = Number(courierHistory?.returned ?? courierHistory?.cancelled) || 0;
+          if (apiDelivered === 0 && apiReturned === 0 && apiCourierRows.length > 0) {
             apiDelivered = apiCourierRows.reduce((sum: number, c: any) => sum + (Number(c?.delivered) || 0), 0);
-            apiCancelled = apiCourierRows.reduce((sum: number, c: any) => sum + (Number(c?.cancelled) || 0), 0);
+            apiReturned = apiCourierRows.reduce((sum: number, c: any) => sum + (Number(c?.returned ?? c?.cancelled) || 0), 0);
           }
-          const apiFinished = apiDelivered + apiCancelled;
-          const localHistory = successByPhone[phone] || { d: 0, c: 0 };
+          const apiFinished = apiDelivered + apiReturned;
+          const localHistory = successByPhone[phone] || successByPhone[normalizedPhone] || { d: 0, r: 0, c: 0 };
+          const liveStoreCancelled = Math.max(Number(courierHistory?.storeCancelled || 0), localHistory.c || 0);
           const localRatio = ratioFor(phone);
           const activeCouriers = apiCourierRows.map((c: any) => c.courier).filter(Boolean);
           const courierDisplayNames = activeCouriers.length > 0
@@ -8402,14 +8442,22 @@ function OrdersAdmin({
                 : []);
           const scoreData = apiFinished > 0
             ? {
-                ratio: courierHistory?.rate != null ? Number(courierHistory.rate) : Math.round((apiDelivered / apiFinished) * 100),
+                ratio: Math.round((apiDelivered / apiFinished) * 100),
                 delivered: apiDelivered,
-                cancelled: apiCancelled,
+                returned: apiReturned,
+                storeCancelled: liveStoreCancelled,
                 source: courierDisplayNames.length ? courierDisplayNames.slice(0, 2).join(' · ') : 'Courier API',
                 courierNames: courierDisplayNames
               }
-            : localRatio != null
-              ? { ratio: localRatio, delivered: localHistory.d, cancelled: localHistory.c, source: 'Store history', courierNames: [] }
+            : (localRatio != null || liveStoreCancelled > 0)
+              ? {
+                  ratio: localRatio,
+                  delivered: localHistory.d,
+                  returned: localHistory.r,
+                  storeCancelled: liveStoreCancelled,
+                  source: 'Store history',
+                  courierNames: []
+                }
               : null;
           const ratio = scoreData?.ratio ?? null;
           const district = o.customer?.district || detectDistrict(o.customer?.address || '');
@@ -9015,13 +9063,33 @@ function OrdersAdmin({
                 {!scoreData ? (
                   <span className={`ratio-chip ${courierRatings.length ? 'good' : courierApiIssues.length || courierHistory?.error ? 'mid' : 'neutral'}`} title={[...courierRatings.map((c: any) => `${c.courier}: ${c.rating} (rating only; no counts returned)`), courierApiIssueText].filter(Boolean).join(' · ') || undefined}>{courierHistory?.loading ? 'Checking…' : courierRatings.length ? `${courierRatings[0].courier}: ${courierRatings[0].rating}` : courierApiIssues.length ? 'Courier API issue' : courierHistory?.error ? 'API unavailable' : 'No history'}</span>
                 ) : (
-                  <div className="og-score-rating" title={`${scoreData.source}${scoreData.courierNames.length ? ': ' + scoreData.courierNames.join(', ') : ''} · ${ratio}% success · ${scoreData.delivered} delivered, ${scoreData.cancelled} cancelled${courierApiIssueText ? ' · API issue: ' + courierApiIssueText : ''}`}>
-                    <span className={'og-score-ring ' + (ratio >= 80 ? 'good' : ratio >= 50 ? 'mid' : 'bad')} style={{ '--score': `${ratio}%` } as React.CSSProperties}>
-                      <span>{ratio}%</span>
+                  <div
+                    className="og-score-rating"
+                    title={`${scoreData.source}${scoreData.courierNames.length ? ': ' + scoreData.courierNames.join(', ') : ''}${ratio != null ? ` · ${ratio}% delivery success` : ''} · ${scoreData.delivered} delivered, ${scoreData.returned} return${scoreData.storeCancelled > 0 ? `, ${scoreData.storeCancelled} store cancel (before ship)` : ''}${courierApiIssueText ? ' · API issue: ' + courierApiIssueText : ''}`}
+                  >
+                    <span
+                      className={'og-score-ring ' + (ratio == null ? 'mid' : ratio >= 80 ? 'good' : ratio >= 50 ? 'mid' : 'bad')}
+                      style={{
+                        '--score': `${ratio ?? 0}%`,
+                        '--ring-bg': buildCourierRingGradient(scoreData.delivered, scoreData.returned, scoreData.storeCancelled, '#120f1e'),
+                        '--ring-bg-light': buildCourierRingGradient(scoreData.delivered, scoreData.returned, scoreData.storeCancelled, '#ffffff'),
+                      } as React.CSSProperties}
+                    >
+                      <span>{ratio == null ? '—' : `${ratio}%`}</span>
                     </span>
                     <span className="og-score-copy">
                       <strong>{scoreData.source === 'Courier API' && scoreData.courierNames.length ? `${scoreData.courierNames.slice(0, 2).join(' · ')}${scoreData.courierNames.length > 2 ? ` +${scoreData.courierNames.length - 2}` : ''}` : scoreData.source}</strong>
-                      <small>{scoreData.delivered} delivered · {scoreData.cancelled} cancelled</small>
+                      <small>
+                        <span style={{ color: '#6ee7b7' }}>{scoreData.delivered} delivered</span>
+                        {' · '}
+                        <span style={{ color: scoreData.returned > 0 ? '#fda4af' : undefined }}>{scoreData.returned} return</span>
+                        {scoreData.storeCancelled > 0 && (
+                          <>
+                            {' · '}
+                            <span style={{ color: '#fde68a', fontWeight: 700 }}>{scoreData.storeCancelled} cancel</span>
+                          </>
+                        )}
+                      </small>
                     </span>
                   </div>
                 )}
@@ -9800,8 +9868,13 @@ function MultiCourierFraudReport({ fraud }: { fraud: any }) {
     .sort((a: any, b: any) => (b.total || 0) - (a.total || 0));
 
   const totalDelivered = couriers.reduce((acc: number, c: any) => acc + (Number(c.delivered) || 0), 0);
-  const totalCancelled = couriers.reduce((acc: number, c: any) => acc + (Number(c.cancelled) || 0), 0);
-  const totalFinished = totalDelivered + totalCancelled;
+  const totalReturned = couriers.reduce((acc: number, c: any) => acc + (Number(c.returned ?? c.cancelled) || 0), 0);
+  const totalStoreCancelled = Math.max(
+    Number(fraud.storeCancelled || 0),
+    couriers.reduce((acc: number, c: any) => acc + (Number(c.storeCancelled) || 0), 0)
+  );
+  const totalCancelled = totalReturned;
+  const totalFinished = totalDelivered + totalReturned;
   const totalOrders = couriers.reduce((acc: number, c: any) => acc + (Number(c.total) || 0), 0);
   const activeCount = couriers.filter((c: any) => (c.total || 0) > 0).length;
 
@@ -9862,7 +9935,10 @@ function MultiCourierFraudReport({ fraud }: { fraud: any }) {
         <div style={{ textAlign: 'right' }}>
           <span className="dim" style={{ fontSize: 12 }}>Overall Courier History:</span>
           <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>
-            {totalOrders} Orders · <span style={{ color: '#34d399' }}>{totalDelivered} {adminTranslate("Delivered")}</span> · <span style={{ color: totalCancelled > 0 ? '#f43f5e' : '#94a3b8' }}>{totalCancelled} Returned</span>
+            {totalOrders} Orders · <span style={{ color: '#34d399' }}>{totalDelivered} {adminTranslate("Delivered")}</span> · <span style={{ color: totalReturned > 0 ? '#f43f5e' : '#94a3b8' }}>{totalReturned} Returned</span>
+            {totalStoreCancelled > 0 && (
+              <> · <span style={{ color: '#fbbf24' }}>{totalStoreCancelled} Store Cancelled</span></>
+            )}
           </div>
         </div>
       </div>
@@ -9897,7 +9973,7 @@ function MultiCourierFraudReport({ fraud }: { fraud: any }) {
             </span>
           </div>
           <div className="sa-fraud-stat-box">
-            <span className="sa-fraud-stat-lbl">Return / Cancel Rate</span>
+            <span className="sa-fraud-stat-lbl">Return Rate</span>
             <span className="sa-fraud-stat-val" style={{ color: returnRate == null ? '#94a3b8' : returnRate > 25 ? '#f43f5e' : returnRate > 10 ? '#fbbf24' : '#34d399' }}>
               {returnRate == null ? '0%' : `${returnRate}%`}
             </span>
@@ -9905,9 +9981,9 @@ function MultiCourierFraudReport({ fraud }: { fraud: any }) {
           <div className="sa-fraud-stat-box">
             <span className="sa-fraud-stat-lbl">Total Finished</span>
             <span className="sa-fraud-stat-val">
-              {totalDelivered + totalCancelled}
+              {totalDelivered + totalReturned}
               <span style={{ fontSize: 11.5, fontWeight: 500, color: '#94a3b8' }}>
-                ({totalDelivered} Del · {totalCancelled} Ret)
+                {' '}({totalDelivered} Del · {totalReturned} Ret{totalStoreCancelled > 0 ? ` · ${totalStoreCancelled} Can` : ''})
               </span>
             </span>
           </div>
@@ -9929,7 +10005,7 @@ function MultiCourierFraudReport({ fraud }: { fraud: any }) {
                 <th style={{ width: '28%' }}>Courier / Source</th>
                 <th style={{ textAlign: 'center' }}>Total Parcels</th>
                 <th style={{ textAlign: 'center' }}>Success (Received)</th>
-                <th style={{ textAlign: 'center' }}>Return (Cancelled)</th>
+                <th style={{ textAlign: 'center' }}>Return</th>
                 <th style={{ textAlign: 'center' }}>Success %</th>
                 <th style={{ textAlign: 'center' }}>Return %</th>
               </tr>
@@ -9969,8 +10045,13 @@ function MultiCourierFraudReport({ fraud }: { fraud: any }) {
                     <td style={{ textAlign: 'center', color: c.delivered > 0 ? '#34d399' : '#94a3b8', fontWeight: c.delivered > 0 ? 700 : 400 }}>
                       {c.delivered > 0 ? `✓ ${c.delivered}` : '0'}
                     </td>
-                    <td style={{ textAlign: 'center', color: c.cancelled > 0 ? '#f43f5e' : '#94a3b8', fontWeight: c.cancelled > 0 ? 700 : 400 }}>
-                      {c.cancelled > 0 ? `✕ ${c.cancelled}` : '0'}
+                    <td style={{ textAlign: 'center', color: (c.returned ?? c.cancelled) > 0 ? '#f43f5e' : '#94a3b8', fontWeight: (c.returned ?? c.cancelled) > 0 ? 700 : 400 }}>
+                      {(c.returned ?? c.cancelled) > 0 ? `✕ ${c.returned ?? c.cancelled}` : '0'}
+                      {Number(c.storeCancelled || 0) > 0 && (
+                        <div style={{ fontSize: 10, color: '#fbbf24', fontWeight: 600, marginTop: 2 }}>
+                          {c.storeCancelled} cancel (pre-ship)
+                        </div>
+                      )}
                     </td>
                     <td style={{ textAlign: 'center' }}>
                       <span className={'sa-fraud-pill ' + (c.total === 0 ? 'muted' : c.rate >= 80 ? 'safe' : c.rate >= 60 ? 'mid' : 'danger')}>
