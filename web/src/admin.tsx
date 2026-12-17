@@ -8408,7 +8408,7 @@ function OrdersAdmin({
           <span>{t('Item & Option', 'পণ্য ও অপশন')}</span>
           <span className="r">{t('Total', 'মোট মূল্য')}</span>
           <span style={{ textAlign: 'center' }}>{t('Status', 'স্ট্যাটাস')}</span>
-          <span style={{ textAlign: 'center', color: '#c4b5fd' }}>{t('🚚 Courier History', '🚚 কুরিয়ার ডেলিভারি')}</span>
+          <span style={{ textAlign: 'left', color: '#c4b5fd' }}>{t('🚚 Courier History', '🚚 কুরিয়ার ডেলিভারি')}</span>
           <span style={{ textAlign: 'right' }}>{t('Actions', 'অ্যাকশন')}</span>
         </div>
         {paged.map((o) => {
@@ -9059,7 +9059,7 @@ function OrdersAdmin({
               </div>
 
               {/* 7. Courier History */}
-              <div className="og-cell-score" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, justifyContent: 'center' }}>
+              <div className="og-cell-score" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', gap: 3, justifyContent: 'center' }}>
                 {!scoreData ? (
                   <span className={`ratio-chip ${courierRatings.length ? 'good' : courierApiIssues.length || courierHistory?.error ? 'mid' : 'neutral'}`} title={[...courierRatings.map((c: any) => `${c.courier}: ${c.rating} (rating only; no counts returned)`), courierApiIssueText].filter(Boolean).join(' · ') || undefined}>{courierHistory?.loading ? 'Checking…' : courierRatings.length ? `${courierRatings[0].courier}: ${courierRatings[0].rating}` : courierApiIssues.length ? 'Courier API issue' : courierHistory?.error ? 'API unavailable' : 'No history'}</span>
                 ) : (
