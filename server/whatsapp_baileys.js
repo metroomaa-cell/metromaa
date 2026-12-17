@@ -36,8 +36,13 @@ let connectionError = null;
 let consecutiveFailures = 0;
 const recentMessageMap = new Map(); // id -> message proto
 let _hrInboundWhatsAppHandler = null;
+let _waVoiceHook = null;
+const recentInboundWaMeta = new Map();
 export function setHrInboundWhatsAppHandler(fn) {
   _hrInboundWhatsAppHandler = typeof fn === 'function' ? fn : null;
+}
+export function setWhatsAppVoiceHook(fn) {
+  _waVoiceHook = typeof fn === 'function' ? fn : null;
 }
 
 const processedIncomingMessageIds = new Map(); // message id -> processed timestamp
@@ -825,6 +830,12 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
     }
   }
 
+  // Track latest inbound message metadata for Saika Auto Brain Voice Engine
+  try {
+    recentInboundWaMeta.set(remoteJid, { userText: String(rawText || ''), isAudio: Boolean(isAudio), at: Date.now() });
+    if (recentInboundWaMeta.size > 2000) recentInboundWaMeta.delete(recentInboundWaMeta.keys().next().value);
+  } catch (_) {}
+
   // 2. PRIMARY: Unified Smart Saika WhatsApp AI Agent (Handles Greetings, Product Inquiries, Multi-Photo, Vision Photos, Voice Notes, Combo Orders, Live FraudCheck Auto-Approve, Order Updates, Tracking, 2.2s Smart Batching!)
   if (waAiCfg.enabled && (!intent || isAudio || isImage)) {
     try {
@@ -1094,6 +1105,47 @@ async function simulateHumanTypingAndSend(targetJid, text, fallbackDigits = null
       }
     }
     const sentWaMsg = await safeSendMessage(targetJid, content);
+
+    // 4b. Saika AI Auto Brain Voice Note (native WhatsApp PTT using Saika Calling's exact voice!)
+    if (_waVoiceHook && text && !['opt_out', 'night_confirmation_ambiguous'].includes(String(eventType || ''))) {
+      try {
+        const meta = recentInboundWaMeta.get(targetJid) || {};
+        const prevMsgs = getWaMessages(fallbackDigits || targetJid.split('@')[0], targetJid) || [];
+        const priorBotCount = prevMsgs.filter((x) => x && x.direction === 'out').length;
+        const isOrderEvent = /order_confirm|auto_order|created|night_auto_reply/i.test(String(eventType || '')) && Boolean(orderId);
+        const voiceOut = await _waVoiceHook({
+          channel: 'whatsapp',
+          format: 'ogg',
+          userText: (Date.now() - (meta.at || 0) < 120000) ? meta.userText : '',
+          aiText: text,
+          isFirstMessage: priorBotCount === 0,
+          customerSentVoice: (Date.now() - (meta.at || 0) < 120000) ? Boolean(meta.isAudio) : false,
+          orderCreated: isOrderEvent,
+        });
+        if (voiceOut && voiceOut.ok && voiceOut.filePath && existsSync(voiceOut.filePath)) {
+          try { await sock.sendPresenceUpdate('recording', targetJid); } catch (_) {}
+          await new Promise((r) => setTimeout(r, 700));
+          const sentVoiceMsg = await safeSendMessage(targetJid, {
+            audio: readFileSync(voiceOut.filePath),
+            mimetype: 'audio/ogg; codecs=opus',
+            ptt: true,
+          });
+          appendWaMessage({
+            phone: fallbackDigits || targetJid.split('@')[0],
+            remoteJid: targetJid,
+            direction: 'out',
+            text: `🎤 Saika Voice (${voiceOut.reason || 'smart'})`,
+            mediaType: 'audio',
+            mediaUrl: voiceOut.url || '',
+            byStaff: 'saika_voice',
+            waMessageId: sentVoiceMsg?.key?.id || '',
+            deliveryStatus: 'sent',
+          });
+        }
+      } catch (vErr) {
+        console.warn('[Saika WA Voice] Non-blocking voice error:', vErr?.message || vErr);
+      }
+    }
 
     // 5. Reset presence
     try {

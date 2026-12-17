@@ -1086,6 +1086,14 @@ function SmartWhatsAppChat() {
   const [chatHumanActive, setChatHumanActive] = useState(false);
   const [chatAgentName, setChatAgentName] = useState('');
   const [voiceListening, setVoiceListening] = useState(false);
+  const [chatRecActive, setChatRecActive] = useState(false);
+  const [chatRecSec, setChatRecSec] = useState(0);
+  const [chatVoiceMuted, setChatVoiceMuted] = useState(false);
+  const chatMediaRecRef = useRef<MediaRecorder | null>(null);
+  const chatRecChunksRef = useRef<Blob[]>([]);
+  const chatRecTimerRef = useRef<any>(null);
+  const chatRecCancelRef = useRef(false);
+  const lastPlayedVoiceIdRef = useRef<string>('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const chatFileRef = useRef<HTMLInputElement | null>(null);
   const speechRecRef = useRef<any>(null);
@@ -1582,10 +1590,24 @@ function SmartWhatsAppChat() {
     }
   }, [chatMsgs, chatSending, hubTab, open]);
 
-  const sendStoreChat = async (overrideText?: string) => {
+  // Auto-play latest Saika AI / Agent voice message when visitor has chat open & unmuted
+  useEffect(() => {
+    if (!open || hubTab !== 'chat' || chatVoiceMuted || !chatMsgs.length) return;
+    const latest = chatMsgs[chatMsgs.length - 1];
+    if (latest && (latest.role === 'ai' || latest.role === 'agent') && latest.audioUrl && latest.autoPlay !== false && latest.id !== lastPlayedVoiceIdRef.current) {
+      lastPlayedVoiceIdRef.current = latest.id;
+      try {
+        const a = new Audio(latest.audioUrl);
+        a.play().catch(() => {});
+      } catch (_) {}
+    }
+  }, [chatMsgs, open, hubTab, chatVoiceMuted]);
+
+  const sendStoreChat = async (overrideText?: string, voiceOpts?: { audioUrl?: string; audioDuration?: number }) => {
     const txt = (overrideText !== undefined ? overrideText : chatInput).trim();
     const imgToSend = overrideText !== undefined ? '' : chatImagePreview;
-    if ((!txt && !imgToSend) || chatSending || chatSendingRef.current) return;
+    const audUrl = voiceOpts?.audioUrl || '';
+    if ((!txt && !imgToSend && !audUrl) || chatSending || chatSendingRef.current) return;
 
     if (overrideText === undefined) {
       setChatInput('');
@@ -1594,8 +1616,10 @@ function SmartWhatsAppChat() {
     const optimistic = {
       id: `local_${Date.now()}`,
       role: 'user',
-      text: txt || (language === 'bn' ? 'ছবি পাঠানো হয়েছে' : 'Image sent'),
+      text: txt || (audUrl ? (language === 'bn' ? '🎤 ভয়েস মেসেজ' : '🎤 Voice message') : (language === 'bn' ? 'ছবি পাঠানো হয়েছে' : 'Image sent')),
       imagePreview: imgToSend || undefined,
+      audioUrl: audUrl || undefined,
+      audioDuration: voiceOpts?.audioDuration || undefined,
       ts: Date.now()
     };
     setChatMsgs((prev) => [...prev, optimistic]);
@@ -1612,6 +1636,8 @@ function SmartWhatsAppChat() {
           visitorId,
           message: txt,
           imageDataUrl: imgToSend || undefined,
+          audioUrl: audUrl || undefined,
+          audioDuration: voiceOpts?.audioDuration || undefined,
           visitorName: callerName.trim() || undefined,
           visitorPhone: callerPhone.trim() || undefined,
           pageUrl: ctx.pageUrl,
@@ -1702,6 +1728,55 @@ function SmartWhatsAppChat() {
     } catch (_) {
       setVoiceListening(false);
     }
+  };
+
+  const startVisitorVoiceNote = async () => {
+    if (chatRecActive || chatSending) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      chatRecChunksRef.current = [];
+      chatRecCancelRef.current = false;
+      mr.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chatRecChunksRef.current.push(ev.data); };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        clearInterval(chatRecTimerRef.current);
+        setChatRecActive(false);
+        const dur = Math.max(1, chatRecSec);
+        setChatRecSec(0);
+        if (chatRecCancelRef.current || chatRecChunksRef.current.length === 0) return;
+        const blob = new Blob(chatRecChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl) return;
+          try {
+            const up = await fetch('/api/voice/upload-public', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ dataUrl }),
+            });
+            const ud = await up.json();
+            if (ud?.ok && ud.url) {
+              await sendStoreChat('', { audioUrl: ud.url, audioDuration: ud.durationSec || dur });
+            }
+          } catch (_) {}
+        };
+        reader.readAsDataURL(blob);
+      };
+      chatMediaRecRef.current = mr;
+      mr.start();
+      setChatRecActive(true);
+      setChatRecSec(0);
+      chatRecTimerRef.current = setInterval(() => setChatRecSec((s) => s + 1), 1000);
+    } catch (_) {
+      alert(language === 'bn' ? 'ভয়েস মেসেজ পাঠাতে ব্রাউজারে মাইক্রোফোন Allow করুন।' : 'Please allow microphone access to send a voice note.');
+    }
+  };
+
+  const stopVisitorVoiceNote = (cancel = false) => {
+    chatRecCancelRef.current = cancel;
+    try { chatMediaRecRef.current?.stop(); } catch (_) {}
   };
 
   const runOrderTrack = async () => {
@@ -2932,6 +3007,23 @@ function SmartWhatsAppChat() {
                           style={{ width: '100%', maxHeight: 150, objectFit: 'cover', borderRadius: 10, marginBottom: 6, display: 'block' }}
                         />
                       )}
+                      {m.audioUrl && (
+                        <div style={{ marginBottom: 6 }}>
+                          <audio controls src={m.audioUrl} style={{ width: '100%', maxWidth: 230, height: 32, display: 'block' }} />
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
+                            <span>🔊 {m.role === 'user' ? (isBn ? 'আপনার ভয়েস' : 'Your voice') : (isBn ? 'সাইকা ভয়েস' : 'Saika Voice')}{m.audioDuration ? ` · ${m.audioDuration}s` : ''}</span>
+                            {m.role !== 'user' && (
+                              <button
+                                type="button"
+                                onClick={() => setChatVoiceMuted((v) => !v)}
+                                style={{ background: 'none', border: 'none', color: '#f5d77b', fontSize: 10, cursor: 'pointer', padding: 0 }}
+                              >
+                                {chatVoiceMuted ? (isBn ? '🔇 মিউট' : '🔇 Muted') : (isBn ? '🔊 অটো-প্লে' : '🔊 Auto')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
                       <div>{m.text}</div>
                     </div>
 
@@ -3048,29 +3140,47 @@ function SmartWhatsAppChat() {
                   </button>
                   <button
                     type="button"
-                    onClick={toggleVoiceToText}
-                    title={isBn ? 'মুখে বাংলায় বলুন' : 'Voice to text'}
+                    onClick={() => (chatRecActive ? stopVisitorVoiceNote(false) : startVisitorVoiceNote())}
+                    title={chatRecActive ? (isBn ? 'ভয়েস পাঠান' : 'Send voice note') : (isBn ? 'ভয়েস মেসেজ রেকর্ড করুন' : 'Record voice message')}
                     style={{
-                      width: 34,
+                      width: chatRecActive ? 'auto' : 34,
+                      padding: chatRecActive ? '0 8px' : 0,
                       height: 34,
                       borderRadius: 10,
-                      border: voiceListening ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.12)',
-                      background: voiceListening ? 'rgba(239,68,68,0.25)' : 'rgba(255,255,255,0.05)',
-                      color: voiceListening ? '#fca5a5' : '#cbd5e1',
+                      border: chatRecActive ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.12)',
+                      background: chatRecActive ? 'rgba(239,68,68,0.28)' : 'rgba(255,255,255,0.05)',
+                      color: chatRecActive ? '#fecaca' : '#cbd5e1',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      gap: 4,
+                      fontSize: 11,
+                      fontWeight: 700,
                       cursor: 'pointer',
                       flexShrink: 0
                     }}
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                      <line x1="12" y1="19" x2="12" y2="23" />
-                      <line x1="8" y1="23" x2="16" y2="23" />
-                    </svg>
+                    {chatRecActive ? (
+                      <>🔴 0:{String(chatRecSec).padStart(2, '0')} ➤</>
+                    ) : (
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" y1="19" x2="12" y2="23" />
+                        <line x1="8" y1="23" x2="16" y2="23" />
+                      </svg>
+                    )}
                   </button>
+                  {chatRecActive && (
+                    <button
+                      type="button"
+                      onClick={() => stopVisitorVoiceNote(true)}
+                      title={isBn ? 'বাতিল করুন' : 'Cancel'}
+                      style={{ width: 28, height: 34, borderRadius: 10, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.06)', color: '#fca5a5', cursor: 'pointer', flexShrink: 0, fontSize: 12 }}
+                    >
+                      ✕
+                    </button>
+                  )}
                   <input
                     type="text"
                     value={chatInput}

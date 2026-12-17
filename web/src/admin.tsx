@@ -41076,7 +41076,57 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [voiceCfg, setVoiceCfg] = useState<any>(null);
+  const [voiceTesting, setVoiceTesting] = useState(false);
+  const [voiceTestUrl, setVoiceTestUrl] = useState('');
+  const [voiceErr, setVoiceErr] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<any>(null);
+  const recCancelRef = useRef(false);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+
+  const loadVoiceCfg = async () => {
+    try {
+      const r = await aFetch('/admin/voice/config');
+      const d = await r.json();
+      if (d?.ok && d.config) setVoiceCfg(d.config);
+    } catch (_) {}
+  };
+
+  const updateVoiceCfg = async (patch: any) => {
+    try {
+      setVoiceErr('');
+      const r = await aFetch('/admin/voice/config', { method: 'POST', body: JSON.stringify(patch) });
+      const d = await r.json();
+      if (d?.ok && d.config) setVoiceCfg(d.config);
+    } catch (_) {}
+  };
+
+  const testSaikaVoice = async () => {
+    if (voiceTesting) return;
+    setVoiceTesting(true);
+    setVoiceErr('');
+    try {
+      const r = await aFetch('/admin/voice/test', { method: 'POST', body: JSON.stringify({}) });
+      const d = await r.json();
+      if (d?.ok && d.url) {
+        setVoiceTestUrl(d.url);
+        try {
+          const a = new Audio(d.url);
+          await a.play();
+        } catch (_) {}
+      } else {
+        setVoiceErr(d?.error || 'Voice test failed');
+      }
+    } catch (e: any) {
+      setVoiceErr(e?.message || 'Voice test error');
+    } finally {
+      setVoiceTesting(false);
+    }
+  };
 
   const loadData = async () => {
     try {
@@ -41099,6 +41149,7 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
 
   useEffect(() => {
     loadData();
+    loadVoiceCfg();
     const iv = setInterval(loadData, 4000);
     return () => clearInterval(iv);
   }, []);
@@ -41115,22 +41166,90 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
     setTimeout(() => { threadEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, 60);
   }, [selected?.messages?.length, selectedId]);
 
-  const sendReply = async () => {
-    if (!selected || !replyText.trim() || sending) return;
+  const sendReply = async (opts?: { asSaikaVoice?: boolean; audioUrl?: string; audioDuration?: number }) => {
+    if (!selected || sending) return;
+    const txt = replyText.trim();
+    if (!txt && !opts?.audioUrl) return;
     setSending(true);
+    setVoiceErr('');
     try {
       const r = await aFetch(`/admin/web-chats/${encodeURIComponent(selected.sessionId)}/reply`, {
         method: 'POST',
-        body: JSON.stringify({ text: replyText.trim() })
+        body: JSON.stringify({
+          text: txt,
+          asSaikaVoice: Boolean(opts?.asSaikaVoice),
+          audioUrl: opts?.audioUrl || undefined,
+          audioDuration: opts?.audioDuration || undefined,
+        })
       });
-      if (r.ok) {
-        setReplyText('');
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d?.ok !== false) {
+        if (!opts?.audioUrl) setReplyText('');
         await loadData();
+      } else if (d?.error) {
+        setVoiceErr(d.error);
       }
     } catch (_) {}
     finally {
       setSending(false);
     }
+  };
+
+  const startStaffRecording = async () => {
+    if (recording || sending || !selected) return;
+    setVoiceErr('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      recChunksRef.current = [];
+      recCancelRef.current = false;
+      mr.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data); };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        clearInterval(recTimerRef.current);
+        setRecording(false);
+        const dur = Math.max(1, recSec);
+        setRecSec(0);
+        if (recCancelRef.current || recChunksRef.current.length === 0) return;
+        const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl) return;
+          setSending(true);
+          try {
+            const up = await aFetch('/admin/voice/upload', {
+              method: 'POST',
+              body: JSON.stringify({ dataUrl, format: 'mp3' }),
+            });
+            const ud = await up.json();
+            if (ud?.ok && ud.url) {
+              setSending(false);
+              await sendReply({ audioUrl: ud.url, audioDuration: ud.durationSec || dur });
+            } else {
+              setVoiceErr(ud?.error || 'Voice upload failed');
+              setSending(false);
+            }
+          } catch (e: any) {
+            setVoiceErr(e?.message || 'Voice upload failed');
+            setSending(false);
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      mediaRecRef.current = mr;
+      mr.start();
+      setRecording(true);
+      setRecSec(0);
+      recTimerRef.current = setInterval(() => setRecSec((s) => s + 1), 1000);
+    } catch (_) {
+      setVoiceErr('মাইক্রোফোন পারমিশন পাওয়া যায়নি। ব্রাউজারে মাইক Allow করুন।');
+    }
+  };
+
+  const stopStaffRecording = (cancel = false) => {
+    recCancelRef.current = cancel;
+    try { mediaRecRef.current?.stop(); } catch (_) {}
   };
 
   const toggleTakeover = async (enable: boolean) => {
@@ -41181,6 +41300,53 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
           </button>
         </div>
       </div>
+
+      {/* Saika AI Auto Brain Voice Control Bar (Synced with Saika Calling Voice) */}
+      {voiceCfg && (
+        <div className="sa-card" style={{ padding: '10px 14px', marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 800, color: '#e2e8f0' }}>🎙️ Saika Voice Engine</span>
+            <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'rgba(139,92,246,0.2)', border: '1px solid rgba(139,92,246,0.45)', color: '#d8b4fe', fontWeight: 700 }}>
+              Voice: {voiceCfg.effectiveVoice || 'Leda'} (Saika Calling)
+            </span>
+            <select
+              className="sa-mini"
+              value={voiceCfg.autoVoiceMode || 'smart'}
+              onChange={(e) => updateVoiceCfg({ autoVoiceMode: e.target.value })}
+              style={{ fontSize: 12, padding: '4px 26px 4px 10px' }}
+              title="Saika Auto Voice Mode"
+            >
+              <option value="smart">🎯 Auto Brain (Smart)</option>
+              <option value="always">🔊 Always Voice</option>
+              <option value="mirror">🔁 Mirror Customer Voice</option>
+              <option value="off">🔇 Off</option>
+            </select>
+            <label style={{ fontSize: 11.5, color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+              <input type="checkbox" checked={!!voiceCfg.enableWebChat} onChange={(e) => updateVoiceCfg({ enableWebChat: e.target.checked })} />
+              Web
+            </label>
+            <label style={{ fontSize: 11.5, color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+              <input type="checkbox" checked={!!voiceCfg.enableWhatsApp} onChange={(e) => updateVoiceCfg({ enableWhatsApp: e.target.checked })} />
+              WA
+            </label>
+            <label style={{ fontSize: 11.5, color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+              <input type="checkbox" checked={!!voiceCfg.enableOmnichannel} onChange={(e) => updateVoiceCfg({ enableOmnichannel: e.target.checked })} />
+              Meta (FB/IG)
+            </label>
+            <label style={{ fontSize: 11.5, color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+              <input type="checkbox" checked={!!voiceCfg.autoPlayOnWeb} onChange={(e) => updateVoiceCfg({ autoPlayOnWeb: e.target.checked })} />
+              Auto-Play
+            </label>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {voiceErr && <span style={{ fontSize: 11.5, color: '#fca5a5' }}>{voiceErr}</span>}
+            {voiceTestUrl && <audio controls src={voiceTestUrl} style={{ height: 28, maxWidth: 180 }} />}
+            <button type="button" className="sa-btn" disabled={voiceTesting} onClick={testSaikaVoice} style={{ fontSize: 12, padding: '5px 10px' }}>
+              {voiceTesting ? 'Testing…' : '🔊 Test Voice'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {subTab === 'chats' ? (
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 320px) 1fr', gap: 14, alignItems: 'start' }}>
@@ -41331,24 +41497,66 @@ function WebChatInboxAdmin({ onUnreadChange }: { onUnreadChange?: (n: number) =>
                       {m.imagePreview && (
                         <img src={m.imagePreview} alt="Visitor attachment" style={{ maxWidth: 220, borderRadius: 8, marginBottom: 6, display: 'block' }} />
                       )}
+                      {m.audioUrl && (
+                        <div style={{ marginBottom: 6 }}>
+                          <audio controls src={m.audioUrl} style={{ height: 32, maxWidth: 260, display: 'block' }} />
+                          {(m.voiceReason || m.asSaikaVoice || m.audioDuration) && (
+                            <div style={{ fontSize: 10, color: '#c4b5fd', marginTop: 2 }}>
+                              🔊 {m.asSaikaVoice ? `Saika Voice (${m.voiceName || 'Leda'})` : m.voiceReason ? `Auto Brain · ${m.voiceReason}` : 'Voice note'}{m.audioDuration ? ` · ${m.audioDuration}s` : ''}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>
                     </div>
                   ))}
                   <div ref={threadEndRef} />
                 </div>
 
-                {/* Live Agent Reply Input */}
-                <div style={{ padding: 12, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', gap: 8 }}>
-                  <input
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') sendReply(); }}
-                    placeholder={t('Type a live reply to this visitor (automatically enables Human Takeover)…', 'কাস্টমারকে সরাসরি উত্তর লিখুন (পাঠালেই হিউম্যান টেকওভার চালু হবে)…')}
-                    style={{ flex: 1, padding: '10px 13px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.14)', background: '#0e0c18', color: '#fff', fontSize: 13, outline: 'none' }}
-                  />
-                  <button type="button" className="sa-btn primary" disabled={sending} onClick={sendReply}>
-                    {sending ? 'Sending…' : t('Send Reply', 'পাঠান')}
-                  </button>
+                {/* Live Agent Reply Input + Mic Recorder + Send as Saika Voice */}
+                <div style={{ padding: 12, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', gap: 8, alignItems: 'center' }}>
+                  {recording ? (
+                    <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderRadius: 10, background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.5)', color: '#fecaca', fontSize: 13 }}>
+                      <span style={{ fontWeight: 700 }}>🔴 Recording… 0:{String(recSec).padStart(2, '0')}</span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button type="button" className="sa-btn ghost" onClick={() => stopStaffRecording(true)} style={{ fontSize: 12, padding: '4px 10px' }}>Cancel</button>
+                        <button type="button" className="sa-btn primary" onClick={() => stopStaffRecording(false)} style={{ fontSize: 12, padding: '4px 10px', background: '#ef4444' }}>Send Voice</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="sa-btn"
+                        disabled={sending}
+                        onClick={startStaffRecording}
+                        title={t('Record & send staff voice note', 'নিজের ভয়েস রেকর্ড করে পাঠান')}
+                        style={{ padding: '9px 12px', fontSize: 14, flexShrink: 0 }}
+                      >
+                        🎤
+                      </button>
+                      <input
+                        value={replyText}
+                        onChange={(e) => setReplyText(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') sendReply(); }}
+                        placeholder={t('Type a live reply to this visitor (automatically enables Human Takeover)…', 'কাস্টমারকে সরাসরি উত্তর লিখুন (পাঠালেই হিউম্যান টেকওভার চালু হবে)…')}
+                        style={{ flex: 1, padding: '10px 13px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.14)', background: '#0e0c18', color: '#fff', fontSize: 13, outline: 'none' }}
+                      />
+                      <button
+                        type="button"
+                        className="sa-btn"
+                        disabled={sending || !replyText.trim()}
+                        onClick={() => sendReply({ asSaikaVoice: true })}
+                        title={t('Convert text to Saika Calling voice & send', 'লেখাটি সাইকার কণ্ঠে ভয়েস মেসেজ হিসেবে পাঠান')}
+                        style={{ fontSize: 12, background: 'rgba(139,92,246,0.2)', borderColor: 'rgba(139,92,246,0.45)', color: '#ddd6fe', flexShrink: 0 }}
+                      >
+                        🔊 Voice
+                      </button>
+                      <button type="button" className="sa-btn primary" disabled={sending || !replyText.trim()} onClick={() => sendReply()}>
+                        {sending ? 'Sending…' : t('Send Reply', 'পাঠান')}
+                      </button>
+                    </>
+                  )}
                 </div>
               </>
             ) : (

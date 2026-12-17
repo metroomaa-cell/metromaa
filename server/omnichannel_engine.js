@@ -49,6 +49,7 @@ export function registerOmnichannelRoutes(app, deps) {
     isWaAiPausedForChat,
     resolveStoreBrand,
     cleanBDPhone,
+    generateAutoVoice,
   } = deps;
 
   const profileCache = new Map();
@@ -567,15 +568,16 @@ export function registerOmnichannelRoutes(app, deps) {
     }
   }
 
-  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], cfg, businessConnectionId = '', metaTag = '' }) {
+  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], audioUrl = '', cfg, businessConnectionId = '', metaTag = '' }) {
     const cleanText = String(text || '').trim();
+    const cleanAudioUrl = String(audioUrl || '').trim();
     const cleanImgs = [];
     for (const u of [...(Array.isArray(imageUrls) ? imageUrls : []), imageUrl]) {
       const s = String(u || '').trim();
       if (s && !cleanImgs.includes(s)) cleanImgs.push(s);
     }
     const finalImgs = cleanImgs.slice(0, 3);
-    if (!cleanText && finalImgs.length === 0) return { ok: false, error: 'Empty message' };
+    if (!cleanText && finalImgs.length === 0 && !cleanAudioUrl) return { ok: false, error: 'Empty message' };
 
     // Simulated test threads always succeed cleanly locally
     if (String(externalUserId || '').startsWith('sim_')) {
@@ -696,6 +698,29 @@ export function registerOmnichannelRoutes(app, deps) {
             }
           } catch (imgErr) {
             if (!cleanText && finalImgs.length === 1) return { ok: false, error: imgErr?.message || 'Meta image send error' };
+          }
+        }
+        // Send Saika AI / Staff voice message attachment if available (public HTTPS MP3 URL)
+        if (cleanAudioUrl && /^https:\/\//i.test(cleanAudioUrl)) {
+          try {
+            const rAud = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                recipient: { id: externalUserId },
+                messaging_type: 'RESPONSE',
+                message: { attachment: { type: 'audio', payload: { url: cleanAudioUrl, is_reusable: false } } },
+              }),
+            });
+            const jAud = await rAud.json().catch(() => ({}));
+            if (rAud.ok && jAud.message_id) {
+              lastMsgId = jAud.message_id;
+              markBotSentMetaMid(jAud.message_id);
+            } else if (!cleanText && finalImgs.length === 0) {
+              return { ok: false, error: jAud?.error?.message || `Meta audio HTTP ${rAud.status}` };
+            }
+          } catch (audErr) {
+            if (!cleanText && finalImgs.length === 0) return { ok: false, error: audErr?.message || 'Meta audio send error' };
           }
         }
         return { ok: true, externalMsgId: lastMsgId };
@@ -2133,12 +2158,36 @@ or when adding missing item(s) to an existing unshipped order:
           ? aiResult.imageUrls
           : (typeof aiResult === 'object' && aiResult?.imageUrl ? [String(aiResult.imageUrl).trim()] : []);
         const replyImageUrl = replyImageUrls[0] || '';
+
+        // Saika AI Auto Brain Voice Engine (Messenger / Instagram)
+        let replyVoiceOut = null;
+        let absReplyAudioUrl = '';
+        if (typeof generateAutoVoice === 'function' && (channel === 'messenger' || channel === 'instagram') && replyText) {
+          try {
+            const priorAiMsgs = (curThread.messages || []).filter((m) => m && m.direction === 'out' && m.senderType === 'ai').length;
+            replyVoiceOut = await generateAutoVoice({
+              channel: 'omnichannel',
+              format: 'mp3',
+              userText: turnText || '',
+              aiText: replyText,
+              isFirstMessage: priorAiMsgs === 0,
+              customerSentVoice: Boolean(turnAudio),
+              orderCreated: Boolean(aiResult?.createdOrder),
+            });
+            if (replyVoiceOut && replyVoiceOut.ok && replyVoiceOut.url) {
+              const brandUrl = String((typeof resolveStoreBrand === 'function' ? resolveStoreBrand()?.url : '') || '').replace(/\/+$/, '');
+              absReplyAudioUrl = brandUrl ? `${brandUrl}${replyVoiceOut.url}` : '';
+            }
+          } catch (_) {}
+        }
+
         const sendRes = await sendChannelOutbound({
           channel,
           externalUserId: curThread.externalUserId,
           text: replyText,
           imageUrl: replyImageUrl,
           imageUrls: replyImageUrls,
+          audioUrl: absReplyAudioUrl,
           cfg,
           businessConnectionId: curThread.businessConnectionId || turnBizId || '',
         });
@@ -2166,6 +2215,9 @@ or when adding missing item(s) to an existing unshipped order:
             text: replyText,
             imageUrl: replyImageUrl,
             imageUrls: replyImageUrls,
+            audioUrl: replyVoiceOut?.url || '',
+            audioDuration: replyVoiceOut?.durationSec || undefined,
+            voiceReason: replyVoiceOut?.reason || undefined,
             delivered: Boolean(sendRes.ok),
             deliveryError: sendRes.ok ? '' : (sendRes.error || ''),
             at: aiAt,

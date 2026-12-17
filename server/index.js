@@ -26,7 +26,7 @@ try {
 try { dns.setDefaultResultOrder('ipv4first'); } catch {}
 import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, setStaffUnavailableChecker, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit, getPaymentSmsLogs, addPaymentSmsLog, markPaymentSmsMatched } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
-import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber, setHrInboundWhatsAppHandler } from './whatsapp_baileys.js';
+import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber, setHrInboundWhatsAppHandler, setWhatsAppVoiceHook } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, pauseAiForChat, resumeAiForChat, isAiPausedForChat, setWhatsAppVerifierDeps } from './whatsapp_ai_agent.js';
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate, recordSentMailItem } from './mail_engine.js';
@@ -38,6 +38,7 @@ import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './c
 import { extractLiveLandingProducts, extractLandingAsProduct, resolvePreferredProductUrl, isOrderItemsFreeDelivery, sanitizeAiSalesReply } from './landing_product_extractor.js';
 import { registerStaffEnterpriseRoutes } from './staff_enterprise_engine.js';
 import { registerCorporateHrAndSupervisorRoutes, validateEmployeeAccess, generateNextEmployeeId } from './corporate_hr_engine.js';
+import { registerVoiceRoutes, generateAutoVoiceIfEligible, synthesizeSaikaVoice, loadVoiceConfig } from './voice_engine.js';
 
 let omniNotifyOrderLifecycle = null;
 let staffEnterpriseApi = null;
@@ -5384,6 +5385,30 @@ setWhatsAppVerifierDeps({
   evaluateAdvancePolicy: (args) => evaluateAdvancePolicy(args),
 });
 
+// Register Saika AI Auto Brain Voice Message Engine (synced with Saika Calling's exact voice)
+const getSaikaVoiceGeminiKey = () => getAdminSaikaApiKey() || getCallCenterGeminiApiKey() || getStorefrontChatGeminiKey();
+const getSaikaCallingLiveVoice = () => {
+  try {
+    return getUnifiedSaikaControlConfig()?.liveVoiceName || 'Leda';
+  } catch (_) {
+    return 'Leda';
+  }
+};
+registerVoiceRoutes(app, {
+  adminAuth,
+  getPersistentDataDirectory,
+  getGeminiApiKey: getSaikaVoiceGeminiKey,
+  getSaikaCallingVoice: getSaikaCallingLiveVoice,
+  uploadsDir: UPLOADS,
+});
+setWhatsAppVoiceHook((opts) => generateAutoVoiceIfEligible({
+  ...opts,
+  dataDir: getPersistentDataDirectory(),
+  uploadsDir: UPLOADS,
+  apiKey: getSaikaVoiceGeminiKey(),
+  getSaikaCallingVoice: getSaikaCallingLiveVoice,
+}));
+
 // Register Unified Omnichannel Message Dashboard (Messenger, Instagram, Telegram, TikTok, WhatsApp, Web Chat)
 const omniEngineApi = registerOmnichannelRoutes(app, {
   adminAuth,
@@ -5415,6 +5440,13 @@ const omniEngineApi = registerOmnichannelRoutes(app, {
   isWaAiPausedForChat: (jid, phone) => isAiPausedForChat(jid, phone),
   resolveStoreBrand,
   cleanBDPhone,
+  generateAutoVoice: (opts) => generateAutoVoiceIfEligible({
+    ...opts,
+    dataDir: getPersistentDataDirectory(),
+    uploadsDir: UPLOADS,
+    apiKey: getSaikaVoiceGeminiKey(),
+    getSaikaCallingVoice: getSaikaCallingLiveVoice,
+  }),
 });
 if (omniEngineApi && typeof omniEngineApi.notifyOrderLifecycle === 'function') {
   omniNotifyOrderLifecycle = omniEngineApi.notifyOrderLifecycle;
@@ -11343,6 +11375,9 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const visitorId = String(req.body?.visitorId || '').trim().slice(0, 80);
     const userText = String(req.body?.message || '').trim().slice(0, 1200);
     const rawImage = String(req.body?.imageDataUrl || '').trim();
+    const rawAudioUrl = String(req.body?.audioUrl || '').trim().slice(0, 300);
+    const validAudioUrl = /^\/uploads\/voice_cache\/[a-zA-Z0-9_.-]+\.(?:mp3|ogg|wav)$/i.test(rawAudioUrl) ? rawAudioUrl : '';
+    const audioDuration = Number.isFinite(Number(req.body?.audioDuration)) ? Math.max(1, Math.min(300, Math.round(Number(req.body.audioDuration)))) : undefined;
     const visitorName = String(req.body?.visitorName || '').trim().slice(0, 80);
     const visitorPhone = String(req.body?.visitorPhone || '').trim().slice(0, 30);
     const pageUrl = String(req.body?.pageUrl || '').trim().slice(0, 260);
@@ -11350,8 +11385,8 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const productName = String(req.body?.productName || '').trim().slice(0, 140);
     const lang = req.body?.lang === 'en' ? 'en' : 'bn';
 
-    if (!userText && !rawImage) {
-      return res.status(400).json({ error: 'Message or image required' });
+    if (!userText && !rawImage && !validAudioUrl) {
+      return res.status(400).json({ error: 'Message, image, or voice required' });
     }
 
     let validImageMatch = null;
@@ -11428,9 +11463,11 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const userMsgObj = {
       id: `m_${now}_${Math.random().toString(36).slice(2, 6)}`,
       role: 'user',
-      text: userText || (lang === 'en' ? '📷 Image sent' : '📷 ছবি পাঠানো হয়েছে'),
+      text: userText || (validAudioUrl ? (lang === 'en' ? '🎤 Voice message' : '🎤 ভয়েস মেসেজ') : (lang === 'en' ? '📷 Image sent' : '📷 ছবি পাঠানো হয়েছে')),
       hasImage: !!validImageMatch,
       imagePreview: validImageMatch && rawImage.length < 350_000 ? rawImage : undefined,
+      audioUrl: validAudioUrl || undefined,
+      audioDuration: validAudioUrl ? audioDuration : undefined,
       ts: now
     };
     session.messages.push(userMsgObj);
@@ -11627,7 +11664,7 @@ STRICT RULES:
         }
       }
       while (contents.length > 0 && contents[0].role !== 'user') contents.shift();
-      const userParts = [{ text: userText || 'এই ছবিটি দেখে আমাকে সাহায্য করুন।' }];
+      const userParts = [{ text: userText || (validAudioUrl ? 'কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। ভয়েসটি ভালোভাবে শুনে আন্তরিকভাবে উত্তর দিন।' : 'এই ছবিটি দেখে আমাকে সাহায্য করুন।') }];
       if (validImageMatch) {
         userParts.push({
           inlineData: {
@@ -11635,6 +11672,19 @@ STRICT RULES:
             data: validImageMatch[2]
           }
         });
+      }
+      if (validAudioUrl) {
+        try {
+          const audioFile = join(UPLOADS, validAudioUrl.replace(/^\/uploads\//, ''));
+          if (fs.existsSync(audioFile) && fs.statSync(audioFile).size < 4_500_000) {
+            userParts.push({
+              inlineData: {
+                mimeType: /\.ogg$/i.test(audioFile) ? 'audio/ogg' : 'audio/mpeg',
+                data: fs.readFileSync(audioFile).toString('base64')
+              }
+            });
+          }
+        } catch (_) {}
       }
       if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
         const prevU = contents.pop()?.parts?.[0]?.text || '';
@@ -12009,6 +12059,32 @@ STRICT RULES:
       order: orderCreatedCard || trackedOrderCard || undefined,
       ts: Date.now()
     };
+
+    // Saika AI Auto Brain Voice Engine (Website Live Chat) — non-blocking fallback to text
+    try {
+      const priorAiCount = (session.messages || []).filter((m) => m && m.role === 'ai').length;
+      const webVoiceOut = await generateAutoVoiceIfEligible({
+        dataDir: getPersistentDataDirectory(),
+        uploadsDir: UPLOADS,
+        apiKey: getSaikaVoiceGeminiKey(),
+        getSaikaCallingVoice: getSaikaCallingLiveVoice,
+        channel: 'web',
+        format: 'mp3',
+        userText: userText || '',
+        aiText: aiMsgObj.text,
+        isFirstMessage: priorAiCount === 0,
+        customerSentVoice: Boolean(validAudioUrl),
+        orderCreated: Boolean(orderCreatedCard),
+      });
+      if (webVoiceOut && webVoiceOut.ok && webVoiceOut.url) {
+        aiMsgObj.audioUrl = webVoiceOut.url;
+        aiMsgObj.audioDuration = webVoiceOut.durationSec || undefined;
+        aiMsgObj.voiceReason = webVoiceOut.reason || undefined;
+        aiMsgObj.voiceName = webVoiceOut.voice || undefined;
+        aiMsgObj.autoPlay = Boolean(webVoiceOut.autoPlayOnWeb);
+      }
+    } catch (_) {}
+
     session.messages.push(aiMsgObj);
     session.updatedAt = Date.now();
     saveWebChats(sessions);
@@ -12133,11 +12209,34 @@ app.get('/api/admin/web-chats', adminAuth, (_req, res) => {
   }
 });
 
-app.post('/api/admin/web-chats/:sessionId/reply', adminAuth, (req, res) => {
+app.post('/api/admin/web-chats/:sessionId/reply', adminAuth, async (req, res) => {
   try {
     const sid = String(req.params.sessionId || '');
     const text = String(req.body?.text || '').trim().slice(0, 1500);
-    if (!text) return res.status(400).json({ error: 'Reply text required' });
+    const asSaikaVoice = Boolean(req.body?.asSaikaVoice);
+    let audioUrl = String(req.body?.audioUrl || '').trim().slice(0, 300);
+    if (audioUrl && !/^\/uploads\/voice_cache\/[a-zA-Z0-9_.-]+\.(?:mp3|ogg|wav)$/i.test(audioUrl)) audioUrl = '';
+    let audioDuration = Number.isFinite(Number(req.body?.audioDuration)) ? Math.max(1, Math.min(300, Math.round(Number(req.body.audioDuration)))) : undefined;
+    let voiceName = '';
+    if (!text && !audioUrl) return res.status(400).json({ error: 'Reply text or voice required' });
+
+    if (asSaikaVoice && text && !audioUrl) {
+      const cfg = loadVoiceConfig(getPersistentDataDirectory(), getSaikaCallingLiveVoice);
+      const tts = await synthesizeSaikaVoice({
+        text,
+        apiKey: getSaikaVoiceGeminiKey(),
+        voice: cfg.effectiveVoice,
+        style: cfg.style,
+        format: 'mp3',
+        uploadsDir: UPLOADS,
+        maxChars: cfg.maxChars,
+      });
+      if (!tts.ok) return res.status(400).json({ error: tts.error || 'Saika voice synthesis failed' });
+      audioUrl = tts.url;
+      audioDuration = tts.durationSec || undefined;
+      voiceName = tts.voice || cfg.effectiveVoice;
+    }
+
     const sessions = loadWebChats();
     const s = sessions.find((x) => x.sessionId === sid);
     if (!s) return res.status(404).json({ error: 'Chat session not found' });
@@ -12157,7 +12256,12 @@ app.post('/api/admin/web-chats/:sessionId/reply', adminAuth, (req, res) => {
       id: `m_ag_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       role: 'agent',
       agentName,
-      text,
+      text: text || (audioUrl ? '🎤 ভয়েস মেসেজ' : ''),
+      audioUrl: audioUrl || undefined,
+      audioDuration: audioUrl ? audioDuration : undefined,
+      voiceName: voiceName || undefined,
+      asSaikaVoice: asSaikaVoice || undefined,
+      autoPlay: audioUrl ? true : undefined,
       ts: Date.now()
     };
     s.messages.push(msg);
