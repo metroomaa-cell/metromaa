@@ -10742,6 +10742,14 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
     month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit'
   });
 
+  const rawPayKey = String(o.paymentMethod || o.paymentGateway || o.payment?.method || 'cod').toLowerCase().replace(/[-\s]+/g, '_');
+  const isModalCod = ['cash_on_delivery', 'cod', 'cash'].includes(rawPayKey);
+  const modalPayLabel = isModalCod
+    ? 'Cash on Delivery (COD)'
+    : String(o.paymentMethod || o.paymentGateway || o.payment?.method || 'Online Payment').replace(/[_-]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
+  const isModalPaid = String(o.paymentStatus || '').toLowerCase() === 'paid' || String(status || '').toLowerCase() === 'delivered';
+  const isModalTerminal = ['delivered', 'cancelled', 'return', 'returned', 'lost'].includes(String(status || '').toLowerCase());
+
   return (
     <div className="sa-order-modal-wrap" onClick={onClose}>
       <div className="sa-order-modal" onClick={(e) => e.stopPropagation()}>
@@ -10766,7 +10774,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                 )}
               </div>
               <div className="sa-om-subtitle">
-                {formattedDate} · Cash on Delivery (COD) · {originLabel(o.source)}
+                {formattedDate} · {modalPayLabel} · {originLabel(o.source)}
                 {o.assignedToName && <span style={{ marginLeft: 8, color: '#a78bfa', fontWeight: 600 }}>· 👤 Assigned: {o.assignedToName}</span>}
               </div>
             </div>
@@ -10797,7 +10805,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
             >
               🔒 {lockState.lockedByName || lockState.lockedBy} (Release)
             </button>
-          ) : (
+          ) : !isModalTerminal ? (
             <button
               type="button"
               className="sa-btn ghost sa-mini"
@@ -10807,7 +10815,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
             >
               🔒 Claim (10m)
             </button>
-          )}
+          ) : null}
 
           {status === 'delivered' && !o.isExchange && !o.exchangeOrderId && (
             <button
@@ -11473,7 +11481,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
               </div>
               <div className="sa-om-kv">
                 <span className="sa-om-k">Payment</span>
-                <span className="sa-om-v">Cash on Delivery (COD)</span>
+                <span className="sa-om-v">{modalPayLabel}</span>
               </div>
             </div>
 
@@ -11775,22 +11783,29 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                     ))}
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                   <input
                     type="text"
                     placeholder="Write internal note... (use @username to notify)"
                     value={newInternalNote}
                     onChange={(e) => setNewInternalNote(e.target.value)}
-                    style={{ flex: 1, minWidth: 180, fontSize: 12, padding: '6px 10px' }}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && newInternalNote.trim() && !noteBusy) postInternalNote(); }}
+                    style={{ flex: 1, minWidth: 180, fontSize: 12, padding: '7px 10px' }}
                   />
                   <input
                     type="datetime-local"
                     value={followUpAt}
                     onChange={(e) => setFollowUpAt(e.target.value)}
                     title="Optional Hold/Call Follow-up Reminder"
-                    style={{ fontSize: 11.5, padding: '5px 8px' }}
+                    style={{ fontSize: 11.5, padding: '6px 8px', colorScheme: 'dark', borderRadius: 7 }}
                   />
-                  <button type="button" className="sa-btn sa-mini" disabled={noteBusy || !newInternalNote.trim()} onClick={postInternalNote}>
+                  <button
+                    type="button"
+                    className="sa-btn primary"
+                    style={{ height: 32, padding: '0 14px', fontSize: 12, borderRadius: 7 }}
+                    disabled={noteBusy || !newInternalNote.trim()}
+                    onClick={postInternalNote}
+                  >
                     {noteBusy ? '...' : 'Send'}
                   </button>
                 </div>
@@ -12012,14 +12027,15 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
 
               <div className="sa-om-calc-row" style={{ paddingTop: 6 }}>
                 <span className="dim">{adminTranslate("Payment Method")}</span>
-                <span className="sa-badge b-pending">Cash on Delivery · Unpaid</span>
+                <span className={'sa-badge ' + (isModalPaid ? 'b-delivered' : 'b-pending')}>
+                  {modalPayLabel} · {isModalPaid ? 'Paid' : (isModalCod ? 'Collect on Delivery' : 'Unpaid')}
+                </span>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Staff Activity & Order History Timeline (Compact & Collapsible) */}
-        <div style={{ marginTop: 18, marginBottom: 12, padding: '14px 16px', background: '#120f20', borderRadius: 12, border: '1px solid rgba(139, 92, 246, 0.25)' }}>
+          {/* Staff Activity & Order History Timeline (Inside Scrollable Body for Full Breathing Room) */}
+          <div style={{ marginTop: 4, padding: '14px 16px', background: '#120f20', borderRadius: 12, border: '1px solid rgba(139, 92, 246, 0.25)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <div style={{ width: 28, height: 28, borderRadius: 8, background: 'rgba(139,92,246,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>
@@ -12123,7 +12139,9 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                     onClick={() => setHistoryExpanded(true)}
                     style={{ background: 'none', border: 'none', color: '#a78bfa', fontSize: 11, cursor: 'pointer', textDecoration: 'underline' }}
                   >
-                    + আরও {sortedHistory.length - 2} টি পূর্ববর্তী অ্যাকশন লগ রয়েছে (ক্লিক করে দেখুন)
+                    {getStoreLanguage() === 'bn'
+                      ? `+ আরও ${sortedHistory.length - 2} টি পূর্ববর্তী অ্যাকশন লগ রয়েছে (ক্লিক করে দেখুন)`
+                      : `+ ${sortedHistory.length - 2} more earlier action log(s) (click to view)`}
                   </button>
                 </div>
               )}
@@ -12133,6 +12151,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
               {adminTranslate("No additional logs recorded for this order yet. Order source:")} {originLabel(o.source)}
             </div>
           )}
+          </div>
         </div>
 
         {/* Modal Footer */}
