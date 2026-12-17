@@ -9867,16 +9867,21 @@ function MultiCourierFraudReport({ fraud }: { fraud: any }) {
     .filter((c: any) => String(c.courier || '').toLowerCase() !== 'summary')
     .sort((a: any, b: any) => (b.total || 0) - (a.total || 0));
 
-  const totalDelivered = couriers.reduce((acc: number, c: any) => acc + (Number(c.delivered) || 0), 0);
-  const totalReturned = couriers.reduce((acc: number, c: any) => acc + (Number(c.returned ?? c.cancelled) || 0), 0);
+  const isInternalFraudRow = (c: any) => c?.source === 'internal' || /^store internal/i.test(String(c?.courier || '').trim());
+  const externalFraudCouriers = couriers.filter((c: any) => !isInternalFraudRow(c));
+  const extTotalOrders = externalFraudCouriers.reduce((acc: number, c: any) => acc + (Number(c.total) || 0), 0);
+  const sumSource = extTotalOrders > 0 ? externalFraudCouriers : couriers;
+
+  const totalDelivered = sumSource.reduce((acc: number, c: any) => acc + (Number(c.delivered) || 0), 0);
+  const totalReturned = sumSource.reduce((acc: number, c: any) => acc + (Number(c.returned ?? c.cancelled) || 0), 0);
   const totalStoreCancelled = Math.max(
     Number(fraud.storeCancelled || 0),
     couriers.reduce((acc: number, c: any) => acc + (Number(c.storeCancelled) || 0), 0)
   );
   const totalCancelled = totalReturned;
   const totalFinished = totalDelivered + totalReturned;
-  const totalOrders = couriers.reduce((acc: number, c: any) => acc + (Number(c.total) || 0), 0);
-  const activeCount = couriers.filter((c: any) => (c.total || 0) > 0).length;
+  const totalOrders = sumSource.reduce((acc: number, c: any) => acc + (Number(c.total) || 0), 0);
+  const activeCount = sumSource.filter((c: any) => (c.total || 0) > 0).length;
 
   // Accurate rates based on actual completed deliveries:
   const rate = totalFinished > 0
@@ -10879,7 +10884,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
               title="Send WhatsApp via Store WhatsApp (No Tab)"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 7 }}
             >
-              <WhatsAppIcon size={14} variant="official" /> WhatsApp
+              <WhatsAppIcon size={14} variant="official" /> WhatsApp <span style={{ fontSize: 10, opacity: 0.75, marginLeft: 1 }}>▾</span>
             </button>
             {showWhatsAppTemplates && (
               <div
@@ -10949,16 +10954,17 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
             📥 CSV
           </button>
 
-          <button className="sa-btn ghost sa-mini" onClick={() => printInvoice(o)} title="Print invoice" style={{ height: 32, padding: '0 12px', borderRadius: 7 }}>
-            🖨️ Print
-          </button>
-
           {sortedHistory.length > 0 && (
             <button
               type="button"
               className="sa-btn ghost sa-mini"
-              onClick={() => setHistoryExpanded((v) => !v)}
-              title="Toggle Order History & Audit Trail"
+              onClick={() => {
+                setHistoryExpanded(true);
+                setTimeout(() => {
+                  document.getElementById('sa-om-audit-trail')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 60);
+              }}
+              title="Jump to Order History & Audit Trail"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -10984,7 +10990,8 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
             </div>
           )}
 
-          {/* 1-Click Fast Disposition Bar (Unified Dark Violet Theme) */}
+          {/* 1-Click Fast Disposition Bar (Hidden on completed/terminal orders to keep modal clean) */}
+          {!isModalTerminal && (
           <div
             className="sa-om-card"
             style={{
@@ -11006,7 +11013,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                 </span>
                 {o.lastCall && (
                   <span style={{ fontSize: 11, color: '#94a3b8', background: 'rgba(255,255,255,0.05)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(255,255,255,0.06)' }}>
-                    সর্বশেষ: {o.lastCall.by || o.lastCall.username} ({timeAgo(o.lastCall.at)})
+                    {getStoreLanguage() === 'bn' ? 'সর্বশেষ:' : 'Last:'} {o.lastCall.by || o.lastCall.username} ({timeAgo(o.lastCall.at)})
                   </span>
                 )}
               </div>
@@ -11160,16 +11167,17 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                       gap: 4
                     }}
                   >
-                    <button type="button" onClick={() => cancelWithReason('{adminTranslate("Customer changed mind")}')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>কাস্টমার মত পরিবর্তন করেছে</button>
-                    <button type="button" onClick={() => cancelWithReason('{adminTranslate("Price felt too high")}')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>দাম বেশি মনে হয়েছে</button>
-                    <button type="button" onClick={() => cancelWithReason('{adminTranslate("Delivery too slow")}')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>ডেলিভারি বেশি দেরি হবে</button>
-                    <button type="button" onClick={() => cancelWithReason('{adminTranslate("Ordered by mistake")}')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>ভুলবশত অর্ডার করেছিল</button>
-                    <button type="button" onClick={() => cancelWithReason('{adminTranslate("Phone switched off / no answer")}')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>ফোন রিসিভ করেনি বা বন্ধ</button>
+                    <button type="button" onClick={() => cancelWithReason('Customer changed mind')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>কাস্টমার মত পরিবর্তন করেছে</button>
+                    <button type="button" onClick={() => cancelWithReason('Price felt too high')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>দাম বেশি মনে হয়েছে</button>
+                    <button type="button" onClick={() => cancelWithReason('Delivery too slow')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>ডেলিভারি বেশি দেরি হবে</button>
+                    <button type="button" onClick={() => cancelWithReason('Ordered by mistake')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>ভুলবশত অর্ডার করেছিল</button>
+                    <button type="button" onClick={() => cancelWithReason('Phone switched off / no answer')} style={{ textAlign: 'left', background: 'transparent', border: 'none', color: '#e2e8f0', padding: '6px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 11.5 }}>ফোন রিসিভ করেনি বা বন্ধ</button>
                   </div>
                 )}
               </div>
             </div>
           </div>
+          )}
 
           {/* Smart District & Area Mismatch Detection Banner */}
           {hasDistrictMismatch && (
@@ -11452,7 +11460,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                     {STATUSES.map((s) => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
                   </select>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                    {['pending', 'approved', 'confirmed', 'shipped', 'delivered', 'hold', 'cancelled'].map((s) => (
+                    {['pending', 'approved', 'confirmed', 'shipped', 'delivered', 'hold', 'cancelled', 'return'].map((s) => (
                       <button
                         key={s}
                         type="button"
@@ -11481,7 +11489,12 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
               </div>
               <div className="sa-om-kv">
                 <span className="sa-om-k">Payment</span>
-                <span className="sa-om-v">{modalPayLabel}</span>
+                <span className="sa-om-v" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>{modalPayLabel}</span>
+                  <span className={'sa-badge ' + (isModalPaid ? 'b-delivered' : 'b-pending')} style={{ fontSize: 10, padding: '1px 7px' }}>
+                    {isModalPaid ? 'Paid' : (isModalCod ? 'COD' : 'Unpaid')}
+                  </span>
+                </span>
               </div>
             </div>
 
@@ -11568,14 +11581,34 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                   </div>
                   <div className="sa-om-kv">
                     <span className="sa-om-k">{adminTranslate("Mobile Number")}</span>
-                    <span className="sa-om-v">
+                    <span className="sa-om-v" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <a href={'tel:' + custPhone} className="sa-link-clean">📞 {custPhone}</a>
                       {custPhone2 ? ` / ${custPhone2}` : ''}
+                      {custPhone && (
+                        <button
+                          type="button"
+                          onClick={() => { navigator.clipboard?.writeText(custPhone).catch(() => {}); setSaveMsg('Copied phone: ' + custPhone); setTimeout(() => setSaveMsg(''), 2000); }}
+                          style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#cbd5e1', borderRadius: 5, padding: '1px 6px', fontSize: 10, cursor: 'pointer' }}
+                        >
+                          Copy
+                        </button>
+                      )}
                     </span>
                   </div>
                   <div className="sa-om-kv">
                     <span className="sa-om-k">{adminTranslate("Delivery Address")}</span>
-                    <span className="sa-om-v">{custAddress}</span>
+                    <span className="sa-om-v" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                      <span>{custAddress}</span>
+                      {custAddress && (
+                        <button
+                          type="button"
+                          onClick={() => { navigator.clipboard?.writeText(custAddress).catch(() => {}); setSaveMsg('Copied address'); setTimeout(() => setSaveMsg(''), 2000); }}
+                          style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#cbd5e1', borderRadius: 5, padding: '1px 6px', fontSize: 10, cursor: 'pointer', flexShrink: 0 }}
+                        >
+                          Copy
+                        </button>
+                      )}
+                    </span>
                   </div>
                   <div className="sa-om-kv">
                     <span className="sa-om-k">District &amp; Area</span>
@@ -11583,7 +11616,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span>
                           📍 {[custThana, custDistrict].filter(Boolean).join(', ') || 'Bangladesh'}
-                          {custArea ? ` (${custArea} dhaka)` : ''}
+                          {custArea ? ` (${custArea.charAt(0).toUpperCase() + custArea.slice(1).toLowerCase()} Dhaka)` : ''}
                         </span>
                         {hasDistrictMismatch && (
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
@@ -11636,13 +11669,13 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                   {o.deviceId && (
                     <div className="sa-om-kv">
                       <span className="sa-om-k">Device Fingerprint</span>
-                      <span className="sa-om-v mono dim" style={{ fontSize: 11 }}>📱 {o.deviceId}</span>
+                      <span className="sa-om-v mono dim" style={{ fontSize: 11, wordBreak: 'break-all' }}>📱 {o.deviceId}</span>
                     </div>
                   )}
                   {o.ip && (
                     <div className="sa-om-kv">
                       <span className="sa-om-k">Client IP</span>
-                      <span className="sa-om-v mono dim" style={{ fontSize: 11 }}>🌐 {o.ip}</span>
+                      <span className="sa-om-v mono dim" style={{ fontSize: 11, wordBreak: 'break-all' }}>🌐 {o.ip}</span>
                     </div>
                   )}
                 </div>
@@ -11859,10 +11892,41 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
             </div>
 
             <div className="sa-om-items-list">
-              {items.map((it: any, idx: number) => (
+              {items.map((it: any, idx: number) => {
+                const matchedProd = allProducts.find((p) =>
+                  (it.id && p.id === it.id) ||
+                  (it.slug && p.slug === it.slug) ||
+                  (it.sku && p.sku === it.sku) ||
+                  (it.name && String(p.name || '').trim().toLowerCase() === String(it.name || '').trim().toLowerCase())
+                );
+                const resolvedThumb = it.image || matchedProd?.image || (Array.isArray(matchedProd?.images) ? matchedProd.images[0] : '') || '';
+                const fallbackThumb = matchedProd?.image || (Array.isArray(matchedProd?.images) ? matchedProd.images[0] : '') || '';
+                return (
                 <div className="sa-om-item-row" key={it.id || idx}>
                   <div className="sa-om-item-left">
-                    {it.image ? <img src={it.image} alt="" className="sa-om-item-thumb" /> : <div className="sa-om-item-thumb empty">📦</div>}
+                    {resolvedThumb ? (
+                      <img
+                        src={resolvedThumb}
+                        alt={it.name || 'Product'}
+                        className="sa-om-item-thumb"
+                        onError={(e) => {
+                          const el = e.currentTarget as HTMLImageElement;
+                          const cur = el.getAttribute('src') || '';
+                          if (/\.(png|jpe?g)(\?|$)/i.test(cur) && !el.dataset.triedWebp) {
+                            el.dataset.triedWebp = '1';
+                            el.src = cur.replace(/\.(png|jpe?g)(\?|$)/i, '.webp$2');
+                          } else if (fallbackThumb && cur !== fallbackThumb && !el.dataset.triedProd) {
+                            el.dataset.triedProd = '1';
+                            el.src = fallbackThumb;
+                          } else {
+                            el.style.display = 'none';
+                            const sib = el.nextElementSibling as HTMLElement | null;
+                            if (sib && sib.classList.contains('sa-om-thumb-fb')) sib.style.display = 'flex';
+                          }
+                        }}
+                      />
+                    ) : null}
+                    <div className="sa-om-item-thumb empty sa-om-thumb-fb" style={{ display: resolvedThumb ? 'none' : 'flex' }}>📦</div>
                     <div className="sa-om-item-info">
                       <div className="sa-om-item-name" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span>{it.name}</span>
@@ -11926,7 +11990,8 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Add Product Section (in Edit Mode) */}
@@ -12035,7 +12100,7 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
           </div>
 
           {/* Staff Activity & Order History Timeline (Inside Scrollable Body for Full Breathing Room) */}
-          <div style={{ marginTop: 4, padding: '14px 16px', background: '#120f20', borderRadius: 12, border: '1px solid rgba(139, 92, 246, 0.25)' }}>
+          <div id="sa-om-audit-trail" style={{ marginTop: 4, padding: '14px 16px', background: '#120f20', borderRadius: 12, border: '1px solid rgba(139, 92, 246, 0.25)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <div style={{ width: 28, height: 28, borderRadius: 8, background: 'rgba(139,92,246,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>

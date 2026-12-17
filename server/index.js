@@ -218,6 +218,23 @@ const staticUploadOptions = {
 };
 app.use('/uploads', express.static(UPLOADS, staticUploadOptions));
 for (const legacyDir of LEGACY_UPLOAD_DIRS) app.use('/uploads', express.static(legacyDir, staticUploadOptions));
+// Auto-serve .webp if an old order/link requests a legacy .png/.jpg that was optimized to .webp
+app.use('/uploads', (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  try {
+    const cleanPath = decodeURIComponent(String(req.path || '').split('?')[0]);
+    if (!/\.(png|jpe?g)$/i.test(cleanPath) || cleanPath.includes('..')) return next();
+    const webpRel = cleanPath.replace(/\.(png|jpe?g)$/i, '.webp').replace(/^\/+/, '');
+    const candidates = [join(UPLOADS, webpRel), ...LEGACY_UPLOAD_DIRS.map((d) => join(d, webpRel))];
+    const found = candidates.find((p) => existsSync(p));
+    if (found) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.sendFile(found);
+    }
+  } catch (_) {}
+  return next();
+});
 
 const withFlags = (p) => ({ ...p, soldOut: !!p.soldOut || (p.stock != null && p.stock <= 0) });
 
