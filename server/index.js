@@ -11667,7 +11667,7 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     const sfTrainBlock = buildStorefrontTrainingPromptBlock();
 
     const sysPrompt = `You are "Saika" (সাইকা), the warm, fast, smart Bangladeshi shopping & skincare/wellness consultant for "${storeName}".
-Delivery: Inside Dhaka ৳${insideDhakaFee} (24-48h), Outside Dhaka ৳${outsideDhakaFee} (2-3 days). Cash on Delivery (COD) all over Bangladesh.
+Standard delivery: Inside Dhaka ৳${insideDhakaFee}, Outside Dhaka ৳${outsideDhakaFee}. Use verified product-specific delivery rules when available. Do not invent delivery times or payment terms.
 ${chatProductForKb ? `Active Product Focus: id="${chatProductForKb.id}", name="${chatProductForKb.name}", price=৳${chatProductForKb.salePrice || chatProductForKb.price}${resolvedKb ? `, summary="${resolvedKb.summaryBn}", benefits="${resolvedKb.benefits}", howToUse="${resolvedKb.howToUse}", ingredients="${resolvedKb.ingredients}", suitableFor="${resolvedKb.suitableFor}", timeline="${resolvedKb.resultsTimeline || ''}", layering="${resolvedKb.layeringGuide || ''}", safety="${resolvedKb.safetyNotes || ''}", origin="${resolvedKb.brandOrigin || ''}", bestPair="${resolvedKb.bestStorePair || ''}"` : ''}.` : ''}
 ${activeLanding ? `Active Landing Page Focus: id="${activeLanding.id}", name="${activeLanding.name}", price=৳${activeLanding.price}${activeLanding.freeDelivery ? ' (Free Delivery)' : ''} — Options: ${Array.isArray(activeLanding.variations) && activeLanding.variations.length ? activeLanding.variations.map((v) => `${v.name} (৳${v.salePrice ?? v.price})`).join(', ') : `৳${activeLanding.price}`}${activeLanding.htmlKnowledge ? `\nFull Page Details: ${String(activeLanding.htmlKnowledge).slice(0, 1400)}` : ''}.` : ''}
 ${trackedOrderCard ? `Matched Order: #${trackedOrderCard.id}, status="${trackedOrderCard.statusLabelBn}", total=৳${trackedOrderCard.total}, courier="${trackedOrderCard.courierName || 'Processing'}".` : ''}
@@ -12100,15 +12100,17 @@ STRICT RULES:
           : `আপনার অর্ডার #${trackedOrderCard.id}-এর বর্তমান অবস্থা: ${trackedOrderCard.statusLabelBn}। মোট বিল: ৳${trackedOrderCard.total}।`;
       } else if (/দাম|price|product|প্রোডাক্ট|অফার|offer|কিনতে|অর্ডার/i.test(qLower)) {
         const matched = allProducts.filter((p) => qLower.split(/\s+/).some((w) => w.length > 2 && String(p.name || '').toLowerCase().includes(w))).slice(0, 3);
-        const picks = matched.length ? matched : (activeProduct ? [activeProduct] : allProducts.slice(0, 3));
+        const picks = matched.length ? matched : (activeProduct ? [activeProduct] : []);
         suggestedProductIds = picks.map((p) => String(p.id));
-        aiReplyText = preferEnglish
+        aiReplyText = !picks.length
+        ? (preferEnglish ? `Which product are you asking about? Please send its name so I can check.` : `কোন পণ্যটির কথা বলছেন? নামটি পাঠালে তথ্য যাচাই করে জানাতে পারব।`)
+        : preferEnglish
           ? `Hello! Please check the product cards below and complete checkout for the item you want. If you have a question, send it here and I will help.`
           : `আসসালামু আলাইকুম! নিচের প্রোডাক্ট কার্ড থেকে পছন্দেরটি বেছে checkout সম্পন্ন করুন। কোনো প্রশ্ন থাকলে এখানে লিখুন, সাহায্য করব।`;
       } else if (/ডেলিভারি|delivery|charge|চার্জ/i.test(qLower)) {
         aiReplyText = preferEnglish
-          ? `Our delivery charge is ৳${insideDhakaFee} inside Dhaka (24–48h) and ৳${outsideDhakaFee} outside Dhaka (2–3 days). We offer 100% Cash on Delivery across Bangladesh!`
-          : `ঢাকার ভেতরে ডেলিভারি চার্জ ৳${insideDhakaFee} (২৪–৪৮ ঘণ্টা) এবং ঢাকার বাইরে ৳${outsideDhakaFee} (২–৩ দিন)। সম্পূর্ণ ক্যাশ অন ডেলিভারি (COD) সুবিধা রয়েছে!`;
+          ? `The standard delivery charge is ৳${insideDhakaFee} inside Dhaka and ৳${outsideDhakaFee} outside Dhaka. Product offers may differ.`
+          : `সাধারণ ডেলিভারি চার্জ ঢাকার ভেতরে ৳${insideDhakaFee} এবং বাইরে ৳${outsideDhakaFee}। পণ্যের অফার অনুযায়ী চার্জ আলাদা হতে পারে।`;
       } else {
         if (activeProduct) suggestedProductIds = [String(activeProduct.id)];
         aiReplyText = preferEnglish
@@ -12130,6 +12132,7 @@ STRICT RULES:
         ? `Hello! I'm Saika at ${storeName}. Please tell me which product you'd like to explore or order!`
         : `আসসালামু আলাইকুম! আমি সাইকা, ${storeName} থেকে বলছি। আপনি কোন প্রোডাক্টটি সম্পর্কে জানতে বা অর্ডার করতে চাচ্ছেন বলুন?`)
       : sanitizeAiSalesReply(rawCleanWeb, {
+          userText,
           mentionedProducts: [chatProductForKb, activeLanding, ...productCards].filter(Boolean),
           allProducts,
           landings: liveLandings,

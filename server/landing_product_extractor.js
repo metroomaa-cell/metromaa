@@ -374,9 +374,38 @@ export function isOrderItemsFreeDelivery(items = [], allProducts = [], landings 
  * 2) Anti-repeat card/link guard: if the exact product URL was already sent in the last 3 bot replies (and customer didn't ask for link/price), strip repeated 4-line pitch card!
  * 3) Store delivery rate consistency + clean markdown (no raw **bold**).
  */
+// Answer simple, explicitly named price questions from catalog data without model arithmetic.
+// Leave complex questions and ambiguous names to the normal conversation flow.
+function verifiedNamedPriceReply(userText, products) {
+  const normalize = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const query = normalize(userText);
+  if (!/(?:দাম|মূল্য|price|cost)/i.test(query)) return '';
+  const matches = (Array.isArray(products) ? products : []).filter((p) => {
+    const name = normalize(p?.name);
+    return name.length >= 4 && query.includes(name);
+  });
+  if (matches.length !== 1) return '';
+  const p = matches[0];
+  const rest = query.replace(normalize(p.name), '')
+    .replace(/(?:দাম|মূল্য|কত|জানাবেন|বলবেন|বলুন|হবে|আছে|এর|টার|টির|price|cost|how much|what is|what's|is|the|please|of)/gi, '')
+    .replace(/[\s?!.,:;।'’"-]/g, '');
+  if (rest) return '';
+  const price = Number(p.salePrice || p.price);
+  if (!Number.isFinite(price) || price <= 0) return '';
+  const english = !/[\u0980-\u09FF]/.test(query);
+  const variants = (Array.isArray(p.variations) ? p.variations : []).map((v) => ({
+    name: String(v?.name || v?.label || v?.title || v?.size || '').trim(),
+    price: Number(v?.salePrice || v?.price),
+  })).filter((v) => v.name && Number.isFinite(v.price) && v.price > 0);
+  if (variants.length) return `${p.name}: ${variants.map((v) => `${v.name} ৳${v.price}`).join(', ')}।`;
+  return english ? `${p.name} costs ৳${price}.` : `${p.name}-এর দাম ৳${price}।`;
+}
+
 export function sanitizeAiSalesReply(replyText, opts = {}) {
   let out = String(replyText || '').trim();
   if (!out) return '';
+  const verifiedPrice = verifiedNamedPriceReply(opts.userText, opts.allProducts);
+  if (verifiedPrice) return verifiedPrice;
 
   const {
     mentionedProducts = [],

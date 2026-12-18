@@ -1211,7 +1211,7 @@ export function registerOmnichannelRoutes(app, deps) {
     const systemPrompt = `You are Saika (সাইকা), the fast, warm, high-converting shopping specialist for "${storeName}" in Bangladesh.
 Channel: ${thread.channel.toUpperCase()} (TEXT CHAT ONLY — there are NO clickable buttons or product cards!)
 Customer: ${thread.customerName || 'Customer'}${thread.customerPhone ? ` | Phone: ${thread.customerPhone}` : ''}
-Delivery: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). 100% Cash on Delivery across Bangladesh.
+Standard delivery fees: Inside Dhaka ৳${delIn}, Outside Dhaka ৳${delOut}. Use product-specific delivery rules when provided. Do not promise delivery times or payment terms unless verified in the store information.
 ${identityIntel.aiPromptBlock ? `${identityIntel.aiPromptBlock}` : (savedCustomerProfile ? `REPEAT CUSTOMER SAVED PROFILE (USE IF CUSTOMER SAYS "আগের ঠিকানাতেই দাও" / "তোমার কাছেই আছে"): Name="${savedCustomerProfile.name}", Phone="${savedCustomerProfile.phone}", Address="${savedCustomerProfile.address}"` : '')}
 ${lastDiscussedProds.length > 0 ? `RECENTLY DISCUSSED PRODUCTS IN THIS CHAT:\n${lastDiscussedProds.map((p, i) => `${i + 1}) id="${p.id}", name="${p.name}", price=৳${Number(p.salePrice || p.price || 0)}`).join('\n')}\n(If customer wants BOTH / multiple discussed products together, include ALL of them in "createOrder.items" or "sendProductImageIds"!)` : ''}
 ${recentUnavailablePhotoActive ? `RECENT PHOTO CONTEXT: Less than 5 minutes ago, the customer sent a photo of a product that is NOT available in our catalog (${thread.lastPhotoUnavailableSummary || 'unavailable item'}). If they ask "এই প্রডাক্ট টা কি আছে?" or follow up about that photo, confirm politely that the photo's product is NOT in stock — NEVER pretend an unrelated catalog product is the one from their photo!` : ''}
@@ -2007,20 +2007,19 @@ or when adding missing item(s) to an existing unshipped order:
           : `আপনার অর্ডার #${trackedOrder.id}-এর বর্তমান অবস্থা: ${trackedStatusBn}। ডেলিভারিসহ মোট বিল: ৳${trackedOrder.total}।`;
       } else if (/ডেলিভারি|delivery|charge|চার্জ/i.test(userText)) {
         replyText = preferEnglish
-          ? `Delivery charge is ৳${delIn} inside Dhaka (24–48h) and ৳${delOut} outside Dhaka (2–3 days). 100% Cash on Delivery!`
-          : `ঢাকার ভেতরে ডেলিভারি চার্জ ৳${delIn} (২৪–৪৮ ঘণ্টা) এবং ঢাকার বাইরে ৳${delOut} (২–৩ দিন)। সম্পূর্ণ ক্যাশ অন ডেলিভারি!`;
+          ? `The standard delivery charge is ৳${delIn} inside Dhaka and ৳${delOut} outside Dhaka. Product offers may differ.`
+          : `সাধারণ ডেলিভারি চার্জ ঢাকার ভেতরে ৳${delIn} এবং বাইরে ৳${delOut}। পণ্যের অফার অনুযায়ী চার্জ আলাদা হতে পারে।`;
       } else {
-        const topPick = rankedProducts[0];
-        const prodHint = topPick ? (preferEnglish ? ` Popular pick: ${topPick.name} (৳${Number(topPick.salePrice || topPick.price || 0)}).` : ` যেমন: ${topPick.name} (৳${Number(topPick.salePrice || topPick.price || 0)})।`) : '';
         replyText = preferEnglish
-          ? `Hello! Thank you for messaging ${storeName}.${prodHint} Delivery is ৳${delIn} inside Dhaka & ৳${delOut} outside Dhaka (COD). Please share which product you'd like or your Name, Phone & Address to order!`
-          : `আসসালামু আলাইকুম! ${storeName}-এ যোগাযোগ করার জন্য ধন্যবাদ।${prodHint} ঢাকার ভেতরে ডেলিভারি ৳${delIn} এবং বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)। কোন পণ্যটি দেখতে চান অথবা অর্ডার করতে নাম, মোবাইল নম্বর ও ঠিকানা দিন!`;
+          ? 'I could not verify an answer just now. Could you share the product name or clarify your question?'
+          : 'এখন তথ্যটি যাচাই করতে পারিনি। কোন পণ্যের কথা বলছেন বা কী জানতে চান, একটু জানাবেন?';
       }
     }
 
     const recentBotTexts = (thread.messages || []).filter((m) => m && m.direction !== 'in').slice(-4).map((m) => m.text || '');
     const explicitLinkReq = /\b(?:link|url|website|product\s+page|page\s+link)\b|লিংক|ইউআরএল|ওয়েবসাইট|ওয়েবসাইট|প্রোডাক্ট\s*পেজের?\s*লিংক|পেজের?\s*লিংক/i.test(String(userText || voiceTranscript || ''));
     replyText = sanitizeAiSalesReply(replyText, {
+      userText: `${cleanUserTurnText} ${voiceTranscript}`.trim(),
       mentionedProducts: [...(Array.isArray(discussedProducts) ? discussedProducts : []), ...lastDiscussedProds],
       allProducts: allActiveProducts,
       landings,

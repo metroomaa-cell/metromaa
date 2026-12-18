@@ -893,7 +893,7 @@ Tone: ${toneGuide}
 LIVE STORE INFO:
 - Store Name: ${storeName}
 - Delivery Charge: Inside Dhaka ৳${deliveryInside}, Outside Dhaka ৳${deliveryOutside} (Cash on Delivery available)
-- Extra Store Policy / Info: ${aiConfig.storeInfo || 'Discreet & secure packaging across Bangladesh. 24-48h inside Dhaka, 2-4 days outside Dhaka.'}
+- Extra Store Policy / Info: ${aiConfig.storeInfo || 'No additional store policy supplied. Do not assume delivery times, packaging, or payment terms.'}
 ${sfTrain.salesRules ? `- Store Sales, Upsell & Combo Training:\n${sfTrain.salesRules}` : ''}
 ${rememberedProds.length > 0 ? `\nRECENTLY DISCUSSED PRODUCTS IN THIS CHAT:\n${rememberedProds.map((p, i) => `${i + 1}) id="${p.id}", name="${p.name}", price=৳${Number(p.salePrice || p.price || 0)}`).join('\n')}` : ''}
 ${recentModifiableOrder ? `\nRECENT UNSHIPPED ORDER (CAN ADD ITEMS DIRECTLY): Order ID=#${recentModifiableOrder.id}, Status="${recentModifiableOrder.status}", Items="${(recentModifiableOrder.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', ')}", Delivery=৳${recentModifiableOrder.delivery || 0}, Total=৳${recentModifiableOrder.total}.` : ''}
@@ -1613,6 +1613,7 @@ Return STRICT JSON ONLY:
     }
 
     replyText = sanitizeAiSalesReply(replyText, {
+      userText: `${trimmedText} ${aiRes.transcript || ''}`.trim(),
       mentionedProducts: [...selectedImgProds, ...linkCandidateProds, ...rememberedProds],
       allProducts: allActiveCatalog,
       landings: liveWaLandings,

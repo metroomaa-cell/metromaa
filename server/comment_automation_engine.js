@@ -304,7 +304,7 @@ export function createCommentAutomationEngine(deps) {
 A customer commented on our Facebook/Instagram post. Write like a thoughtful local shop representative: warm, clear, concise, and specific to the comment. Avoid copy-paste sales language and do not sound like an advertisement.
 
 STORE INFO:
-- Delivery: Inside Dhaka ৳${delIn} (24-48h), Outside Dhaka ৳${delOut} (2-3 days). If a product is marked FREE_DELIVERY, quote "সম্পূর্ণ ফ্রি হোম ডেলিভারি". 100% Cash on Delivery.
+- Standard delivery: Inside Dhaka ৳${delIn}, Outside Dhaka ৳${delOut}. If a product is marked FREE_DELIVERY, quote "সম্পূর্ণ ফ্রি হোম ডেলিভারি". Do not invent delivery times or payment terms.
 - PRICE MODE: ${priceMode === 'public_and_inbox' ? 'PUBLIC_AND_INBOX (mention the exact catalog price in the public reply and private DM)' : 'INBOX_FIRST (do not write the price publicly; invite them to message the page, and include exact product details/link in the private DM)'}
 ${postCaption ? `- POST CAPTION: "${postCaption.slice(0, 400)}"` : ''}
 ${customOfferNote ? `- PINNED OFFER NOTE FOR THIS POST: "${customOfferNote}"` : ''}
