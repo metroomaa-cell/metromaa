@@ -49,7 +49,9 @@ export function adProductMatch(ad, products = [], pins = []) {
 
 export function conversationReply(text, { ad = null, freshAd = false, products = [], pins = [] } = {}) {
   const q = norm(text).replace(/^(?:hi|hello|hey|হ্যালো|হাই)[,!.।\s]+(?=[\p{L}\p{N}])/iu, '').replace(/[!?.।,]+$/g, '').trim();
-  const greeting = /^(?:hi|hello|hey|হাই|হ্যালো|হেলো|সালাম|আসসালামু আলাইকুম|assalamu alaikum|salam|হ্যালো আপু|হ্যালো ভাই)$/i.test(q);
+  const salam = /^(?:সালাম|সালামালাইকুম|আসসালামু\s*আলাই(?:কুম|কুমা)|আসসালামুয়ালাইকুম|আসসালামুয়ালাইকুম|আসসালামালাইকুম|(?:as[\s-]*)?sala?m(?:u)?(?:[\s-]*al(?:ai|ay|ey|i)k(?:um|um))?|ass?alamu[\s-]*al(?:ai|ay|ey)kum)(?:\s*(?:ওয়া|ওয়া|ওয়াবারাকাতুহু|ওয়া রাহমাতুল্লাহ|ওয়া রাহমাতুল্লাহ|wa rahmatullahi(?: wa barakatuh)?))?$/iu.test(q);
+  const greeting = salam || /^(?:hi|hello|hey|hello there|হাই|হ্যালো|হেলো|হ্যালো আপু|হ্যালো ভাই|good morning|good evening|শুভ সকাল|শুভ সন্ধ্যা)$/i.test(q);
+  const greetingLead = salam ? 'ওয়ালাইকুমুস সালাম' : q === 'good morning' ? 'Good morning' : q === 'good evening' ? 'Good evening' : q === 'শুভ সকাল' ? 'শুভ সকাল' : q === 'শুভ সন্ধ্যা' ? 'শুভ সন্ধ্যা' : '';
   const generic = /^(?:এটা আছে|এটি আছে|এটা কি আছে|এটি কি আছে|এটা কি স্টকে আছে|স্টকে আছে|দাম কত|এটার দাম কত|এর দাম কত|is this available|available|price|how much|is it available)$/i.test(q);
   const named = products.filter((p) => norm(p.name).length >= 4 && q.includes(norm(p.name)));
   const asksAvailability = /(?:আছে|স্টক|পাওয়া যায়|available|in stock|availability)/i.test(q);
@@ -60,11 +62,18 @@ export function conversationReply(text, { ad = null, freshAd = false, products =
   if (!greeting && !(ad && generic)) return null;
   const { product, missing } = adProductMatch(ad, products, pins);
   const unavailable = isUnavailable(product);
-  if (greeting && (!freshAd || !ad)) return en ? 'Hello! How can I help?' : 'হ্যালো! কী জানতে চান?';
+  if (greeting && (!freshAd || !ad)) {
+    if (salam) return 'ওয়ালাইকুমুস সালাম! কেমন আছেন?';
+    if (greetingLead) return en ? `${greetingLead}! How can I help?` : `${greetingLead}! কীভাবে সাহায্য করতে পারি?`;
+    return en ? 'Hello! How can I help?' : 'হ্যালো! কী জানতে চান?';
+  }
   if (missing || unavailable) return en ? 'Sorry, this product is currently unavailable.' : 'দুঃখিত, এই পণ্যটি এখন পাওয়া যাচ্ছে না।';
-  if (greeting) return product
-    ? (en ? `Hello! Are you asking about ${product.name}? What would you like to know?` : `হ্যালো! ${product.name} সম্পর্কে কী জানতে চান?`)
-    : (en ? 'Hello! Could you share the product name you saw in the ad?' : 'হ্যালো! বিজ্ঞাপনে কোন পণ্যটি দেখেছেন, নামটি জানাবেন?');
+  if (greeting) {
+    const lead = salam ? 'ওয়ালাইকুমুস সালাম' : greetingLead || (en ? 'Hello' : 'হ্যালো');
+    return product
+      ? (en && !salam ? `${lead}! Are you asking about ${product.name}? What would you like to know?` : `${lead}! ${product.name} সম্পর্কে কী জানতে চান?`)
+      : (en && !salam ? `${lead}! Could you share the product name you saw in the ad?` : `${lead}! বিজ্ঞাপনে কোন পণ্যটি দেখেছেন, নামটি জানাবেন?`);
+  }
   if (!product) return en ? 'Could you share the product name from the ad so I can check?' : 'বিজ্ঞাপনের পণ্যটির নাম জানাবেন? তাহলে তথ্য দেখে বলতে পারব।';
   if (/দাম|price|how much/i.test(q)) {
     const price = Number(product.salePrice || product.price);
