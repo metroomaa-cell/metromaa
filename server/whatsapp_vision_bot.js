@@ -1,4 +1,5 @@
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import { conversationReply } from './conversation_context.js';
 import { getCatalog, getSettings, getOrders, getLandings, getIntegrations, getTelephonySettings, resolveStoreBrand } from './store.js';
 import { getWhatsAppSettings } from './whatsapp_engine.js';
 import { inFlightOrderDrafts, matchProductFromText } from './whatsapp_order_bot.js';
@@ -715,18 +716,8 @@ export async function handleWhatsAppVisionOrInquiryFlow({
   // =========================================================================
   // CASE 4: Customer sent general GREETING (আসসালামু আলাইকুম, হাই, হ্যালো)
   // =========================================================================
-  if (isGreeting && rawText.length < 35) {
-    const greetingMsg = `আসসালামু আলাইকুম সম্মানিত Sir/Mam! 🌸
-${storeName} Luxury Wellness & Personal Care-এ আপনাকে আন্তরিক স্বাগতম।
-
-আমি আপনার পার্সোনাল শপিং অ্যাসিস্ট্যান্ট। আমি যেভাবে আপনাকে সাহায্য করতে পারি:
-🛍️ ১. কোনো নির্দিষ্ট প্রোডাক্টের নাম লিখলে দাম ও স্টক জানিয়ে দেব।
-📸 ২. প্রোডাক্টের ছবি বা স্ক্রিনশট পাঠালে স্টক চেক করে দেব।
-🚹 ৩. ছেলেদের বা 🚺 মেয়েদের স্পেশাল কালেকশন দেখতে চাইলে লিখে জানান।
-📦 ৪. অর্ডার করতে আপনার নাম, ডেলিভারি ঠিকানা ও ফোন নম্বর পাঠিয়ে দিন।
-
-সম্মানিত Sir/Mam, আজ আপনাকে কীভাবে সহায়তা করতে পারি? 💖
-— ${storeName}`;
+  if (isGreeting && conversationReply(rawText)) {
+    const greetingMsg = conversationReply(rawText);
 
     await simulateHumanTypingAndSend(remoteJid, greetingMsg, senderPhone, null, 'wa_welcome_greeting');
     return true;

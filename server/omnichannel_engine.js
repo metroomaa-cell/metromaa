@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { metaAdContext, recentAdContext, conversationReply, adProductMatch } from './conversation_context.js';
 import { dirname, join } from 'path';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo, getAutoApproveConfig } from './saika_order_verifier.js';
@@ -53,6 +54,7 @@ export function registerOmnichannelRoutes(app, deps) {
   } = deps;
 
   const profileCache = new Map();
+  const pendingMetaAds = new Map();
   const seenExternalMsgIds = new Map(); // dedupe webhook retries
   const recentBotSentMetaIds = new Map(); // avoid treating our own bot messages as staff is_echo
   const sentOrderLifecycleKeys = new Map(); // idempotent dedupe for cross-platform order status notifications
@@ -1047,6 +1049,17 @@ export function registerOmnichannelRoutes(app, deps) {
     // Unify ALL live Landing Pages (BOTH Custom HTML `mode: 'html'` AND Builder) as first-class products with full extracted HTML knowledge, offers, variants & images!
     const landingAsProducts = extractLiveLandingProducts(landings, catalogProds);
     const allActiveProducts = [...catalogProds, ...landingAsProducts];
+    if (!incomingImageUrl && !incomingAudioUrl) {
+      const ad = recentAdContext(thread.adContext);
+      const reply = conversationReply(userText, {
+        ad, freshAd: Boolean(thread.messages?.at(-1)?.adContext),
+        products: [...(getCatalog()?.products || []), ...landingAsProducts],
+        pins: getIntegrations()?.omnichannel?.commentAutomation?.postProductPins || [],
+      });
+      if (reply) return { reply, imageUrl: '', imageUrls: [], imageProdIds: [], sentLinkIds: [], createdOrder: null, discussedProducts: [] };
+    }
+    const adFocus = adProductMatch(recentAdContext(thread.adContext), allActiveProducts,
+      getIntegrations()?.omnichannel?.commentAutomation?.postProductPins || []).product;
 
     // If customer just sent an unavailable photo < 5 min ago, do NOT wrongly suggest an older unrelated product!
     const recentUnavailablePhotoMs = thread.lastPhotoUnavailableAt ? (Date.now() - new Date(thread.lastPhotoUnavailableAt).getTime()) : Infinity;
@@ -1212,6 +1225,7 @@ export function registerOmnichannelRoutes(app, deps) {
 Channel: ${thread.channel.toUpperCase()} (TEXT CHAT ONLY — there are NO clickable buttons or product cards!)
 Customer: ${thread.customerName || 'Customer'}${thread.customerPhone ? ` | Phone: ${thread.customerPhone}` : ''}
 Standard delivery fees: Inside Dhaka ৳${delIn}, Outside Dhaka ৳${delOut}. Use product-specific delivery rules when provided. Do not promise delivery times or payment terms unless verified in the store information.
+${adFocus ? `AD PRODUCT CONTEXT: ${adFocus.name} (id=${adFocus.id}). Use only when the customer refers to this ad; do not push an order or substitute another product.` : ""}
 ${identityIntel.aiPromptBlock ? `${identityIntel.aiPromptBlock}` : (savedCustomerProfile ? `REPEAT CUSTOMER SAVED PROFILE (USE IF CUSTOMER SAYS "আগের ঠিকানাতেই দাও" / "তোমার কাছেই আছে"): Name="${savedCustomerProfile.name}", Phone="${savedCustomerProfile.phone}", Address="${savedCustomerProfile.address}"` : '')}
 ${lastDiscussedProds.length > 0 ? `RECENTLY DISCUSSED PRODUCTS IN THIS CHAT:\n${lastDiscussedProds.map((p, i) => `${i + 1}) id="${p.id}", name="${p.name}", price=৳${Number(p.salePrice || p.price || 0)}`).join('\n')}\n(If customer wants BOTH / multiple discussed products together, include ALL of them in "createOrder.items" or "sendProductImageIds"!)` : ''}
 ${recentUnavailablePhotoActive ? `RECENT PHOTO CONTEXT: Less than 5 minutes ago, the customer sent a photo of a product that is NOT available in our catalog (${thread.lastPhotoUnavailableSummary || 'unavailable item'}). If they ask "এই প্রডাক্ট টা কি আছে?" or follow up about that photo, confirm politely that the photo's product is NOT in stock — NEVER pretend an unrelated catalog product is the one from their photo!` : ''}
@@ -1224,6 +1238,7 @@ ${sfTrainBlock ? `\n${sfTrainBlock}` : ''}
 ${cfg.aiSystemPromptExtra ? `\nOwner Instructions:\n${cfg.aiSystemPromptExtra}` : ''}
 
 STRICT RULES:
+Answer only the customer’s request. Do not recommend a product or invite an order on a greeting or unrelated question. If a clearly identified product is unavailable, say so politely. Ask for the name or photo when identification is uncertain.
 1. PREMIUM LUXURY BRAND STYLE & LANGUAGE:
    - ${preferEnglish ? 'Customer wrote English — reply in polished, refined, concise English.' : 'Reply in refined, warm, executive Bangladeshi Bengali (বাংলা) — sound like a premium boutique concierge, NEVER robotic or repetitive!'}
    - FIRST TIME presenting a product (inquiry/price/photo match), format cleanly & scannably:
@@ -1232,7 +1247,7 @@ STRICT RULES:
      • 💰 অফার মূল্য: ৳price
      • 🚚 ডেলিভারি: If product has FREE_DELIVERY → write "সম্পূর্ণ ফ্রি হোম ডেলিভারি (ক্যাশ অন ডেলিভারি)" (NEVER quote ৳${delIn}/৳${delOut} for a FREE_DELIVERY item!); otherwise quote ঢাকার ভেতরে ৳${delIn} ও বাইরে ৳${delOut}.
      • Include a product URL only when the customer explicitly asks for a link/URL/website/product page in this message. For normal questions, give useful details without a URL.
-     • Polite 1-line CTA asking for Name, Mobile Number & Full Address to order.
+     • Ask for order details only when the customer wants to order.
    - SHORT FOLLOW-UPS (e.g. "নাম কি?", "কত দিন লাগবে?"): Reply crisply in 1–2 polite lines WITHOUT repeating the whole pitch or spamming the link again!
 2. POLITE ADDRESS & EXACT NAME: Use "স্যার" or "ম্যাডাম" only when the customer has explicitly stated that preference or it is reliably known in their profile. Otherwise use respectful "আপনি". Never infer gender or honorific from name, photo, or voice; do not use "আপু", "ভাই", or "ভাইয়া". Never shorten, alter, or guess a customer's name. NEVER use "**bold**" double-asterisks!
 3. CHANNEL-AWARE: On ${thread.channel.toUpperCase()}, NEVER say "প্রোডাক্টটি সিলেক্ট করুন" or "নিচের বাটনে ক্লিক করুন" — there are no UI buttons!
@@ -2084,6 +2099,7 @@ or when adding missing item(s) to an existing unshipped order:
     skipAutoReply = false,
     skipDebounce = false,
     businessConnectionId = '',
+    adContext = null,
   }) {
     if (!externalUserId) return null;
     if (externalMsgId && isDuplicateExternalId(`${channel}:${externalMsgId}`)) return null;
@@ -2149,6 +2165,7 @@ or when adding missing item(s) to an existing unshipped order:
       if (detectedPhone) thread.customerPhone = detectedPhone;
     }
     if (businessConnectionId) thread.businessConnectionId = businessConnectionId;
+    if (adContext) thread.adContext = adContext;
 
     // Auto-resume AI after staff inactivity window (default 30 min; set 0 to keep paused forever)
     const resumeMins = Number(cfg.staffTakeoverResumeMinutes ?? 30);
@@ -2171,6 +2188,7 @@ or when adding missing item(s) to an existing unshipped order:
       text: cleanIncomingText || (cleanIncomingImg ? '📷 ছবি পাঠিয়েছেন' : (cleanIncomingAud ? '🎤 ভয়েস মেসেজ পাঠিয়েছেন' : '')),
       imageUrl: cleanIncomingImg,
       audioUrl: cleanIncomingAud,
+      ...(adContext ? { adContext } : {}),
       at: nowIso,
     };
     thread.messages.push(inMsg);
@@ -2596,13 +2614,25 @@ or when adding missing item(s) to an existing unshipped order:
             continue;
           }
 
+          const referralKey = `${channel}:${senderId}`;
+          const referral = metaAdContext(ev.referral || ev.message?.referral || ev.postback?.referral);
+          if (referral) {
+            const now = Date.now();
+            for (const [key, value] of pendingMetaAds) if (now - value.at > 10 * 60 * 1000) pendingMetaAds.delete(key);
+            pendingMetaAds.set(referralKey, referral);
+          }
+          const adContext = referral || pendingMetaAds.get(referralKey) || null;
+          if (ev.message || ev.postback) pendingMetaAds.delete(referralKey);
+          else if (referral) continue;
+
           // Handle Messenger Postbacks (e.g. "Get Started" / Quick Button tap)
           if (ev.postback && !ev.message) {
             const pbText = String(ev.postback.title || ev.postback.payload || 'Get Started').trim();
             const out = await processIncomingOmnichannelMessage({
               channel,
               externalUserId: senderId,
-              text: pbText,
+              text: adContext && /^(?:get started|শুরু করুন)$/i.test(pbText) ? "hello" : pbText,
+              adContext,
               externalMsgId: ev.postback.mid || `pb_${senderId}_${ev.timestamp || Date.now()}`,
             });
             if (out) processed.push(out);
@@ -2666,6 +2696,7 @@ or when adding missing item(s) to an existing unshipped order:
             text,
             imageUrl: imgAtt?.payload?.url || '',
             audioUrl: audioAtt?.payload?.url || '',
+            adContext,
             externalMsgId: msg.mid || '',
             skipDebounce: Boolean(isLocalTest || req.headers['x-sync-webhook']),
           });

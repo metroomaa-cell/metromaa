@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import { whatsappAdContext, recentAdContext, conversationReply, adProductMatch } from './conversation_context.js';
 import {
   addOrder,
   addStaffNotification,
@@ -581,6 +582,7 @@ function mergeWaPayloads(prev, next) {
   const nextImgs = next.isImage && next.m ? [...prevImgs, next.m].slice(-2) : prevImgs;
   return {
     ...next,
+    adContext: next.adContext || prev.adContext || null,
     rawText: mergedText,
     isAudio: Boolean(next.isAudio || prev.isAudio),
     isImage: Boolean(next.isImage || prev.isImage || nextImgs.length > 0),
@@ -637,6 +639,7 @@ export async function handleSmartWhatsAppAI({
     sock,
     m,
     rawText: trimmedText,
+    adContext: whatsappAdContext(m),
     remoteJid,
     senderPhone,
     pushName,
@@ -776,6 +779,23 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
     const liveWaLandings = (typeof getLandings === 'function' ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 25);
     const waLandingProducts = extractLiveLandingProducts(liveWaLandings, catalogActive);
     const allActiveCatalog = [...catalogActive, ...waLandingProducts];
+    if (payload.adContext) memory.adContext = payload.adContext;
+    chatMemory.set(chatKey, memory);
+    if (!isAudio && !isImage) {
+      const reply = conversationReply(trimmedText, {
+        ad: recentAdContext(memory.adContext), freshAd: Boolean(payload.adContext),
+        products: getActiveVisionCatalog(),
+        pins: ig?.omnichannel?.commentAutomation?.postProductPins || [],
+      });
+      if (reply) {
+        recordTurn(chatKey, 'customer', trimmedText);
+        await simulateHumanTypingAndSend(remoteJid, reply);
+        recordTurn(chatKey, 'assistant', reply);
+        return true;
+      }
+    }
+    const adFocus = adProductMatch(recentAdContext(memory.adContext), allActiveCatalog,
+      ig?.omnichannel?.commentAutomation?.postProductPins || []).product;
 
     const rememberedProds = memory.discussedProducts
       .map((rp) => allActiveCatalog.find((p) => String(p.id) === String(rp.id || rp)))
@@ -892,6 +912,7 @@ Tone: ${toneGuide}
 
 LIVE STORE INFO:
 - Store Name: ${storeName}
+${adFocus ? `Ad product context: ${adFocus.name} (id=${adFocus.id}). Use only when the customer refers to this ad. Never push an order or substitute another product.` : ""}
 - Delivery Charge: Inside Dhaka ৳${deliveryInside}, Outside Dhaka ৳${deliveryOutside} (Cash on Delivery available)
 - Extra Store Policy / Info: ${aiConfig.storeInfo || 'No additional store policy supplied. Do not assume delivery times, packaging, or payment terms.'}
 ${sfTrain.salesRules ? `- Store Sales, Upsell & Combo Training:\n${sfTrain.salesRules}` : ''}
@@ -921,13 +942,14 @@ NEVER repeat the same opening, phrasing, or canned sentence twice! Vary your wor
 
 CAPABILITIES & RULES:
 0. NATURAL, RESPECTFUL CONVERSATION:
+   - Answer only what the customer asks. Do not push an order or suggest a product on greetings or unrelated questions. If an identified product is unavailable, say so politely. Ask for the product name or photo when uncertain.
    - Write like a helpful local shop representative: natural, specific, brief, and calm. Avoid ornate sales copy, repeated greetings, scripted closings, and unnecessary emojis.
    - Do not repeat the customer's name. Do not assume gender or use family titles such as আপু/ভাই/ভাইয়া. Use respectful "আপনি" only where it sounds natural; do not force Sir/Mam into each reply.
    - For a first product question, answer the exact question with the verified product name and catalog facts. Add a link or order invitation only when useful. Never repeat the full product pitch for a short follow-up.
    - Never use "**bold**" double-asterisks (on WhatsApp use single *bold* cleanly).
    - If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polished polite English; otherwise reply in refined natural Bangladeshi Bengali.
 1. Answer product questions (price, offers, combo deals, variants, benefits, usage, delivery fee) using ONLY LIVE PRODUCT CATALOG (including fullPageDetails for HTML Landing Products!) & FAQ KNOWLEDGE BASE above. Never invent products, stock, delivery timing, medical outcomes, guarantees, or fake prices. If the source does not confirm an answer, say so briefly and ask a clarifying question or route it for staff review.
-2. PRODUCT PHOTOS (NO REDUNDANT ECHO!): Set "sendProductImageIds": ["id1"] when the customer explicitly asks for photos ("ছবি", "পিক", "দেখান") OR asks about an in-stock product in TEXT for the first time. IMPORTANT: If the customer JUST sent us a photo of that product in THIS message and did NOT ask for more photos, leave "sendProductImageIds": [] (do NOT send their own product photo right back to them!). Leave "sendProductImageIds": [] on greetings, short follow-ups ("নাম কি?"), order confirmations, and tracking.
+2. PRODUCT PHOTOS (NO REDUNDANT ECHO!): Set "sendProductImageIds": ["id1"] when the customer explicitly asks for photos ("ছবি", "পিক", "দেখান")  IMPORTANT: If the customer JUST sent us a photo of that product in THIS message and did NOT ask for more photos, leave "sendProductImageIds": [] (do NOT send their own product photo right back to them!). Leave "sendProductImageIds": [] on greetings, short follow-ups ("নাম কি?"), order confirmations, and tracking.
 3. ORDER TRACKING & VERIFIED PENDING ORDER APPROVAL:
    - Use THIS CUSTOMER'S RECENT ORDERS above to quote exact status and total.
    - If the customer asks to approve/confirm an existing pending order ("এপ্রুভ করো", "কনফার্ম করো", "approve"), NEVER claim it is approved or say "সিস্টেমে আপডেট হতে সময় লাগবে"! Set "approvePendingOrderId": "${recentPendingOrder ? recentPendingOrder.id : ''}" so the server runs live Fraud Check & BD Address verification first!

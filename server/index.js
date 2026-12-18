@@ -36,6 +36,7 @@ import { registerContentStudioRoutes } from './content_studio_engine.js';
 import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_order_verifier.js';
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
 import { extractLiveLandingProducts, extractLandingAsProduct, resolvePreferredProductUrl, isOrderItemsFreeDelivery, sanitizeAiSalesReply } from './landing_product_extractor.js';
+import { conversationReply } from './conversation_context.js';
 import { registerStaffEnterpriseRoutes } from './staff_enterprise_engine.js';
 import { registerCorporateHrAndSupervisorRoutes, validateEmployeeAccess, generateNextEmployeeId } from './corporate_hr_engine.js';
 import { registerVoiceRoutes, generateAutoVoiceIfEligible, synthesizeSaikaVoice, loadVoiceConfig } from './voice_engine.js';
@@ -11678,12 +11679,12 @@ ${webIdentityIntel?.aiPromptBlock ? `\n${webIdentityIntel.aiPromptBlock}\n` : ''
 STRICT RULES:
 1. PREMIUM BOUTIQUE TONE & LANGUAGE: ${preferEnglish ? 'The customer wrote clearly in English, so reply concisely in refined, polite English.' : 'FIRST PRIORITY IS REFINED BANGLA (বাংলা)! Always reply like a premium luxury Bangladeshi boutique concierge — warm, polished, concise, scannable, never robotic or repetitive.'}
 2. GENDER-NEUTRAL RESPECTFUL ADDRESS: NEVER assume customer gender! Do NOT call any customer "আপু" or "ভাইয়া" unless they explicitly identify themselves. Always use polite gender-neutral "আপনি". NEVER use "**bold**" double asterisks!
-3. Be crisp & executive (2-4 short clean lines max). Quote exact prices & FREE DELIVERY ONLY from the Products/Landing Pages above (if a product has Free Delivery, NEVER say ৳${insideDhakaFee}/৳${outsideDhakaFee}!). Always share the LANDING_URL (/page/...) first when a product has a landing page.
+3. Be crisp & executive (2-4 short clean lines max). Quote exact prices & FREE DELIVERY ONLY from the Products/Landing Pages above (if a product has Free Delivery, NEVER say ৳${insideDhakaFee}/৳${outsideDhakaFee}!). Share the LANDING_URL (/page/...) when the customer asks for a link. Avoid unsolicited order invitations. If an identified product is unavailable, say so politely.
 4. When user asks for products, best-sellers, prices, offers, or sends a product image, put 1-3 exact matching product "id" strings into "productIds" so product cards with "অর্ডার করুন" buttons render below your reply.
 5. Only set "createOrder" if user gave Name + 11-digit BD phone (01...) + Full Address + Product; otherwise set "createOrder": null.
 6. Output ONLY valid JSON: {"reply":"...","productIds":["..."],"createOrder":null}`;
 
-    let aiReplyText = '';
+    let aiReplyText = !validImageMatch && !validAudioUrl ? (conversationReply(userText) || '') : '';
     let suggestedProductIds = [];
     let orderCreatedCard = null;
     const webKeyPool = [];
@@ -11697,7 +11698,7 @@ STRICT RULES:
     pushWebKey(process.env.GEMINI_API_KEY);
     const apiKey = webKeyPool[0] || '';
 
-    if (apiKey) {
+    if (apiKey && !aiReplyText) {
       const contents = [];
       const historySlice = session.messages.slice(-8, -1);
       for (const h of historySlice) {
