@@ -1993,10 +1993,14 @@ or when adding missing item(s) to an existing unshipped order:
     }
 
     if (!replyText) {
-      if (incomingAudioUrl && !voiceTranscript && !cleanUserTurnText) {
-        replyText = preferEnglish
-          ? 'Sorry, I could not make out that voice note clearly. Please type your question here, or send the voice message once more.'
-          : 'আপনার ভয়েস মেসেজটি স্পষ্টভাবে বুঝতে পারিনি। অনুগ্রহ করে কথাটি লিখে পাঠাবেন, অথবা আরেকবার ভয়েস পাঠাবেন?';
+      if (incomingAudioUrl) {
+        replyText = voiceTranscript
+          ? (preferEnglish
+            ? 'I received your voice message, but could not prepare a reliable answer just now. Please type your question here and I will help.'
+            : 'আপনার ভয়েস মেসেজটি পেয়েছি, তবে নির্ভরযোগ্য উত্তর তৈরি করতে সমস্যা হয়েছে। প্রশ্নটি লিখে পাঠালে আমি সাহায্য করব।')
+          : (preferEnglish
+            ? 'Sorry, I could not make out that voice note clearly. Please type your question here, or send the voice message once more.'
+            : 'আপনার ভয়েস মেসেজটি স্পষ্টভাবে বুঝতে পারিনি। অনুগ্রহ করে কথাটি লিখে পাঠাবেন, অথবা আরেকবার ভয়েস পাঠাবেন?');
       } else if (trackedOrder) {
         replyText = preferEnglish
           ? `Your order #${trackedOrder.id} status is "${trackedOrder.status}". Total payable (incl. delivery): ৳${trackedOrder.total}.`
