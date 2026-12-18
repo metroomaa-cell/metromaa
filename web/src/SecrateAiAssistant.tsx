@@ -979,11 +979,13 @@ export function SecrateAiAssistant() {
 
   // Trigger Auto-Staff Direction
   const handleDirectStaff = async (customText = '') => {
+    const directive = customText.trim();
+    if (!directive || !window.confirm(`সাইকা এই নির্দেশনাটি স্টাফদের ড্যাশবোর্ডে পাঠাবে:\n\n“${directive}”\n\nপাঠাব?`)) return;
     setDirectingStaff(true);
     try {
       const res = await aiFetch('/admin/ai-copilot/direct-staff', {
         method: 'POST',
-        body: JSON.stringify({ message: customText })
+        body: JSON.stringify({ message: directive })
       });
       if (res?.ok) {
         setCustomStaffDirective('');
@@ -1007,6 +1009,7 @@ export function SecrateAiAssistant() {
 
   // Toggle Auto-Pilot Guardian
   const handleToggleAutopilot = async (enabled: boolean) => {
+    if (enabled && !window.confirm('Saika Autopilot চালু করলে staff activity দেখে automated follow-up পাঠাতে পারে। চালু করব?')) return;
     const res = await aiFetch('/admin/ai-copilot/autopilot', {
       method: 'POST',
       body: JSON.stringify({ enabled })
@@ -1019,6 +1022,7 @@ export function SecrateAiAssistant() {
 
   // Quick Restock Product
   const handleQuickRestock = async (productId: string, newStock: number, productName: string) => {
+    if (!Number.isInteger(newStock) || newStock < 0 || !window.confirm(`${productName}-এর stock ${newStock} করতে যাচ্ছি। নিশ্চিত?`)) return;
     const res = await aiFetch('/admin/ai-copilot/update-stock', {
       method: 'POST',
       body: JSON.stringify({ productId, stock: newStock })

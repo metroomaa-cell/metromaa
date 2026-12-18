@@ -568,7 +568,7 @@ export function registerOmnichannelRoutes(app, deps) {
     }
   }
 
-  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], audioUrl = '', audioFilePath = '', cfg, businessConnectionId = '', metaTag = '' }) {
+  async function sendChannelOutbound({ channel, externalUserId, text, imageUrl = '', imageUrls = [], audioUrl = '', audioFilePath = '', preferVoiceOnly = false, cfg, businessConnectionId = '', metaTag = '' }) {
     const cleanText = String(text || '').trim();
     const cleanAudioUrl = String(audioUrl || '').trim();
     const cleanImgs = [];
@@ -660,7 +660,7 @@ export function registerOmnichannelRoutes(app, deps) {
         const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(targetNode)}/messages?access_token=${encodeURIComponent(token)}`;
         let lastMsgId = '';
         // Send text FIRST for instant perceived delivery (supports Meta official POST_PURCHASE_UPDATE tag after 24h!)
-        if (cleanText) {
+        if (cleanText && !preferVoiceOnly) {
           const metaPayload = {
             recipient: { id: externalUserId },
             messaging_type: metaTag ? 'MESSAGE_TAG' : 'RESPONSE',
@@ -752,6 +752,31 @@ export function registerOmnichannelRoutes(app, deps) {
             audioError = '';
           } catch (uploadErr) {
             audioError = uploadErr?.message || 'Meta audio upload/send error';
+          }
+        }
+        // Send one format for simple conversational turns. If Meta rejects the voice,
+        // fall back to text so the customer still receives a reply.
+        if (!audioOk && preferVoiceOnly && cleanText) {
+          try {
+            const fallbackRes = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                recipient: { id: externalUserId },
+                messaging_type: metaTag ? 'MESSAGE_TAG' : 'RESPONSE',
+                ...(metaTag ? { tag: metaTag } : {}),
+                message: { text: cleanText.slice(0, 1950) },
+              }),
+            });
+            const fallbackJson = await fallbackRes.json().catch(() => ({}));
+            if (fallbackRes.ok && fallbackJson.message_id) {
+              lastMsgId = fallbackJson.message_id;
+              markBotSentMetaMid(fallbackJson.message_id);
+            } else if (!lastMsgId) {
+              return { ok: false, error: fallbackJson?.error?.message || `Meta text fallback HTTP ${fallbackRes.status}`, audioOk, audioError };
+            }
+          } catch (fallbackErr) {
+            if (!lastMsgId) return { ok: false, error: fallbackErr?.message || 'Meta text fallback failed', audioOk, audioError };
           }
         }
         return { ok: true, externalMsgId: lastMsgId, audioOk, audioError };
@@ -1013,7 +1038,11 @@ export function registerOmnichannelRoutes(app, deps) {
     const delOut = Number(settings.deliveryOutside ?? settings.deliveryOutsideDhaka ?? settings.shippingOutside ?? 130);
     const preferEnglish = detectCustomerEnglish(userText, thread);
 
-    const catalogProds = (getCatalog()?.products || []).filter((p) => p && !p.archived && p.status !== 'draft' && !p.soldOut);
+    const catalogProds = (getCatalog()?.products || []).filter((p) => {
+      if (!p || p.archived || p.status === 'draft' || p.soldOut === true) return false;
+      const stock = p.stock ?? p.quantity;
+      return stock === '' || stock == null || !Number.isFinite(Number(stock)) || Number(stock) > 0;
+    });
     const landings = (getLandings ? (getLandings() || []) : []).filter((l) => l && l.status === 'live').slice(0, 25);
     // Unify ALL live Landing Pages (BOTH Custom HTML `mode: 'html'` AND Builder) as first-class products with full extracted HTML knowledge, offers, variants & images!
     const landingAsProducts = extractLiveLandingProducts(landings, catalogProds);
@@ -1353,10 +1382,17 @@ or when adding missing item(s) to an existing unshipped order:
 
     const resolveOrderItemsList = (rawItems, fallbackProdId, fallbackProdName, fallbackQty, isComboIntent = false) => {
       const mergedMap = new Map();
+      const unavailableOrderItems = new Set();
       const addResolved = (prod, qtyVal) => {
         if (!prod) return;
         const q = Math.max(1, Math.min(10, parseInt(qtyVal, 10) || 1));
         const key = String(prod.id);
+        const stock = prod.stock ?? prod.quantity;
+        const alreadyQty = Number(mergedMap.get(key)?.qty || 0);
+        if (prod.soldOut === true || (stock !== '' && stock != null && Number.isFinite(Number(stock)) && (Number(stock) <= 0 || alreadyQty + q > Number(stock)))) {
+          unavailableOrderItems.add(String(prod.name || 'পণ্যটি'));
+          return;
+        }
         const unitPrice = Number(prod.salePrice || prod.price || 0);
         if (mergedMap.has(key)) {
           const ex = mergedMap.get(key);
@@ -1392,11 +1428,9 @@ or when adding missing item(s) to an existing unshipped order:
           if (!mergedMap.has(String(dp.id))) addResolved(dp, 1);
         }
       }
-      if (mergedMap.size === 0) {
-        if (lastDiscussedProd) addResolved(lastDiscussedProd, fallbackQty || 1);
-        else if (rankedProducts[0]) addResolved(rankedProducts[0], fallbackQty || 1);
-      }
-      return Array.from(mergedMap.values());
+      const resolvedItems = Array.from(mergedMap.values());
+      resolvedItems.unavailableItems = Array.from(unavailableOrderItems);
+      return resolvedItems;
     };
 
     const formatItemsReceiptBn = (items) => items.length === 1
@@ -1725,7 +1759,15 @@ or when adding missing item(s) to an existing unshipped order:
           const comboHistoryStr = `${cleanUserTurnText} ${(thread.messages || []).slice(-6).map((m) => m.text || '').join(' ')}`;
           const isComboIntent = /(?:২\s*টা|২টাই|দুইটা|দুটি|দুটো|কম্বো|কম্ভো|একসাথে|both|combo)/i.test(comboHistoryStr);
           const resolvedItems = resolveOrderItemsList(co.items, co.productId, co.productName, co.qty, isComboIntent);
-          if (resolvedItems.length > 0) {
+          if (resolvedItems.unavailableItems?.length) {
+            orderAttemptBlocked = true;
+            replyImageUrls = [];
+            replyImageProdIds = [];
+            const unavailableNames = resolvedItems.unavailableItems.join(', ');
+            replyText = preferEnglish
+              ? `Sorry, ${unavailableNames} is out of stock or there is not enough stock for the requested quantity. Please choose another product or a smaller quantity.`
+              : `দুঃখিত, ${unavailableNames} স্টকে নেই বা চাওয়া পরিমাণে পর্যাপ্ত স্টক নেই। অন্য পণ্য বা কম পরিমাণ বেছে দিন।`;
+          } else if (resolvedItems.length > 0) {
             // Step A: BD 64-District & 500+ Thana Auto-Fix + Completeness Verification
             const geoPreview = normalizeBDAddress(cleanAddr, co.area);
             if (!geoPreview.isAddressComplete) {
@@ -2219,6 +2261,14 @@ or when adding missing item(s) to an existing unshipped order:
           } catch (_) {}
         }
 
+        const voiceOnlyDetails = /(?:৳|টাকা|\bBDT\b|#(?:DOT-)?[A-Z0-9-]{4,}|অর্ডার|order|স্টক|stock|ডেলিভারি|delivery|ঠিকানা|address|পেন্ডিং|pending|tracking|ট্র্যাক)/i.test(replyText);
+        const preferVoiceOnly = Boolean(replyVoiceOut?.ok && absReplyAudioUrl
+          && ['mirror_voice', 'welcome_hook'].includes(String(replyVoiceOut.reason || ''))
+          && replyText.trim().length <= 240
+          && !voiceOnlyDetails
+          && replyImageUrls.length === 0
+          && !aiResult?.createdOrder);
+
         const sendRes = await sendChannelOutbound({
           channel,
           externalUserId: curThread.externalUserId,
@@ -2227,6 +2277,7 @@ or when adding missing item(s) to an existing unshipped order:
           imageUrls: replyImageUrls,
           audioUrl: absReplyAudioUrl,
           audioFilePath: replyVoiceOut?.filePath || '',
+          preferVoiceOnly,
           cfg,
           businessConnectionId: curThread.businessConnectionId || turnBizId || '',
         });

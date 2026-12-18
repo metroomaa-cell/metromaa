@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { getMailboxes, saveMailboxes, getMailItems, saveMailItems } from './store.js';
 
@@ -478,20 +478,38 @@ export function registerMailRoutes(app, {
   };
 
   // ==================== INBOUND WEBHOOK ====================
-  app.post('/api/mail/inbound', async (req, res) => {
+  app.post('/api/mail/inbound', (req, res, next) => {
+    const secret = String(process.env.MAIL_INBOUND_TOKEN || '');
+    const signature = String(req.get('x-mail-inbound-signature') || '');
+    if (secret.length < 32 || !req.rawBody || !signature) {
+      return res.status(503).json({ ok: false, error: 'Authenticated inbound mail is not configured' });
+    }
+    const expected = createHmac('sha256', secret).update(req.rawBody).digest();
+    let received;
+    try { received = Buffer.from(signature, 'hex'); } catch { received = Buffer.alloc(0); }
+    if (received.length !== expected.length || !timingSafeEqual(received, expected)) {
+      return res.status(401).json({ ok: false, error: 'Invalid inbound mail signature' });
+    }
+    next();
+  }, async (req, res) => {
     try {
       const b = req.body || {};
-      let from = b.from || b.sender || '';
-      let fromName = b.fromName || (from.includes('<') ? from.split('<')[0].replace(/"/g, '').trim() : (from.split('@')[0] || 'Unknown'));
-      let fromEmail = b.fromEmail || extractBareEmail(from);
+      const cleanHeader = (value, max = 180) => String(value || '').replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+      const isEmail = (value) => value.length <= 254 && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(value);
+      let from = cleanHeader(b.from || b.sender || '');
+      let fromName = cleanHeader(b.fromName || (from.includes('<') ? from.split('<')[0].replace(/"/g, '').trim() : (from.split('@')[0] || 'Unknown')), 120);
+      let fromEmail = cleanHeader(b.fromEmail || extractBareEmail(from), 254).toLowerCase();
       const { supportEmail } = getBrandInfo(req);
-      let to = b.to || b.recipient || supportEmail;
-      let toName = b.toName || (to.includes('<') ? to.split('<')[0].replace(/"/g, '').trim() : (to.split('@')[0] || 'Support'));
-      let toEmail = b.toEmail || extractBareEmail(to);
-      let subject = b.subject || '(No Subject)';
-      let text = b.text || b.body || '';
-      let html = b.html || (text ? `<pre>${escapeHtml(text)}</pre>` : '');
-      let attachments = Array.isArray(b.attachments) ? b.attachments : [];
+      let to = cleanHeader(b.to || b.recipient || supportEmail);
+      let toName = cleanHeader(b.toName || (to.includes('<') ? to.split('<')[0].replace(/"/g, '').trim() : (to.split('@')[0] || 'Support')), 120);
+      let toEmail = cleanHeader(b.toEmail || extractBareEmail(to), 254).toLowerCase();
+      if (!isEmail(fromEmail) || !isEmail(toEmail)) {
+        return res.status(400).json({ ok: false, error: 'A valid sender and recipient email are required' });
+      }
+      let subject = cleanHeader(b.subject || '(No Subject)', 500);
+      let text = String(b.text || b.body || '').slice(0, 1_000_000);
+      let html = String(b.html || (text ? `<pre>${escapeHtml(text)}</pre>` : '')).slice(0, 1_000_000);
+      let attachments = Array.isArray(b.attachments) ? b.attachments.slice(0, 25) : [];
 
       // Filter out foreign local user bounces (e.g. nextimee@secrate.shop MAILER-DAEMON bounces)
       const lowerTo = String(toEmail || to || '').toLowerCase();
@@ -511,7 +529,8 @@ export function registerMailRoutes(app, {
       }
 
       const allMails = getMailItems();
-      const nowIso = b.date || b.createdAt || new Date().toISOString();
+      const submittedDate = new Date(b.date || b.createdAt || '');
+      const nowIso = Number.isNaN(submittedDate.getTime()) ? new Date().toISOString() : submittedDate.toISOString();
       const newMail = {
         id: 'mail_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
         folder: 'inbox',
@@ -522,7 +541,7 @@ export function registerMailRoutes(app, {
         to: `"${toName}" <${toEmail}>`,
         toName,
         toEmail,
-        cc: b.cc || null,
+        cc: cleanHeader(b.cc || '', 500) || null,
         bcc: null,
         subject,
         snippet: text.trim().slice(0, 140).replace(/\s+/g, ' '),
@@ -536,6 +555,7 @@ export function registerMailRoutes(app, {
         isRead: false,
         isStarred: false,
         attachments,
+        senderAuthenticated: false,
       };
 
       allMails.unshift(newMail);
@@ -544,9 +564,9 @@ export function registerMailRoutes(app, {
       console.log(`[Webmail Inbound API] Received email from ${fromEmail} (Subject: "${subject}")`);
       if (typeof onInboundMail === 'function') {
         setImmediate(() => {
-          try {
-            onInboundMail(newMail);
-          } catch (_) {}
+          Promise.resolve().then(() => onInboundMail(newMail)).catch((err) => {
+            console.warn('[Webmail Inbound API] Post-delivery handler failed:', err?.message || err);
+          });
         });
       }
       res.json({ ok: true, id: newMail.id });

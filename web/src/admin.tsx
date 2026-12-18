@@ -22282,10 +22282,15 @@ function IntegrationsAdmin({ focusCourier = false }: { focusCourier?: boolean })
 // 1. FINANCE & COURIER RECONCILIATION LEDGER
 // ==========================================
 function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' | 'accounts' | 'income' | 'courier' | 'cashflow' | 'assets'; onTabChange: (tab: 'dashboard' | 'accounts' | 'income' | 'courier' | 'cashflow' | 'assets') => void }) {
+  const financeNavRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<any>(null);
   const [workspace, setWorkspace] = useState<{ accounts: any[]; transactions: any[]; assets: any[]; expenses: any[] }>({ accounts: [], transactions: [], assets: [], expenses: [] });
   const financeTab = selectedTab;
   const setFinanceTab = onTabChange;
+  useEffect(() => {
+    const activeTab = financeNavRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    activeTab?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  }, [financeTab]);
   const [loading, setLoading] = useState(true);
   const [courierFilter, setCourierFilter] = useState('all');
   const [payoutFilter, setPayoutFilter] = useState('all');
@@ -22495,7 +22500,7 @@ function FinanceAdmin({ selectedTab, onTabChange }: { selectedTab: 'dashboard' |
   ] as const;
 
   const financeNav = (
-    <div className="fin-nav" role="tablist" aria-label="Finance sections">
+    <div ref={financeNavRef} className="fin-nav" role="tablist" aria-label="Finance sections">
       {financeTabs.map((tab) => (
         <button key={tab.id} type="button" role="tab" aria-selected={financeTab === tab.id} className={financeTab === tab.id ? 'active' : ''} onClick={() => setFinanceTab(tab.id)}>
           <span>{tab.icon}</span>{tab.label}
@@ -36535,7 +36540,8 @@ function CustomersAdmin() {
       </div>
 
       <div className="sa-card">
-        <table className="sa-table">
+        <div className="sa-table-scroll customer-crm-table-scroll" role="region" aria-label="Customer table" tabIndex={0}>
+        <table className="sa-table customer-crm-table">
           <thead>
             <tr>
               <th>{adminTranslate("Customer")}</th>
@@ -36583,6 +36589,7 @@ function CustomersAdmin() {
             ))}
           </tbody>
         </table>
+        </div>
         {loading && <div className="sa-empty">Loading customers…</div>}
         {!loading && filtered.length === 0 && <div className="sa-empty">No customers found.</div>}
       </div>
@@ -37741,8 +37748,8 @@ function CourierIntelligenceAdmin() {
         </div>
 
         {/* Database Table */}
-        <div style={{ overflowX: 'auto' }}>
-          <table className="sa-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <div className="sa-table-scroll courier-db-table-scroll" role="region" aria-label="Courier customer intelligence table" tabIndex={0} style={{ overflowX: 'auto' }}>
+          <table className="sa-table courier-db-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'rgba(255, 255, 255, 0.02)', borderBottom: '1px solid rgba(255, 255, 255, 0.08)' }}>
                 <th style={{ textAlign: 'left', padding: '12px 14px', fontSize: 12, color: '#94a3b8' }}>{adminTranslate("Customer & Phone")}</th>

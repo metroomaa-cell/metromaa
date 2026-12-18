@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import './EmailsAdmin.css';
+import { escapeEmailHtml, sanitizeEmailHtml } from './emailSecurity';
 
 const ADMIN_TOKEN_KEY = 'dot_admin';
 
@@ -445,6 +446,7 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
 
   // Selection & Reader state
   const [selectedEmail, setSelectedEmail] = useState<EmailItem | null>(null);
+  const safeSelectedEmailHtml = useMemo(() => sanitizeEmailHtml(selectedEmail?.bodyHtml), [selectedEmail?.bodyHtml]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [paperMode, setPaperMode] = useState<'light' | 'dark'>('light');
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -1121,7 +1123,13 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
     if (!selectedEmail) return;
     const w = window.open('', '_blank', 'width=820,height=740');
     if (!w) return;
-    w.document.write(`<!doctype html><html><head><title>${selectedEmail.subject}</title><style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:32px;color:#111827;line-height:1.65;}h2{margin:0 0 8px;}.meta{color:#475569;font-size:13px;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:20px;}</style></head><body><h2>${selectedEmail.subject}</h2><div class="meta"><b>From:</b> ${selectedEmail.from}<br/><b>To:</b> ${selectedEmail.to}<br/><b>Date:</b> ${new Date(selectedEmail.createdAt).toLocaleString()}</div><div>${selectedEmail.bodyHtml || `<pre style="white-space:pre-wrap;font-family:inherit;">${selectedEmail.bodyText || ''}</pre>`}</div></body></html>`);
+    w.opener = null;
+    const safeSubject = escapeEmailHtml(selectedEmail.subject);
+    const safeFrom = escapeEmailHtml(selectedEmail.from);
+    const safeTo = escapeEmailHtml(selectedEmail.to);
+    const safeDate = escapeEmailHtml(new Date(selectedEmail.createdAt).toLocaleString());
+    const safeBody = safeSelectedEmailHtml || `<pre style="white-space:pre-wrap;font-family:inherit;">${escapeEmailHtml(selectedEmail.bodyText || '')}</pre>`;
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${safeSubject}</title><style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:32px;color:#111827;line-height:1.65;}h2{margin:0 0 8px;}.meta{color:#475569;font-size:13px;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:20px;}img{max-width:100%;height:auto}</style></head><body><h2>${safeSubject}</h2><div class="meta"><b>From:</b> ${safeFrom}<br/><b>To:</b> ${safeTo}<br/><b>Date:</b> ${safeDate}</div><div>${safeBody}</div></body></html>`);
     w.document.close();
     w.focus();
     setTimeout(() => w.print(), 250);
@@ -1858,8 +1866,8 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
 
                 {/* REALISTIC EMAIL PAPER CANVAS (100% READABLE!) */}
                 <div className={`wm-paper ${paperMode}`}>
-                  {selectedEmail.bodyHtml ? (
-                    <div dangerouslySetInnerHTML={{ __html: selectedEmail.bodyHtml }} />
+                  {safeSelectedEmailHtml ? (
+                    <div dangerouslySetInnerHTML={{ __html: safeSelectedEmailHtml }} />
                   ) : (
                     <pre>{selectedEmail.bodyText || '(Empty message body)'}</pre>
                   )}

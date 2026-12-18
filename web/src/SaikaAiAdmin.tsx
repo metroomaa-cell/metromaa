@@ -542,11 +542,13 @@ export function SaikaAiAdmin({
   };
 
   const handleSendDirective = async (customMsg = '') => {
+    const directive = customMsg.trim();
+    if (!directive || !window.confirm(`এই নির্দেশনাটি স্টাফদের ড্যাশবোর্ডে পাঠাব?\n\n“${directive}”`)) return;
     setSendingDirective(true);
     try {
       const res = await saikaFetch('/admin/ai-copilot/direct-staff', {
         method: 'POST',
-        body: JSON.stringify({ message: customMsg }),
+        body: JSON.stringify({ message: directive }),
       });
       if (res?.ok) {
         setDirectiveInput('');
@@ -561,6 +563,7 @@ export function SaikaAiAdmin({
   };
 
   const handleQuickRestock = async (productId: string, newStock: number, name: string) => {
+    if (!Number.isInteger(newStock) || newStock < 0 || !window.confirm(`“${name}”-এর stock ${newStock} করতে যাচ্ছি। নিশ্চিত?`)) return;
     const res = await saikaFetch('/admin/ai-copilot/update-stock', {
       method: 'POST',
       body: JSON.stringify({ productId, stock: newStock }),

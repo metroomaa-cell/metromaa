@@ -740,11 +740,13 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
 
   const rawText = extractMessageText(m);
   // Opt-out always takes precedence over staff takeover or any automation pause.
-  const cleanReplyText = (rawText || '').trim().toLowerCase();
-  if (['stop', 'unsubscribe', 'থামুন', 'বন্ধ', 'মেসেজ দিয়েন না', 'আর মেসেজ দিয়েন না', 'বন্ধ করুন'].includes(cleanReplyText)) {
+  const cleanReplyText = (rawText || '').normalize('NFKC').trim().toLowerCase()
+    .replace(/[.!?。،,;:]+$/g, '').replace(/\s+/g, ' ');
+  const isOptOutRequest = /^(?:stop|unsubscribe|থামুন|বন্ধ|বন্ধ করুন|মেসেজ দিয়েন না|আর মেসেজ দিয়েন না|মেসেজ দেবেন না|আর মেসেজ দেবেন না)$/i.test(cleanReplyText);
+  if (isOptOutRequest) {
     markPhoneOptedOut(phone || remoteJid.split('@')[0]);
     const brandName = getSettings()?.storeName || resolveStoreBrand().name || 'Store';
-    await simulateHumanTypingAndSend(remoteJid, `আপনার অনুরোধ অনুযায়ী ${brandName} থেকে স্বয়ংক্রিয় আপডেট পাঠানো বন্ধ করা হয়েছে। যেকোনো প্রয়োজনে আমাদের জানাতে পারেন। ধন্যবাদ! 🌸`);
+    await simulateHumanTypingAndSend(remoteJid, `আপনার অনুরোধ অনুযায়ী ${brandName} থেকে স্বয়ংক্রিয় আপডেট পাঠানো বন্ধ করা হয়েছে। যেকোনো প্রয়োজনে আমাদের জানাতে পারেন। ধন্যবাদ! 🌸`, phone, null, 'opt_out');
     return;
   }
 
@@ -1104,46 +1106,68 @@ async function simulateHumanTypingAndSend(targetJid, text, fallbackDigits = null
         console.warn('[WhatsApp Product Image] Could not attach product image:', imageError?.message || imageError);
       }
     }
-    const sentWaMsg = await safeSendMessage(targetJid, content);
-
-    // 4b. Saika AI Auto Brain Voice Note (native WhatsApp PTT using Saika Calling's exact voice!)
-    if (_waVoiceHook && text && !['opt_out', 'night_confirmation_ambiguous'].includes(String(eventType || ''))) {
+    // Generate voice first only for conversational voice mirroring / first welcome.
+    // Transactional replies keep readable text so order details remain easy to verify.
+    let voiceOut = null;
+    let voiceOnly = false;
+    const isOrderEvent = /order|created|night_auto_reply/i.test(String(eventType || '')) && Boolean(orderId);
+    const hasVerifiableDetails = /(?:৳|টাকা|\bBDT\b|#(?:DOT-)?[A-Z0-9-]{4,}|অর্ডার|order|স্টক|stock|ডেলিভারি|delivery|ঠিকানা|address|পেন্ডিং|pending|tracking|ট্র্যাক)/i.test(String(text || ''));
+    const shortConversationalReply = String(text || '').trim().length <= 240 && !hasVerifiableDetails;
+    if (_waVoiceHook && text && shortConversationalReply && !isOrderEvent && !content.image && !['opt_out', 'night_confirmation_ambiguous'].includes(String(eventType || ''))) {
       try {
         const meta = recentInboundWaMeta.get(targetJid) || {};
         const prevMsgs = getWaMessages(fallbackDigits || targetJid.split('@')[0], targetJid) || [];
         const priorBotCount = prevMsgs.filter((x) => x && x.direction === 'out').length;
-        const isOrderEvent = /order_confirm|auto_order|created|night_auto_reply/i.test(String(eventType || '')) && Boolean(orderId);
-        const voiceOut = await _waVoiceHook({
+        voiceOut = await _waVoiceHook({
           channel: 'whatsapp',
           format: 'ogg',
           userText: (Date.now() - (meta.at || 0) < 120000) ? meta.userText : '',
           aiText: text,
           isFirstMessage: priorBotCount === 0,
           customerSentVoice: (Date.now() - (meta.at || 0) < 120000) ? Boolean(meta.isAudio) : false,
-          orderCreated: isOrderEvent,
+          orderCreated: false,
         });
-        if (voiceOut && voiceOut.ok && voiceOut.filePath && existsSync(voiceOut.filePath)) {
-          try { await sock.sendPresenceUpdate('recording', targetJid); } catch (_) {}
-          await new Promise((r) => setTimeout(r, 700));
-          const sentVoiceMsg = await safeSendMessage(targetJid, {
-            audio: readFileSync(voiceOut.filePath),
-            mimetype: 'audio/ogg; codecs=opus',
-            ptt: true,
-          });
+        voiceOnly = Boolean(voiceOut?.ok && voiceOut.filePath && existsSync(voiceOut.filePath)
+          && ['mirror_voice', 'welcome_hook'].includes(String(voiceOut.reason || '')));
+      } catch (vErr) {
+        voiceOut = null;
+        console.warn('[Saika WA Voice] Non-blocking synthesis error; using text reply:', vErr?.message || vErr);
+      }
+    }
+
+    // For voice-note customers and a first welcome, send one conversational format,
+    // not duplicate text plus identical audio. If PTT fails, fall back to the text.
+    let sentWaMsg = null;
+    if (!voiceOnly) sentWaMsg = await safeSendMessage(targetJid, content);
+    if (voiceOnly) {
+      try {
+        try { await sock.sendPresenceUpdate('recording', targetJid); } catch (_) {}
+        await new Promise((r) => setTimeout(r, 700));
+        const sentVoiceMsg = await safeSendMessage(targetJid, {
+          audio: readFileSync(voiceOut.filePath),
+          mimetype: 'audio/ogg; codecs=opus',
+          ptt: true,
+        });
+        if (sentVoiceMsg) {
           appendWaMessage({
             phone: fallbackDigits || targetJid.split('@')[0],
             remoteJid: targetJid,
             direction: 'out',
-            text: `🎤 Saika Voice (${voiceOut.reason || 'smart'})`,
+            text: `🎤 Saika Voice (${voiceOut.reason})`,
             mediaType: 'audio',
             mediaUrl: voiceOut.url || '',
             byStaff: 'saika_voice',
-            waMessageId: sentVoiceMsg?.key?.id || '',
+            waMessageId: sentVoiceMsg.key?.id || '',
             deliveryStatus: 'sent',
           });
+        } else {
+          voiceOnly = false;
+          sentWaMsg = await safeSendMessage(targetJid, content);
         }
       } catch (vErr) {
-        console.warn('[Saika WA Voice] Non-blocking voice error:', vErr?.message || vErr);
+        console.warn('[Saika WA Voice] PTT send failed; using text reply:', vErr?.message || vErr);
+        voiceOnly = false;
+        sentWaMsg = await safeSendMessage(targetJid, content);
       }
     }
 
@@ -1153,16 +1177,18 @@ async function simulateHumanTypingAndSend(targetJid, text, fallbackDigits = null
     } catch (_) {}
 
     lastMessageSentTimestamp = Date.now();
-    appendWaMessage({
-      phone: fallbackDigits || targetJid.split('@')[0],
-      remoteJid: targetJid,
-      direction: 'out',
-      text,
-      mediaType: content.image ? 'image' : 'text',
-      byStaff: eventType || 'ai_bot',
-      waMessageId: sentWaMsg?.key?.id || '',
-      deliveryStatus: 'sent',
-    });
+    if (!voiceOnly) {
+      appendWaMessage({
+        phone: fallbackDigits || targetJid.split('@')[0],
+        remoteJid: targetJid,
+        direction: 'out',
+        text,
+        mediaType: content.image ? 'image' : 'text',
+        byStaff: eventType || 'ai_bot',
+        waMessageId: sentWaMsg?.key?.id || '',
+        deliveryStatus: 'sent',
+      });
+    }
     return true;
   } catch (err) {
     recentAutomatedReplies.delete(dedupeKey);

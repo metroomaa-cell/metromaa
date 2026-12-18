@@ -4,6 +4,7 @@
  * Reads raw RFC 822 email from stdin and injects into mail_items.json (Inbox)
  */
 import { simpleParser } from 'mailparser';
+import { createHmac } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -55,7 +56,7 @@ async function main() {
     }
 
     const text = parsed.text || (parsed.html ? parsed.html.replace(/<[^>]+>/g, ' ') : '') || '';
-    const html = parsed.html || parsed.textAsHtml || `<pre>${text}</pre>`;
+    const html = parsed.html || parsed.textAsHtml || `<pre>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>`;
     const subject = parsed.subject || '(No Subject)';
     const date = parsed.date ? parsed.date.toISOString() : new Date().toISOString();
 
@@ -84,16 +85,21 @@ async function main() {
       date,
       isRead: false,
       isStarred: false,
+      senderAuthenticated: false,
       attachments
     };
 
     // Primary: Deliver via internal server API (avoids permission issues with shakil user)
     const PORT = process.env.PORT || 3001;
+    const inboundToken = String(process.env.MAIL_INBOUND_TOKEN || '');
     try {
+      if (inboundToken.length < 32) throw new Error('MAIL_INBOUND_TOKEN is not configured for the inbound pipe');
+      const payload = JSON.stringify(newMail);
+      const signature = createHmac('sha256', inboundToken).update(payload).digest('hex');
       const res = await fetch(`http://127.0.0.1:${PORT}/api/mail/inbound`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newMail)
+        headers: { 'Content-Type': 'application/json', 'X-Mail-Inbound-Signature': signature },
+        body: payload
       });
       if (res.ok) {
         console.log(`[Inbound Mail] Delivered via internal API "${subject}" from ${fromEmail} (Status ${res.status})`);

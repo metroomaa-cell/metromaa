@@ -13,7 +13,7 @@ function normalizeVoiceName(v) {
 const DEFAULT_VOICE_CONFIG = {
   autoVoiceMode: 'smart', // 'smart' (Auto Brain) | 'always' | 'mirror' | 'off'
   voiceName: '', // '' = always sync live with Saika Calling's exact voice (default Leda)
-  style: 'warm, polite, friendly, and natural',
+  style: 'Warm conversational Bangladeshi Bengali; natural rhythm, brief pauses, clear pronunciation, steady friendly tone. Avoid over-enunciation and ad-like delivery.',
   autoPlayOnWeb: true,
   enableWebChat: true,
   enableWhatsApp: true,
@@ -51,6 +51,7 @@ export function loadVoiceConfig(dataDir, getSaikaCallingVoice) {
       const parsed = JSON.parse(readFileSync(fp, 'utf8'));
       if (parsed && typeof parsed === 'object') {
         cfg = { ...cfg, ...parsed };
+        if (cfg.style === 'warm, polite, friendly, and natural') cfg.style = DEFAULT_VOICE_CONFIG.style;
       }
     }
   } catch (_) {}
@@ -160,14 +161,14 @@ export function shouldSendAutoVoice({
 
   if (mode === 'mirror') {
     return customerSentVoice
-      ? { send: true, reason: 'mirror_voice', style: 'warm, friendly, and conversational' }
+      ? { send: true, reason: 'mirror_voice', style: 'Warm conversational Bangladeshi Bengali; natural rhythm, brief pauses, clear pronunciation, steady friendly tone.' }
       : { send: false, reason: 'mirror_skip_text', style: cfg.style };
   }
 
   // ---- SMART (Auto Brain Engine) ----
   // 1. Customer sent a voice note -> instant natural mirror!
   if (customerSentVoice) {
-    return { send: true, reason: 'mirror_voice', style: 'warm, friendly, and conversational' };
+    return { send: true, reason: 'mirror_voice', style: 'Warm conversational Bangladeshi Bengali; natural rhythm, brief pauses, clear pronunciation, steady friendly tone.' };
   }
 
   // Keep short text replies voice-enabled only when mirroring an incoming voice note.
@@ -350,7 +351,7 @@ export async function synthesizeSaikaVoice({
   apiKey,
   apiKeys = [],
   voice = 'Leda',
-  style = 'warm, polite, friendly, and natural',
+  style = 'Warm conversational Bangladeshi Bengali; natural rhythm, brief pauses, clear pronunciation, steady friendly tone. Avoid over-enunciation and ad-like delivery.',
   format = 'mp3', // 'mp3' (Web Chat / Messenger / IG) | 'ogg' (WhatsApp PTT)
   uploadsDir,
   maxChars = 380,

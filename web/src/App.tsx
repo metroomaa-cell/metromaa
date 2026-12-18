@@ -3045,7 +3045,14 @@ function SmartWhatsAppChat() {
                           </div>
                         </div>
                       )}
-                      <div>{m.text}</div>
+                      {m.audioUrl && (m.role === 'ai' || m.role === 'agent') ? (
+                        <details style={{ marginTop: 4 }}>
+                          <summary style={{ cursor: 'pointer', fontSize: 11, opacity: 0.8 }}>
+                            {isBn ? 'লিখিত উত্তর দেখুন' : 'Show written reply'}
+                          </summary>
+                          <div style={{ marginTop: 4 }}>{m.text}</div>
+                        </details>
+                      ) : <div>{m.text}</div>}
                     </div>
 
                     {/* Rich Clickable Product Cards returned by Saika AI */}

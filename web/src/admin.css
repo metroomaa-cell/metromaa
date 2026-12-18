@@ -9434,3 +9434,66 @@ body,
   box-shadow: none !important;
   cursor: pointer !important;
 }
+
+/* Content-width safeguards for the owner admin workspace. The permanent sidebar
+   leaves much less room than the browser viewport on laptop-sized screens. */
+.sa-table-scroll,
+.sa-report-table-scroll,
+.fin-table-scroll,
+.call-center-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.sa-report-table-scroll .sa-table { min-width: 720px; }
+.customer-crm-table { min-width: 760px; }
+.courier-db-table { min-width: 1040px; }
+.sa-main :is(.sa-table, .fin-table) th { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
+.sa-main :is(.sa-table, .fin-table) td { word-break: normal; overflow-wrap: anywhere; }
+.fin-nav { scroll-padding-inline: 8px; scroll-behavior: smooth; }
+.fin-nav button { white-space: nowrap; }
+
+@media (max-width: 1100px) {
+  /* Keep every table readable and reachable instead of squeezing headers into
+     one-letter columns. */
+  .sa-main .sa-card:has(> table) { overflow-x: auto; }
+  .sa-main .sa-card:has(> table) > table { min-width: 720px; }
+  .sa-main .sa-table-scroll > .sa-table { min-width: 720px; }
+  .sa-main .sa-table-scroll.customer-crm-table-scroll > .sa-table { min-width: 760px; }
+  .sa-main .sa-table-scroll.courier-db-table-scroll > .sa-table { min-width: 1040px; }
+  .sa-main .call-center-table { min-width: 1420px; }
+  .sa-main .fin-table { min-width: 760px; }
+  .sa-main .sa-report-table-scroll { overflow-x: auto; }
+
+  /* The order grid becomes the same readable card layout used on phones when
+     the admin rail leaves a narrow content column on laptop screens. */
+  .sa-main .ogwrap {
+    overflow: visible !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .sa-main .ogrid-head { display: none !important; }
+  .sa-main .ogrid-row {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    grid-template-areas: "order total" "cust cust" "items items" "status status" "score acts" !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    row-gap: 10px !important;
+    column-gap: 10px !important;
+    margin-bottom: 12px;
+    padding: 14px !important;
+    border: 1px solid rgba(255, 255, 255, .08) !important;
+    border-radius: 14px;
+  }
+  .sa-main .og-cell-check { display: none !important; }
+  .sa-main .og-cell-order { grid-area: order; }
+  .sa-main .og-cell-total { grid-area: total; text-align: right !important; }
+  .sa-main .og-cell-cust { grid-area: cust; }
+  .sa-main .og-cell-items { grid-area: items; }
+  .sa-main .og-cell-status { grid-area: status; justify-content: flex-start !important; }
+  .sa-main .og-cell-score { grid-area: score; }
+  .sa-main .og-cell-acts { grid-area: acts; justify-content: flex-end !important; }
+}

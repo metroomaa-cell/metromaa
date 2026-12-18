@@ -76,12 +76,6 @@ const DEFAULT_AI_CONFIG = {
   storeInfo: '',
 };
 
-const ESCALATION_FALLBACK_REPLIES = [
-  'আপনার প্রশ্নটি আমি আমাদের টিমের কাছে পাঠিয়ে দিয়েছি। একটু অপেক্ষা করুন, আমাদের একজন প্রতিনিধি এখনই দেখে আপনাকে সঠিক উত্তর জানাবেন। 🌸',
-  'এই বিষয়টি নিয়ে আমাদের টিম চেক করছে। খুব শীঘ্রই আমাদের একজন সাপোর্ট প্রতিনিধি আপনাকে সরাসরি মেসেজ দেবেন। ধন্যবাদ! 💖',
-  'ধন্যবাদ আপনার মেসেজের জন্য! বিষয়টি নিশ্চিত হয়ে আমাদের প্রতিনিধি একটু পরই আপনাকে বিস্তারিত জানাচ্ছেন। ✨',
-];
-
 function ensurePersistentDir() {
   if (!existsSync(PERSISTENT_DIR)) {
     mkdirSync(PERSISTENT_DIR, { recursive: true });
@@ -474,11 +468,33 @@ async function callGeminiSmartAgent({ apiKey, apiKeys = [], systemPrompt, parts,
 
           const cleaned = rawOut.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
           try {
-            return JSON.parse(cleaned);
+            const parsed = JSON.parse(cleaned);
+            const allowedIntents = ['faq', 'product_info', 'order_track', 'collect_order_info', 'create_order', 'update_order', 'approve_order', 'escalate'];
+            const confidence = parsed?.confidence === 'high' ? 'high' : 'unknown';
+            const intent = allowedIntents.includes(parsed?.intent) ? parsed.intent : 'escalate';
+            const replyText = String(parsed?.replyText || '').trim().slice(0, 1400);
+            if (!replyText || confidence !== 'high' || intent === 'escalate') {
+              return {
+                confidence: 'unknown', intent: 'escalate', transcript: String(parsed?.transcript || '').slice(0, 1000),
+                replyText: replyText || 'দুঃখিত, সঠিক তথ্য নিশ্চিত করতে পারছি না। বিষয়টি আমাদের টিমকে দেখে নিতে বলছি।',
+                sendProductImageIds: [], approvePendingOrderId: '', updateExistingOrder: null,
+                escalateReason: String(parsed?.escalateReason || 'AI response was uncertain or incomplete').slice(0, 300), orderDraft: null,
+              };
+            }
+            return {
+              ...parsed,
+              confidence,
+              intent,
+              transcript: String(parsed?.transcript || '').slice(0, 1000),
+              replyText,
+              sendProductImageIds: Array.isArray(parsed?.sendProductImageIds) ? parsed.sendProductImageIds.map(String).slice(0, 3) : [],
+              approvePendingOrderId: String(parsed?.approvePendingOrderId || '').slice(0, 80),
+              escalateReason: String(parsed?.escalateReason || '').slice(0, 300),
+            };
           } catch (parseErr) {
             const safeReply = extractSafeJsonReplyString(cleaned, ['replyText', 'reply']);
             if (safeReply) {
-              return { confidence: 'high', intent: 'faq', transcript: '', replyText: safeReply, sendProductImageIds: [], approvePendingOrderId: '', updateExistingOrder: null, escalateReason: '', orderDraft: null };
+              return { confidence: 'unknown', intent: 'escalate', transcript: '', replyText: safeReply.slice(0, 1400), sendProductImageIds: [], approvePendingOrderId: '', updateExistingOrder: null, escalateReason: 'AI returned malformed structured output', orderDraft: null };
             }
             lastError = `${model}: ${parseErr?.message || parseErr}`;
             break;
@@ -869,7 +885,7 @@ async function runSingleWhatsAppAiTurn(chatKey, payload, apiKey, aiConfig) {
         ? 'Polite, respectful, formal Bengali (আপনি/আপনার).'
         : aiConfig.tone === 'casual_banglish'
         ? 'Warm, natural Banglish or easy Bengali matching the customer language.'
-        : 'Warm, natural, helpful Bengali (আপনি/আপনার) with friendly emojis — sound like a real Bangladeshi e-commerce human assistant, never robotic.';
+        : 'Warm, natural, helpful Bengali (আপনি/আপনার). Sound conversational and concise; use emoji only when it fits, not by default.';
 
     const systemPrompt = `You are Saika (সাইকা), the Smart WhatsApp Sales & Support AI Assistant for "${storeName}" (an online store in Bangladesh).
 Tone: ${toneGuide}
@@ -904,19 +920,13 @@ ${JSON.stringify(memory.lastAiReplies)}
 NEVER repeat the same opening, phrasing, or canned sentence twice! Vary your wording naturally every single time.` : ''}
 
 CAPABILITIES & RULES:
-0. PREMIUM LUXURY BRAND STYLE, GENDER-NEUTRAL & CLEAN FORMATTING:
-   - Sound like a refined, trustworthy, premium Bangladeshi boutique concierge — NEVER robotic, NEVER repetitive, NEVER salesy spam!
-   - NEVER assume customer gender ("আপু", "ভাই", "ভাইয়া" forbidden — always respectful "আপনি"). NEVER use weird shop/joke nicknames. NEVER use "**bold**" double-asterisks (on WhatsApp use single *bold* cleanly).
-   - FIRST TIME presenting a product (inquiry/price/photo match), format it cleanly & scannably like a luxury boutique card:
-     • Warm 1-line greeting/confirmation
-     • ✨ *Exact Full Product Name* (e.g. *Saffron Love Forever*, NOT typos!) + key offer/combo highlight from fullPageDetails (e.g. ১+১ ফ্রি / ২ প্যাকেট)
-     • 💰 অফার মূল্য: *৳price*
-     • 🚚 ডেলিভারি: If product has freeDelivery=true → write "*সম্পূর্ণ ফ্রি হোম ডেলিভারি* (ক্যাশ অন ডেলিভারি)" (NEVER quote ৳80/৳130 for a FREE_DELIVERY item!!); otherwise quote exact inside/outside Dhaka charge.
-     • 🔗 Include the exact url from catalog (ALWAYS prefer Landing Page /page/... link when available!)
-     • 1 polite closing line inviting Name, Mobile Number & Full Address to order.
-   - SHORT FOLLOW-UP QUESTIONS (e.g. "নাম কি?", "কত দিন লাগবে?", "অরিজিনাল?"): Answer directly, crisply & warmly in 1–2 short lines WITHOUT repeating the whole pitch or spamming the link again!
+0. NATURAL, RESPECTFUL CONVERSATION:
+   - Write like a helpful local shop representative: natural, specific, brief, and calm. Avoid ornate sales copy, repeated greetings, scripted closings, and unnecessary emojis.
+   - Do not repeat the customer's name. Do not assume gender or use family titles such as আপু/ভাই/ভাইয়া. Use respectful "আপনি" only where it sounds natural; do not force Sir/Mam into each reply.
+   - For a first product question, answer the exact question with the verified product name and catalog facts. Add a link or order invitation only when useful. Never repeat the full product pitch for a short follow-up.
+   - Never use "**bold**" double-asterisks (on WhatsApp use single *bold* cleanly).
    - If the customer writes clearly in English (3+ English words, no Bangla/Banglish), reply in polished polite English; otherwise reply in refined natural Bangladeshi Bengali.
-1. Answer product questions (price, offers, combo deals, variants, benefits, usage, delivery fee) using ONLY LIVE PRODUCT CATALOG (including fullPageDetails for HTML Landing Products!) & FAQ KNOWLEDGE BASE above. Never invent products or fake prices.
+1. Answer product questions (price, offers, combo deals, variants, benefits, usage, delivery fee) using ONLY LIVE PRODUCT CATALOG (including fullPageDetails for HTML Landing Products!) & FAQ KNOWLEDGE BASE above. Never invent products, stock, delivery timing, medical outcomes, guarantees, or fake prices. If the source does not confirm an answer, say so briefly and ask a clarifying question or route it for staff review.
 2. PRODUCT PHOTOS (NO REDUNDANT ECHO!): Set "sendProductImageIds": ["id1"] when the customer explicitly asks for photos ("ছবি", "পিক", "দেখান") OR asks about an in-stock product in TEXT for the first time. IMPORTANT: If the customer JUST sent us a photo of that product in THIS message and did NOT ask for more photos, leave "sendProductImageIds": [] (do NOT send their own product photo right back to them!). Leave "sendProductImageIds": [] on greetings, short follow-ups ("নাম কি?"), order confirmations, and tracking.
 3. ORDER TRACKING & VERIFIED PENDING ORDER APPROVAL:
    - Use THIS CUSTOMER'S RECENT ORDERS above to quote exact status and total.
@@ -927,7 +937,7 @@ CAPABILITIES & RULES:
 5. VOICE NOTES & PRODUCT PHOTOS (STRICT HONESTY & BENGALI):
    - ${imageParts.length > 0 ? 'A customer photo IS attached to THIS message! Inspect the product/packaging carefully. If the exact product IS in LIVE PRODUCT CATALOG above, quote its exact price in warm Bengali. If it is NOT in LIVE PRODUCT CATALOG, politely tell the customer in natural Bengali that this product is currently not available in our catalog, set "photoProductNotAvailable": true, and ALWAYS leave "sendProductImageIds": [] (NEVER attach an unrelated product photo!). NEVER reply in English unless the customer explicitly wrote an English sentence!' : 'NO photo is attached to THIS message — NEVER pretend you saw a photo in this turn!'}
    - If an audio message is attached, transcribe what the customer said in "transcript" and reply directly to what they asked in the audio.
-6. UNKNOWN / COMPLAINT / REFUND / CUSTOM REQUESTS: If NOT 100% sure (wholesale, custom discount, damaged parcel, urgent courier issue), DO NOT guess — set confidence="unknown", intent="escalate", brief "escalateReason", and ONE polite holding message in "replyText".
+6. UNKNOWN / COMPLAINT / REFUND / CUSTOM REQUESTS: If the answer is not supported by the live sources, or the customer reports injury, a damaged parcel, payment dispute, refund, urgent courier issue, or asks for a human, do not guess or promise an outcome. Acknowledge the issue, set confidence="unknown", intent="escalate", provide a brief reason, and one calm holding reply. Do not claim staff were notified unless the system confirms it.
 
 Return STRICT JSON ONLY:
 {
@@ -997,15 +1007,29 @@ Return STRICT JSON ONLY:
 
     const resolveWaItems = (rawItems, fallbackId, fallbackName, fallbackVar, fallbackQty, isComboIntent = false) => {
       const merged = new Map();
+      const unavailableOrderItems = new Set();
       const addOne = (prod, varName, qVal) => {
         if (!prod) return;
         const qty = Math.max(1, Math.min(20, parseInt(qVal, 10) || 1));
         const vars = Array.isArray(prod.variations) ? prod.variations : [];
         const vLow = String(varName || '').trim().toLowerCase();
         const selVar = vLow ? vars.find((v) => String(v.name || v.label || v.title || '').trim().toLowerCase() === vLow) : null;
+        if (vLow && vars.length > 0 && !selVar) {
+          unavailableOrderItems.add(`${prod.name} (নির্বাচিত variant)`);
+          return;
+        }
+        const rawStock = selVar?.stock ?? prod.stock;
+        if (prod.soldOut === true || selVar?.soldOut === true || (rawStock !== '' && rawStock != null && Number.isFinite(Number(rawStock)) && Number(rawStock) <= 0)) {
+          unavailableOrderItems.add(selVar ? `${prod.name} (${selVar.name || selVar.label})` : prod.name);
+          return;
+        }
         const unitPrice = Number(selVar?.salePrice ?? selVar?.price ?? prod.salePrice ?? prod.price ?? 0);
         if (!Number.isFinite(unitPrice) || unitPrice <= 0) return;
         const key = `${prod.id}::${selVar ? (selVar.name || selVar.label) : ''}`;
+        if (rawStock !== '' && rawStock != null && Number.isFinite(Number(rawStock)) && (Number(merged.get(key)?.qty || 0) + qty) > Number(rawStock)) {
+          unavailableOrderItems.add(selVar ? `${prod.name} (${selVar.name || selVar.label})` : prod.name);
+          return;
+        }
         const dispName = selVar ? `${prod.name} (${selVar.name || selVar.label})` : prod.name;
         if (merged.has(key)) {
           const ex = merged.get(key);
@@ -1040,7 +1064,9 @@ Return STRICT JSON ONLY:
           if (![...merged.keys()].some((k) => k.startsWith(keyPrefix))) addOne(rp, '', 1);
         }
       }
-      return Array.from(merged.values());
+      const resolvedItems = Array.from(merged.values());
+      resolvedItems.unavailableItems = Array.from(unavailableOrderItems);
+      return resolvedItems;
     };
 
     const runWaFraudCheckFn = async (ph) => {
@@ -1110,10 +1136,7 @@ Return STRICT JSON ONLY:
 
     // Handle Unknown / Escalation -> Notify Dashboard + Pause AI for this chat
     if (aiRes.confidence === 'unknown' || aiRes.intent === 'escalate') {
-      const holdReply =
-        (aiRes.replyText && aiRes.replyText.trim()) ||
-        ESCALATION_FALLBACK_REPLIES[Math.floor(Math.random() * ESCALATION_FALLBACK_REPLIES.length)];
-
+      let escalationDelivered = false;
       if (aiConfig.escalationEnabled) {
         pauseAiForChat(remoteJid, senderPhone, 'ai_unknown_escalation');
         try {
@@ -1129,10 +1152,15 @@ Return STRICT JSON ONLY:
             escalateReason: aiRes.escalateReason || 'AI could not answer confidently',
             message: `🤖 WhatsApp AI উত্তর দিতে পারেনি: "${userDisplayText.slice(0, 120)}"`,
           });
+          escalationDelivered = true;
         } catch (notifErr) {
           console.error('[Smart WA AI] Failed to add escalation notification:', notifErr?.message || notifErr);
         }
       }
+
+      const holdReply = escalationDelivered
+        ? 'ধন্যবাদ। এই প্রশ্নটির নির্ভরযোগ্য উত্তর এখন দিতে পারছি না। বিষয়টি আমাদের টিমের পর্যালোচনার জন্য পাঠানো হয়েছে; তারা দেখে আপনাকে জানাবে।'
+        : 'দুঃখিত, এই প্রশ্নটির নির্ভরযোগ্য উত্তর এখন দিতে পারছি না। অনুগ্রহ করে আমাদের সাপোর্ট ইনবক্সে বার্তা দিন, টিম আপনাকে সহায়তা করবে।';
 
       await simulateHumanTypingAndSend(remoteJid, holdReply);
       recordTurn(chatKey, 'assistant', holdReply);
@@ -1152,6 +1180,12 @@ Return STRICT JSON ONLY:
       );
       if (canModify) {
         const itemsToAdd = resolveWaItems(uo.addItems || uo.items, uo.productId, uo.productName, uo.variationName, uo.quantity ?? uo.qty, true);
+        if (itemsToAdd.unavailableItems?.length) {
+          const unavailableReply = `দুঃখিত, ${itemsToAdd.unavailableItems.join(', ')} বর্তমানে স্টকে নেই। অন্য পণ্য বেছে দিলে আগের অর্ডারটি আপডেট করতে পারব।`;
+          await simulateHumanTypingAndSend(remoteJid, unavailableReply);
+          recordTurn(chatKey, 'assistant', unavailableReply);
+          return true;
+        }
         const mergedRes = await mergeIntoWaExistingOrder(targetOrd, itemsToAdd);
         if (mergedRes?.order) {
           const upd = mergedRes.order;
@@ -1279,6 +1313,12 @@ Return STRICT JSON ONLY:
       const comboCtx = `${userDisplayText} ${(memory.turns || []).slice(-6).map((t) => t.text || '').join(' ')}`;
       const isComboIntent = /(?:২\s*টা|২টাই|দুইটা|দুটি|দুটো|কম্বো|কম্ভো|একসাথে|both|combo)/i.test(comboCtx);
       const resolvedItems = resolveWaItems(d.items, d.productId, d.productName, d.variationName, d.quantity ?? d.qty, isComboIntent);
+      if (resolvedItems.unavailableItems?.length) {
+        const unavailableReply = `দুঃখিত, ${resolvedItems.unavailableItems.join(', ')} বর্তমানে স্টকে নেই। অন্য পণ্য বেছে নিলে অর্ডারটি নিতে পারব।`;
+        await simulateHumanTypingAndSend(remoteJid, unavailableReply);
+        recordTurn(chatKey, 'assistant', unavailableReply);
+        return true;
+      }
       if (resolvedItems.length === 0) {
         const clarification = 'দুঃখিত, কোন পণ্যটি অর্ডার করতে চান তা নিশ্চিত হতে পারিনি। পণ্যের সঠিক নামটি আবার লিখবেন?';
         await simulateHumanTypingAndSend(remoteJid, clarification);
