@@ -11537,9 +11537,38 @@ app.post('/api/store-chat/message', express.json({ limit: '6mb' }), async (req, 
     // Unify ALL live Landing Pages (BOTH Custom HTML `mode: 'html'` AND Builder) as full AI-rich products!
     const landingAsWebProducts = extractLiveLandingProducts(liveLandings, baseProducts);
     const allProducts = [...baseProducts, ...landingAsWebProducts];
+    // Resolve short numeric replies against the last product choice prompt/cards.
+    // This lets a reply such as "1" select the first recommendation without guessing in other contexts.
+    const recentWebAiMessages = [...(session.messages || [])].reverse().filter((m) => m?.role === 'ai').slice(0, 5);
+    const normalizedChoiceText = userText.replace(/[০-৯]/g, (d) => ({ '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' })[d] || d).trim();
+    const numericProductChoice = normalizedChoiceText.match(/^(?:#\s*)?([1-3])(?:\s*[.!?।])?$/);
+    const inferredProductSelection = (() => {
+      if (!numericProductChoice) return null;
+      const choiceIndex = Number(numericProductChoice[1]) - 1;
+      for (const msg of recentWebAiMessages) {
+        const msgText = String(msg.text || '').trim();
+        if (!msgText || /(?:কত(?:টি|টা)?\s*(?:নেবেন|চান)|how\s+many|quantity|পরিমাণ)/i.test(msgText)) continue;
+        const cardCandidates = (Array.isArray(msg.products) ? msg.products : [])
+          .map((item) => allProducts.find((p) => String(p.id) === String(item?.id || item?.productId || item?.product_id || '')))
+          .filter((p, i, arr) => p && arr.findIndex((x) => String(x.id) === String(p.id)) === i);
+        const normalizedText = msgText.toLowerCase();
+        const mentionedCandidates = allProducts.map((p) => {
+          const tokens = String(p.name || '').toLowerCase().replace(/[^a-z0-9\u0980-\u09ff]+/g, ' ').split(/\s+/).filter((x) => x.length >= 3);
+          const hits = tokens.filter((token) => normalizedText.includes(token));
+          const firstHit = tokens.map((token) => normalizedText.indexOf(token)).filter((i) => i >= 0).sort((a, b) => a - b)[0];
+          return { product: p, hits: new Set(hits).size, firstHit };
+        }).filter((x) => x.hits >= 2 && Number.isFinite(x.firstHit))
+          .sort((a, b) => a.firstHit - b.firstHit)
+          .map((x) => x.product);
+        const candidates = cardCandidates.length > choiceIndex ? cardCandidates : mentionedCandidates;
+        const explicitChoiceContext = /which|choose|select|option|কোন(?:টি|টা|টা\s*নেবেন|টি\s*নেবেন)|বেছে|পছন্দ|অর্ডার\s*করতে|order\s*(?:one|which)/i.test(msgText);
+        if (explicitChoiceContext && candidates.length > choiceIndex) return candidates[choiceIndex];
+      }
+      return null;
+    })();
     const activeProduct = productSlug
       ? allProducts.find((p) => String(p.slug || '').toLowerCase() === productSlug.toLowerCase() || String(p.id) === productSlug)
-      : (productName ? allProducts.find((p) => String(p.name || '').toLowerCase().includes(productName.toLowerCase())) : null);
+      : (productName ? allProducts.find((p) => String(p.name || '').toLowerCase().includes(productName.toLowerCase())) : inferredProductSelection);
 
     // Live Landing Pages & Custom HTML Knowledge context (so AI knows EVERY detail on /page/<slug> HTML pages!)
     const pageSlugMatch = String(pageUrl || '').match(/\/(?:page|lp|offer)\/([a-zA-Z0-9_-]+)/i);
@@ -11684,7 +11713,9 @@ STRICT RULES:
         }
       }
       while (contents.length > 0 && contents[0].role !== 'user') contents.shift();
-      const userParts = [{ text: userText || (validAudioUrl ? 'কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। ভয়েসটি ভালোভাবে শুনে আন্তরিকভাবে উত্তর দিন।' : 'এই ছবিটি দেখে আমাকে সাহায্য করুন।') }];
+      const userParts = [{ text: inferredProductSelection
+        ? 'Customer selected product option ' + Number(numericProductChoice[1]) + ': ' + inferredProductSelection.name + ' (৳' + (inferredProductSelection.salePrice || inferredProductSelection.price || 0) + '). Acknowledge this exact product and continue checkout; do not ask which product again.'
+        : (userText || (validAudioUrl ? 'কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। ভয়েসটি ভালোভাবে শুনে আন্তরিকভাবে উত্তর দিন।' : 'এই ছবিটি দেখে আমাকে সাহায্য করুন।')) }];
       if (validImageMatch) {
         userParts.push({
           inlineData: {
@@ -11762,7 +11793,18 @@ STRICT RULES:
 
               try {
                 const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-                const parsed = JSON.parse(cleaned);
+                let parsed = JSON.parse(cleaned);
+                // Some model responses accidentally put the JSON object inside the reply field.
+                // Unwrap it once so customers receive prose and product cards instead of JSON syntax.
+                for (let depth = 0; depth < 2; depth += 1) {
+                  const nestedText = String(parsed?.reply || parsed?.replyText || '').trim().replace(/^\x60{3}json\s*/i, '').replace(/\x60{3}$/i, '').trim();
+                  if (!nestedText.startsWith('{')) break;
+                  try {
+                    const nested = JSON.parse(nestedText);
+                    if (!nested || typeof nested !== 'object' || (!nested.reply && !nested.replyText)) break;
+                    parsed = { ...parsed, ...nested, productIds: nested.productIds || parsed.productIds };
+                  } catch { break; }
+                }
                 aiReplyText = String(parsed.reply || parsed.replyText || '').trim();
                 if (Array.isArray(parsed.productIds)) {
                   suggestedProductIds = parsed.productIds.map(String).slice(0, 3);
