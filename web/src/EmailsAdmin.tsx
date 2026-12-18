@@ -427,7 +427,7 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
 
   // Navigation & listing
   const [folder, setFolder] = useState<'inbox' | 'starred' | 'sent' | 'drafts' | 'trash'>('inbox');
-  const [inboxTab, setInboxTab] = useState<'primary' | 'orders' | 'updates'>('primary');
+  const [inboxTab, setInboxTab] = useState<'all' | 'primary' | 'orders' | 'updates'>('all');
   const [filterChip, setFilterChip] = useState<'all' | 'unread' | 'starred'>('all');
   const [activeMailbox, setActiveMailbox] = useState<string>('');
   const [search, setSearch] = useState('');
@@ -649,7 +649,7 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
   // Filtered emails for Inbox tabs & chips
   const displayedEmails = useMemo(() => {
     let list = emails;
-    if (folder === 'inbox' && !activeMailbox && !search.trim()) {
+    if (folder === 'inbox' && inboxTab !== 'all' && !activeMailbox && !search.trim()) {
       list = list.filter((m) => (m.category || 'primary') === inboxTab);
     }
     if (filterChip === 'unread') list = list.filter((m) => !m.isRead);
@@ -1514,9 +1514,10 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
           {folder === 'inbox' && !activeMailbox && !search.trim() && (
             <div className="wm-tabs-bar">
               {[
-                { id: 'primary', label: 'Primary' },
-                { id: 'orders', label: 'Orders' },
-                { id: 'updates', label: 'Updates' },
+                { id: 'all', label: 'All', count: emails.length },
+                { id: 'primary', label: 'Primary', count: emails.filter((m) => (m.category || 'primary') === 'primary').length },
+                { id: 'orders', label: 'Orders', count: emails.filter((m) => m.category === 'orders').length },
+                { id: 'updates', label: 'Updates', count: emails.filter((m) => m.category === 'updates').length },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -1524,6 +1525,7 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
                   onClick={() => setInboxTab(t.id as any)}
                 >
                   {t.label}
+                  <span style={{ marginLeft: 6, opacity: .72, fontSize: 10 }}>{t.count}</span>
                 </button>
               ))}
             </div>
