@@ -406,6 +406,19 @@ export function sanitizeAiSalesReply(replyText, opts = {}) {
   if (!out) return '';
   const verifiedPrice = verifiedNamedPriceReply(opts.userText, opts.allProducts);
   if (verifiedPrice) return verifiedPrice;
+  // A price for an unrecognized named item cannot be verified from the catalog.
+  const query = String(opts.userText || '').trim();
+  const priceAsk = /(?:দাম|মূল্য|\bprice\b|\bcost\b)/i.test(query);
+  const otherTotal = /(?:ডেলিভারি|চার্জ|মোট|shipping|delivery|total|fee)/i.test(query);
+  const catalog = Array.isArray(opts.allProducts) ? opts.allProducts : [];
+  const named = catalog.some(p => String(p?.name || '').trim().length >= 4 && query.toLowerCase().includes(String(p.name).trim().toLowerCase()));
+  const generic = /^(?:দাম কত|এর দাম কত|এটার দাম কত|price|how much|what is the price)[\s?।!.]*$/i.test(query);
+  const contextual = generic && Array.isArray(opts.mentionedProducts) && opts.mentionedProducts.length === 1;
+  if (priceAsk && !otherTotal && !named && !contextual && /(?:[৳$]|\bBDT\b|টাকা)\s*[0-9০-৯]|[0-9০-৯]\s*টাকা/i.test(out)) {
+    return /[\u0980-\u09FF]/.test(query)
+      ? 'পণ্যটির দাম এখন যাচাই করতে পারছি না। পণ্যের নাম জানাবেন?'
+      : 'I can’t verify that price yet. Could you share the product name?';
+  }
 
   const {
     mentionedProducts = [],

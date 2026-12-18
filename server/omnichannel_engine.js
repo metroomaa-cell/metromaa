@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { catalogSources, recordQualityReply } from './saika_quality.js';
 import { metaAdContext, recentAdContext, conversationReply, adProductMatch } from './conversation_context.js';
 import { dirname, join } from 'path';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
@@ -2346,12 +2347,22 @@ or when adding missing item(s) to an existing unshipped order:
             }
           }
           const aiAt = new Date().toISOString();
+          const answerSources = catalogSources(aiResult?.discussedProducts || []);
+          try {
+            if (replyText && !String(curThread.externalUserId || '').startsWith('sim_')) {
+              recordQualityReply(getPersistentDataDirectory(), resolveStoreBrand().domain, {
+                question: turnText || aiResult?.transcript || '', reply: replyText,
+                products: aiResult?.discussedProducts || [], channel
+              });
+            }
+          } catch (err) { console.error('[Saika quality] Recording failed:', err.message); }
           savedObj = {
             id: `oma_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             externalMsgId: sendRes.externalMsgId || '',
             direction: 'out',
             senderType: 'ai',
             senderName: 'Saika AI',
+            answerSources,
             text: replyText,
             imageUrl: replyImageUrl,
             imageUrls: replyImageUrls,

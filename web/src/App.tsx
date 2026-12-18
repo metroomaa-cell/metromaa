@@ -1080,6 +1080,7 @@ function SmartWhatsAppChat() {
     }
   });
   const [chatMsgs, setChatMsgs] = useState<any[]>([]);
+  const [ratedChatMessages, setRatedChatMessages] = useState<string[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatSending, setChatSending] = useState(false);
   const [chatImagePreview, setChatImagePreview] = useState('');
@@ -3089,6 +3090,13 @@ function SmartWhatsAppChat() {
                                 )}
                               </div>
                             </div>
+                            {Array.isArray(p.variants) && p.variants.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                              {p.variants.map((v: any) => <button key={v.name} type="button" disabled={chatSending}
+                                onClick={() => sendStoreChat(isBn ? `${p.name} এর ${v.name} অপশন সম্পর্কে জানতে চাই।` : `I want to know about ${p.name}, ${v.name}.`)}
+                                style={{ background: '#243247', color: '#e2e8f0', border: '1px solid #64748b', borderRadius: 8, padding: '4px 7px', cursor: 'pointer' }}>
+                                {v.name} · ৳{v.price}
+                              </button>)}
+                            </div>}
                             <button
                               type="button"
                               onClick={() => {
@@ -3114,6 +3122,19 @@ function SmartWhatsAppChat() {
                       </div>
                     )}
 
+                    {m.role === 'ai' && chatMsgs[chatMsgs.length - 1]?.id === m.id && !chatHumanActive &&
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 11, color: '#94a3b8' }}>
+                        {ratedChatMessages.includes(m.id) ? (isBn ? 'মতামতের জন্য ধন্যবাদ' : 'Thanks for your feedback') : <>
+                          <span>{isBn ? 'উত্তরটি কাজে লেগেছে?' : 'Helpful answer?'}</span>
+                          {[5, 1].map(score => <button key={score} type="button" onClick={async () => {
+                            try {
+                              const res = await fetch('/api/store-chat/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ sessionId: chatSessionId, messageId: m.id, score }) });
+                              if (res.ok) setRatedChatMessages(prev => [...prev, m.id]);
+                            } catch { /* Keep the rating available to retry. */ }
+                          }}>{score === 5 ? '👍' : '👎'}</button>)}
+                        </>}
+                      </div>}
                     {/* Inline Order Confirmation / Tracking Card */}
                     {m.order && (
                       <div style={{ padding: '9px 11px', borderRadius: 12, background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: 11.5 }}>

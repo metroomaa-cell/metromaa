@@ -37,6 +37,7 @@ import { normalizeBDAddress, verifyChatOrderWithFraudAndGeo } from './saika_orde
 import { recordCustomerIdentity, resolveCustomerIdentityIntelligence } from './customer_identity_shield.js';
 import { extractLiveLandingProducts, extractLandingAsProduct, resolvePreferredProductUrl, isOrderItemsFreeDelivery, sanitizeAiSalesReply } from './landing_product_extractor.js';
 import { conversationReply } from './conversation_context.js';
+import { registerSaikaQualityRoutes, recordQualityReply } from './saika_quality.js';
 import { registerStaffEnterpriseRoutes } from './staff_enterprise_engine.js';
 import { registerCorporateHrAndSupervisorRoutes, validateEmployeeAccess, generateNextEmployeeId } from './corporate_hr_engine.js';
 import { registerVoiceRoutes, generateAutoVoiceIfEligible, synthesizeSaikaVoice, loadVoiceConfig } from './voice_engine.js';
@@ -11329,6 +11330,10 @@ function mapProductToChatCard(p) {
     slug: p.slug || String(p.id),
     name: p.name || p.title || 'Product',
     price: sale,
+    variants: (Array.isArray(p.variations) ? p.variations : []).map(v => ({
+      name: String(v.name || v.label || v.title || v.size || ''),
+      price: Number(v.salePrice || v.price || sale)
+    })).filter(v => v.name),
     originalPrice: orig > sale ? orig : null,
     image: img,
     inStock: p.inStock !== false && (p.stock == null || Number(p.stock) > 0)
@@ -12180,6 +12185,12 @@ Understand the whole message and recent conversation. Reply to a salam with an a
       }
     } catch (_) {}
 
+    try {
+      if (aiMsgObj.text) recordQualityReply(getPersistentDataDirectory(), resolveStoreBrand(req).domain, {
+        question: userText, reply: aiMsgObj.text, channel: 'web_chat',
+        products: allProducts.filter(p => p.name && aiMsgObj.text.toLowerCase().includes(String(p.name).toLowerCase())).slice(0, 6)
+      });
+    } catch (err) { console.error('[Saika quality] Recording failed:', err.message); }
     session.messages.push(aiMsgObj);
     session.updatedAt = Date.now();
     saveWebChats(sessions);
@@ -14836,7 +14847,7 @@ app.get('/api/ai-call/config', (_req, res) => {
     const hasApiKey = !!apiKey && !aiKeyBlockedReason;
     const avail = getHelpCenterAvailability();
     const adminOnlineCount = (avail.available?.length || 0) + (avail.busy?.length || 0);
-    const pickedAgent = avail.available?.length ? avail.available[nextAgentRrIdx % avail.available.length] : null;
+    const pickedAgent = avail.available?.length ? avail.available[0] : null;
     res.json({
       enabled: ai.enabled !== false && hasApiKey,
       hasApiKey,
@@ -15994,6 +16005,8 @@ app.post('/api/admin/saika/memories', adminAuth, requireRole('owner', 'manager')
     res.status(500).json({ ok: false, error: String(err?.message || err) });
   }
 });
+
+registerSaikaQualityRoutes(app, { adminAuth, requireSaikaPermission, requireRole, getPersistentDataDirectory, resolveStoreBrand, getCatalog, getSaikaStorefrontTraining, saveSaikaStorefrontTraining, loadWebChats });
 
 // ---- STOREFRONT AI TRAINING, 1-CLICK PRODUCT ENRICHMENT & MISSED QUESTIONS ANALYTICS ----
 app.get('/api/admin/saika/storefront-training', adminAuth, requireSaikaPermission, (_req, res) => {

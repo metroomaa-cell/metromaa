@@ -35,6 +35,7 @@ interface StudioConfig {
   tiktokClientSecret?: string;
   hasTiktokSecret?: boolean;
   autoPinCommentProduct: boolean;
+  brandVoice?: string;
   lastQuotaError?: string;
   lastQuotaErrorAt?: string | null;
 }
@@ -59,7 +60,9 @@ interface RankedProd {
 interface StudioItem {
   id: string;
   type: 'poster' | 'combo_poster' | 'video' | 'review_card' | 'review_screenshot';
-  status: 'draft' | 'published' | 'failed';
+  status: 'draft' | 'published' | 'failed' | 'partial' | 'scheduled';
+  platformResults?: Record<string, { state: string; id?: string; error?: string }>;
+  archived?: boolean;
   productId: string;
   productIds?: string[];
   productName: string;
@@ -190,7 +193,7 @@ export const ContentStudioAdmin: React.FC = () => {
   const [dhakaNow, setDhakaNow] = useState('');
   const [reviewsCount, setReviewsCount] = useState(0);
 
-  const [cfg, setCfg] = useState<StudioConfig>({
+  const [cfg, setCfgState] = useState<StudioConfig>({
     enabled: false,
     publishMode: 'review_queue',
     dailyPostsTarget: 5,
@@ -217,6 +220,8 @@ export const ContentStudioAdmin: React.FC = () => {
     tiktokClientSecret: '',
     autoPinCommentProduct: true,
   });
+  const configDirty = useRef(false);
+  const setCfg: typeof setCfgState = (next) => { configDirty.current = true; setCfgState(next); };
   const [stylePresets, setStylePresets] = useState<StylePreset[]>([
     { id: 'luxury_marble', label: 'Luxury Gold & Marble', emoji: '✨' },
     { id: 'korean_glow', label: 'Korean Glass-Skin Glow', emoji: '🌸' },
@@ -225,6 +230,8 @@ export const ContentStudioAdmin: React.FC = () => {
     { id: 'festive_glam', label: 'Festive Royal Glam', emoji: '👑' },
   ]);
   const [timesInput, setTimesInput] = useState('10:30, 13:30, 16:30, 19:30, 21:30');
+  const [showArchived, setShowArchived] = useState(false);
+  const [scheduleInputs, setScheduleInputs] = useState<Record<string, string>>({});
   const [todayUsage, setTodayUsage] = useState({ images: 0, videos: 0, reviews: 0, published: 0, totalGenerated: 0 });
   const [batchJob, setBatchJob] = useState<BatchJob>({
     running: false, done: 0, total: 0, currentLabel: '', startedAt: null, finishedAt: null, lastError: '',
@@ -277,8 +284,8 @@ export const ContentStudioAdmin: React.FC = () => {
       setIgConnected(Boolean(data.igConnected));
       setDhakaNow(data.dhakaNow || '');
       setReviewsCount(Number(data.reviewsCount || 0));
-      if (data.config) {
-        setCfg(data.config);
+      if (data.config && !configDirty.current) {
+        setCfgState(data.config);
         setTimesInput((data.config.scheduleTimesDhaka || []).join(', '));
         if (!silent && data.config.defaultStylePreset) {
           setSelectedStyleId(data.config.defaultStylePreset);
@@ -336,7 +343,8 @@ export const ContentStudioAdmin: React.FC = () => {
         body: JSON.stringify(patch),
       });
       if (res.config) {
-        setCfg(res.config);
+        configDirty.current = false;
+        setCfgState(res.config);
         setTimesInput((res.config.scheduleTimesDhaka || []).join(', '));
       }
       showToast('ok', successText || L('Settings saved!', 'সেটিংস সেভ হয়েছে!'));
@@ -473,6 +481,36 @@ export const ContentStudioAdmin: React.FC = () => {
     }
   };
 
+  const toggleArchived = async () => {
+    const next = !showArchived;
+    try {
+      const data = await studioFetch(`/api/admin/content-studio/queue?archived=${next ? 1 : 0}`);
+      setQueue(Array.isArray(data.items) ? data.items : []);
+      setShowArchived(next);
+    } catch (e: any) { showToast('err', e?.message || 'Queue load failed'); }
+  };
+  const archiveItem = async (id: string, archived: boolean) => {
+    try {
+      await studioFetch(`/api/admin/content-studio/queue/${id}/archive`, { method: 'POST', body: JSON.stringify({ archived }) });
+      await toggleArchived();
+      showToast('ok', archived ? L('Moved to archive', 'আর্কাইভে সরানো হয়েছে') : L('Restored from archive', 'আর্কাইভ থেকে ফিরেছে'));
+    } catch (e: any) { showToast('err', e?.message || 'Archive update failed'); }
+  };
+  const handleSchedule = async (id: string) => {
+    try {
+      await studioFetch(`/api/admin/content-studio/queue/${id}/schedule`, { method: 'POST', body: JSON.stringify({ scheduledFor: scheduleInputs[id] }) });
+      showToast('ok', L('Publication scheduled', 'প্রকাশের সময় নির্ধারণ হয়েছে'));
+      await loadOverview(true);
+    } catch (e: any) { showToast('err', e?.message || 'Schedule failed'); }
+  };
+
+  const handleUnschedule = async (id: string) => {
+    try {
+      await studioFetch(`/api/admin/content-studio/queue/${id}/unschedule`, { method: 'POST' });
+      showToast('ok', L('Schedule cancelled', 'নির্ধারিত প্রকাশ বাতিল হয়েছে'));
+      await loadOverview(true);
+    } catch (e: any) { showToast('err', e?.message || 'Cancel failed'); }
+  };
   const handlePublish = async (id: string) => {
     setItemBusy((p) => ({ ...p, [id]: 'pub' }));
     try {
@@ -484,10 +522,10 @@ export const ContentStudioAdmin: React.FC = () => {
         });
       }
       const out = await studioFetch(`/api/admin/content-studio/queue/${id}/publish`, { method: 'POST' });
-      if (out.ok) {
-        showToast('ok', L('🚀 Published live & auto-pinned to Comment AI!', '🚀 পেজে লাইভ পাবলিশ হয়েছে এবং Comment AI-তে অটো-পিন হয়েছে!'));
+      if (out.ok && out.item?.status === 'published') {
+        showToast('ok', L('Published to all selected channels', 'নির্বাচিত সব চ্যানেলে প্রকাশ হয়েছে'));
       } else {
-        showToast('err', (out.errors || []).join(' | ') || 'Publish failed');
+        showToast('err', (out.errors || []).join(' | ') || (out.item?.status === 'partial' ? 'কিছু চ্যানেলে প্রকাশ হয়েছে, বাকিগুলো পুনরায় চেষ্টা করুন' : 'Publish failed'));
       }
       await loadOverview(true);
     } catch (e: any) {
@@ -1212,13 +1250,14 @@ export const ContentStudioAdmin: React.FC = () => {
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
               <div style={{ fontSize: 16, fontWeight: 900, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 8 }}>
-                📱 {L('Live Facebook & Instagram Post Preview Feed', 'ফেসবুক ও ইনস্টাগ্রাম পোস্ট প্রিভিউ ফিড')}
+                📱 {showArchived ? L('Archived Content', 'আর্কাইভ কনটেন্ট') : L('Live Facebook & Instagram Post Preview Feed', 'ফেসবুক ও ইনস্টাগ্রাম পোস্ট প্রিভিউ ফিড')}
                 <span style={{ fontSize: 11, padding: '2px 9px', borderRadius: 99, background: 'rgba(255,255,255,0.07)', color: '#cbd5e1' }}>
                   {filteredQueue.length}
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {([
+                <button onClick={toggleArchived} style={{ padding: '5px 12px', borderRadius: 99, border: '1px solid rgba(245,215,142,.35)', background: 'rgba(245,215,142,.08)', color: '#f5d78e', cursor: 'pointer' }}>{showArchived ? '← Active queue' : 'Archive'}</button>
+                {!showArchived && ([
                   ['all', L('All', 'সব')],
                   ['draft', L('Drafts', 'ড্রাফট')],
                   ['published', L('Published', 'পাবলিশড')],
@@ -1262,7 +1301,7 @@ export const ContentStudioAdmin: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 18 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 360px), 1fr))', gap: 18 }}>
                 {filteredQueue.map((it) => {
                   const busyAction = itemBusy[it.id];
                   const captionVal = editingCaptions[it.id] ?? it.caption;
@@ -1435,6 +1474,18 @@ export const ContentStudioAdmin: React.FC = () => {
                         </div>
                       )}
 
+                      {it.status === 'scheduled' ? (
+                        <div style={{ padding: '8px 15px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, color: '#f5d78e', fontSize: 12 }}>
+                          <span>🕒 {it.scheduledFor}</span>
+                          <button onClick={() => handleUnschedule(it.id)} style={{ padding: '6px 9px', borderRadius: 8, cursor: 'pointer', background: 'rgba(239,68,68,.1)', border: '1px solid rgba(239,68,68,.28)', color: '#fca5a5' }}>{L('Cancel schedule', 'সময় বাতিল')}</button>
+                        </div>
+                      ) : !showArchived && it.status !== 'published' && it.status !== 'partial' && (
+                        <div style={{ padding: '6px 15px', display: 'flex', gap: 7 }}>
+                          <input type="datetime-local" value={scheduleInputs[it.id] || ''} onChange={(e) => setScheduleInputs((prev) => ({ ...prev, [it.id]: e.target.value }))} style={{ ...inputLuxury, flex: 1, minWidth: 0 }} aria-label={L('Schedule in Dhaka time', 'ঢাকার সময় অনুযায়ী প্রকাশের সময়')} />
+                          <button onClick={() => handleSchedule(it.id)} disabled={!scheduleInputs[it.id]} style={{ padding: '6px 10px', borderRadius: 8, cursor: scheduleInputs[it.id] ? 'pointer' : 'not-allowed', background: 'rgba(245,215,142,.1)', border: '1px solid rgba(245,215,142,.35)', color: '#f5d78e' }}>{L('Schedule', 'সময় দিন')}</button>
+                        </div>
+                      )}
+
                       {/* Action Footer */}
                       <div style={{ padding: '11px 15px', display: 'flex', gap: 8, alignItems: 'center' }}>
                         {it.status !== 'published' ? (
@@ -1478,6 +1529,11 @@ export const ContentStudioAdmin: React.FC = () => {
                           </button>
                         )}
 
+                        {showArchived ? (
+                          <button onClick={() => archiveItem(it.id, false)} title="Restore from archive" style={{ padding: '9px 11px', borderRadius: 10, cursor: 'pointer', background: 'rgba(16,185,129,.12)', border: '1px solid rgba(16,185,129,.28)', color: '#6ee7b7', fontSize: 12 }}>↩</button>
+                        ) : it.status !== 'scheduled' && (
+                          <button onClick={() => archiveItem(it.id, true)} title="Archive" style={{ padding: '9px 11px', borderRadius: 10, cursor: 'pointer', background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.15)', color: '#cbd5e1', fontSize: 12 }}>▣</button>
+                        )}
                         <button
                           onClick={() => handleDeleteItem(it.id)}
                           title={L('Delete', 'মুছুন')}
@@ -1970,7 +2026,7 @@ export const ContentStudioAdmin: React.FC = () => {
                   ))}
                 </div>
               </div>
-              <input value={timesInput} onChange={(e) => setTimesInput(e.target.value)} style={inputLuxury} />
+              <input value={timesInput} onChange={(e) => { configDirty.current = true; setTimesInput(e.target.value); }} style={inputLuxury} />
             </div>
           </div>
 
@@ -2179,7 +2235,8 @@ export const ContentStudioAdmin: React.FC = () => {
 
             <button
               onClick={() => {
-                const parsedTimes = timesInput.split(',').map((s) => s.trim()).filter((t) => /^\d{2}:\d{2}$/.test(t));
+                const parsedTimes = timesInput.split(',').map((s) => s.trim());
+                if (parsedTimes.some((t) => !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)) || new Set(parsedTimes).size !== parsedTimes.length) { showToast('err', L('Use unique valid 24-hour times', 'সঠিক এবং আলাদা ২৪-ঘণ্টার সময় দিন')); return; }
                 saveConfigPatch({
                   ...cfg,
                   scheduleTimesDhaka: parsedTimes.length > 0 ? parsedTimes : cfg.scheduleTimesDhaka,

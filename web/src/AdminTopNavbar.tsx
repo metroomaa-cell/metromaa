@@ -141,7 +141,7 @@ function SmartNavSearchBar({
             type="text"
             value={query}
             onChange={(e) => onChange?.(e.target.value)}
-            placeholder={t("Search ID, customer, phone, SKU…", "অর্ডার আইডি, কাস্টমার, ফোন বা পণ্য খুঁজুন…")}
+            placeholder={t("Search orders by ID, customer, phone or product…", "অর্ডার আইডি, কাস্টমার, ফোন বা পণ্য খুঁজুন…")}
             style={{
               flex: 1,
               minWidth: 0,

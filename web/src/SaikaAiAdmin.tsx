@@ -1,3 +1,4 @@
+import { SaikaQualityCenter } from './SaikaQualityCenter';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Perfect3DAppleOrb, type AiBriefing } from './SecrateAiAssistant';
 
@@ -1721,6 +1722,7 @@ export function SaikaAiAdmin({
              ===================================================================== */}
           {activeSection === 'knowledge' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <SaikaQualityCenter />
               <div className="fin-note">
                 <b>🔒 গোপন এক্সিকিউটিভ মেমোরি:</b>
                 <span>

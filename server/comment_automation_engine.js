@@ -252,7 +252,7 @@ export function createCommentAutomationEngine(deps) {
     // 2. Score products against Post Caption + Comment Text
     const query = `${postCaption || ''} ${commentText || ''}`.toLowerCase();
     const tokens = query.split(/[\s,।?!.:;()\-_/|@#]+/).filter((w) => w.length >= 3);
-    if (!tokens.length) return { products: allActiveProducts.slice(0, 6), pinned: false, customOfferNote: '' };
+    if (!tokens.length) return { products: [], pinned: false, customOfferNote: '' };
     const scored = allActiveProducts.map((p, idx) => {
       const hay = `${p.name || ''} ${p.slug || ''} ${p.brand || ''} ${p.category || ''} ${p.searchText || ''}`.toLowerCase();
       let sc = 0;
@@ -264,7 +264,7 @@ export function createCommentAutomationEngine(deps) {
     scored.sort((a, b) => (b.sc - a.sc) || (a.idx - b.idx));
     const topMatched = scored.filter((x) => x.sc >= 4).slice(0, 3).map((x) => x.p);
     return {
-      products: topMatched.length > 0 ? topMatched : scored.slice(0, 6).map((x) => x.p),
+      products: topMatched,
       pinned: false,
       customOfferNote: pin?.customOfferNote || '',
     };
@@ -613,7 +613,7 @@ STRICT RULES:
         publicReply: cfg.priceMode === 'public_and_inbox' && topProd
           ? `ধন্যবাদ! ${topProd.name}-এর দাম ৳${Number(topProd.salePrice || topProd.price || 0)}। বিস্তারিত জানতে পেজে ইনবক্স করতে পারেন।`
           : 'ধন্যবাদ! বিস্তারিত জানতে পেজে ইনবক্স করতে পারেন।',
-        privateDm: `${prodTxt} সম্পর্কে জানতে চেয়েছেন—\n${delLine}\nঅর্ডার করতে চাইলে আপনার নাম, ১১ ডিজিটের মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা পাঠান।`,
+        privateDm: topProd ? `${prodTxt} সম্পর্কে জানতে চেয়েছেন—\n${delLine}\nঅর্ডার করতে চাইলে আপনার নাম, ১১ ডিজিটের মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা পাঠান।` : 'কোন পণ্যটির বিষয়ে জানতে চাইছেন? নাম বা ছবি পাঠালে তথ্য দেখে জানাতে পারব।',
         shouldLike: true,
         matchedProductIds: topProd ? [topProd.id] : [],
       };

@@ -1,3 +1,4 @@
+import { qualityRequest } from './SaikaQualityCenter';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { WhatsAppIcon } from './icons';
 import { useStoreLanguage } from './language';
@@ -37,6 +38,7 @@ interface OmniMsg {
   imageUrl?: string;
   delivered?: boolean;
   deliveryError?: string;
+  answerSources?: { name: string; price: number; capturedAt: string }[];
   at: string;
 }
 
@@ -1328,6 +1330,10 @@ export function OmnichannelInboxAdmin() {
                             <audio controls src={(m as any).audioUrl} style={{ width: '100%', maxWidth: 260, height: 34, marginBottom: m.text ? 6 : 0, display: 'block' }} />
                           )}
                           {m.text || (!m.imageUrl && !(m as any).audioUrl ? L('(Media message)', '(মিডিয়া মেসেজ)') : '')}
+                          {isAi && Boolean(m.answerSources?.length) && <details style={{ marginTop: 6, fontSize: 11, color: '#cbd5e1' }}>
+                            <summary>মিলে যাওয়া ক্যাটালগ তথ্য</summary>
+                            {m.answerSources?.map(s => <div key={s.name}>{s.name} · ৳{s.price} · {new Date(s.capturedAt).toLocaleDateString()}</div>)}
+                          </details>}
                           {m.deliveryError && (
                             <div style={{ marginTop: 6, fontSize: 10.5, color: '#fca5a5', borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 4 }}>
                               {m.deliveryError}
@@ -1368,6 +1374,16 @@ export function OmnichannelInboxAdmin() {
                 </div>
               )}
 
+              <div style={{ padding: '5px 12px' }}>
+                <button type="button" className="sa-btn ghost" onClick={async () => {
+                  const question = [...messages].reverse().find(m => m.direction === 'in')?.text || '';
+                  if (!question) return;
+                  try {
+                    const r = await qualityRequest('/suggest', { question });
+                    setDraft(r.draft);
+                  } catch (e: any) { flash('err', e.message || 'খসড়া তৈরি করা যায়নি।'); }
+                }}>Saika খসড়া তৈরি করুন</button>
+              </div>
               {/* Composer */}
               <div style={{ padding: '10px 12px 12px', borderTop: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.22)', display: 'flex', flexDirection: 'column', gap: 7 }}>
                 {showImgInput && (

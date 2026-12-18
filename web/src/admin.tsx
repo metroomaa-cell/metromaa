@@ -3605,7 +3605,7 @@ export function Admin() {
           onViewStore={() => window.open('/', '_blank')}
           onLogout={() => { localStorage.removeItem(KEY); setAuthed(false); }}
         />
-        <main className="sa-main" key={adminLanguage}>
+        <main className="sa-main">
         {cur === 'dashboard' && <Dashboard onNav={(tab) => {
           const label = tab === 'products' ? 'Product List' : tab === 'scanner' ? 'Scan To Update' : tab;
           setActiveSubItem(label);

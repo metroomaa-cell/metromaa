@@ -32,7 +32,7 @@ export function recentAdContext(ctx) {
 
 export function adProductMatch(ad, products = [], pins = []) {
   if (!ad) return { product: null, missing: false };
-  const pin = (Array.isArray(pins) ? pins : []).find((p) => [ad.postId, ad.adId].filter(Boolean).some((id) => String(p.postId) === String(id)));
+  const pin = (Array.isArray(pins) ? pins : []).find((p) => [ad.postId, ad.adId].filter(Boolean).some((id) => (String(p.postId) === String(id) || (/^\d+$/.test(String(p.postId)) && String(id).endsWith(`_${p.postId}`)) || (/^\d+$/.test(String(id)) && String(p.postId).endsWith(`_${id}`)))));
   if (pin?.productIds?.length === 1) {
     const product = products.find((p) => String(p.id) === String(pin.productIds[0])) || null;
     return { product, missing: !product };

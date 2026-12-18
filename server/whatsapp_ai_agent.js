@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import { recordQualityReply } from './saika_quality.js';
 import { whatsappAdContext, recentAdContext, conversationReply, adProductMatch } from './conversation_context.js';
 import {
   addOrder,
@@ -1648,6 +1649,12 @@ Return STRICT JSON ONLY:
     });
 
     await simulateHumanTypingAndSend(remoteJid, replyText);
+    try {
+      if (replyText) recordQualityReply(getPersistentDataDirectory(), brand.domain, {
+        question: trimmedText || aiRes.transcript || '', reply: replyText, channel: 'whatsapp',
+        products: allActiveCatalog.filter(p => p.name && replyText.toLowerCase().includes(String(p.name).toLowerCase())).slice(0, 6)
+      });
+    } catch (err) { console.error('[Saika quality] Recording failed:', err.message); }
     if (waImageSources.length > 0) {
       await sendWaProductPhotos(sock, remoteJid, waImageSources, safeSendMessage);
     }
