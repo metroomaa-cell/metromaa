@@ -1301,6 +1301,7 @@ or when adding missing item(s) to an existing unshipped order:
     }
 
     // Optional safe inline voice note audio support (Messenger / Instagram / Telegram voice notes!)
+    let audioAttachedToModel = false;
     if (incomingAudioUrl && /^https?:\/\//i.test(incomingAudioUrl)) {
       try {
         const audCtrl = new AbortController();
@@ -1316,9 +1317,16 @@ or when adding missing item(s) to an existing unshipped order:
           const buf = Buffer.from(await audResp.arrayBuffer());
           if (buf.length > 0 && buf.length < 5_000_000) {
             userParts.push({ inlineData: { mimeType: ct, data: buf.toString('base64') } });
+            audioAttachedToModel = true;
+          } else {
+            console.warn(`[Omnichannel Saika AI] Voice attachment unavailable: empty or oversized audio (channel=${thread.channel}, bytes=${buf.length})`);
           }
+        } else {
+          console.warn(`[Omnichannel Saika AI] Voice attachment fetch failed (channel=${thread.channel}, http=${audResp.status})`);
         }
-      } catch (_) {}
+      } catch (err) {
+        console.warn(`[Omnichannel Saika AI] Voice attachment fetch error (channel=${thread.channel}): ${err?.name || 'Error'}`);
+      }
     }
 
     if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
@@ -1329,9 +1337,12 @@ or when adding missing item(s) to an existing unshipped order:
     contents.push({ role: 'user', parts: userParts });
 
     const apiKeys = resolveOmniGeminiKeys();
-    const aiOut = await callGeminiFastJson({ apiKey, apiKeys, systemPrompt, contents, maxOutputTokens: 850, timeoutMs: hasMedia ? 26000 : 18000, hasMedia });
+    const aiOut = incomingAudioUrl && !audioAttachedToModel && !cleanUserTurnText
+      ? { ok: false, model: '', rawText: '', failure: 'voice_attachment_unavailable' }
+      : await callGeminiFastJson({ apiKey, apiKeys, systemPrompt, contents, maxOutputTokens: 850, timeoutMs: hasMedia ? 26000 : 18000, hasMedia });
     let replyText = '';
     let voiceTranscript = '';
+    let voiceInputUnderstood = !incomingAudioUrl;
     let replyImageUrls = [];
     let replyImageProdIds = [];
     let newlySentLinkIds = [];
@@ -1503,6 +1514,15 @@ or when adding missing item(s) to an existing unshipped order:
       const parsed = safeParseReplyJson(aiOut.rawText);
       replyText = sanitizeOmniReplyText(parsed.reply);
       voiceTranscript = String(parsed.transcript || '').trim();
+      voiceInputUnderstood = !incomingAudioUrl || Boolean(voiceTranscript || cleanUserTurnText);
+      if (!voiceInputUnderstood) {
+        // Never let an untranscribed voice note trigger an order, approval, product photo, or guessed sales pitch.
+        replyText = '';
+        parsed.sendProductImageIds = [];
+        parsed.approvePendingOrderId = '';
+        parsed.updateExistingOrder = null;
+        parsed.createOrder = null;
+      }
 
       // Detect if customer sent a photo of an UNAVAILABLE product — NEVER attach random product photo/link or poison discussedProducts!
       const replyIndicatesUnavailable = /(?:আমাদের\s*(?:কাছে|ক্যাটালগে|স্টকে)\s*(?:বর্তমানে\s*)?(?:নেই|নাই|পাওয়া\s*যাচ্ছে\s*না|স্টক\s*নেই)|not\s+available|unavailable|don't\s+(?:carry|have|stock)|currently\s+out\s+of\s+stock)/i.test(replyText);
@@ -1973,7 +1993,11 @@ or when adding missing item(s) to an existing unshipped order:
     }
 
     if (!replyText) {
-      if (trackedOrder) {
+      if (incomingAudioUrl && !voiceTranscript && !cleanUserTurnText) {
+        replyText = preferEnglish
+          ? 'Sorry, I could not make out that voice note clearly. Please type your question here, or send the voice message once more.'
+          : 'আপনার ভয়েস মেসেজটি স্পষ্টভাবে বুঝতে পারিনি। অনুগ্রহ করে কথাটি লিখে পাঠাবেন, অথবা আরেকবার ভয়েস পাঠাবেন?';
+      } else if (trackedOrder) {
         replyText = preferEnglish
           ? `Your order #${trackedOrder.id} status is "${trackedOrder.status}". Total payable (incl. delivery): ৳${trackedOrder.total}.`
           : `আপনার অর্ডার #${trackedOrder.id}-এর বর্তমান অবস্থা: ${trackedStatusBn}। ডেলিভারিসহ মোট বিল: ৳${trackedOrder.total}।`;
@@ -2013,6 +2037,7 @@ or when adding missing item(s) to an existing unshipped order:
     return {
       reply: sanitizeOmniReplyText(replyText).slice(0, 1500),
       transcript: voiceTranscript,
+      voiceInputUnderstood,
       imageUrl: replyImageUrls[0] || '',
       imageUrls: replyImageUrls,
       imageProdId: replyImageProdIds[0] || '',
@@ -2233,16 +2258,19 @@ or when adding missing item(s) to an existing unshipped order:
           return null;
         }
 
-        const replyText = typeof aiResult === 'string' ? aiResult : String(aiResult?.reply || '').trim();
+        let replyText = typeof aiResult === 'string' ? aiResult : String(aiResult?.reply || '').trim();
+        const voiceInputUnclear = Boolean(turnAudio && aiResult?.voiceInputUnderstood === false);
         const replyImageUrls = Array.isArray(aiResult?.imageUrls) && aiResult.imageUrls.length > 0
           ? aiResult.imageUrls
           : (typeof aiResult === 'object' && aiResult?.imageUrl ? [String(aiResult.imageUrl).trim()] : []);
         const replyImageUrl = replyImageUrls[0] || '';
+        const voiceOnlyDetails = /(?:৳|টাকা|\bBDT\b|#(?:DOT-)?[A-Z0-9-]{4,}|অর্ডার|order|স্টক|stock|ডেলিভারি|delivery|ঠিকানা|address|পেন্ডিং|pending|tracking|ট্র্যাক)/i.test(replyText);
+        const canGenerateVoiceReply = !voiceInputUnclear && replyText.length <= 240 && !voiceOnlyDetails && replyImageUrls.length === 0 && !aiResult?.createdOrder;
 
-        // Saika AI Auto Brain Voice Engine (Messenger / Instagram)
+        // Use one reply format per turn: short voice turns may be audio-only; detailed replies stay text-only.
         let replyVoiceOut = null;
         let absReplyAudioUrl = '';
-        if (typeof generateAutoVoice === 'function' && (channel === 'messenger' || channel === 'instagram') && replyText) {
+        if (canGenerateVoiceReply && typeof generateAutoVoice === 'function' && (channel === 'messenger' || channel === 'instagram') && replyText) {
           try {
             const priorAiMsgs = (curThread.messages || []).filter((m) => m && m.direction === 'out' && m.senderType === 'ai').length;
             replyVoiceOut = await generateAutoVoice({
@@ -2261,13 +2289,13 @@ or when adding missing item(s) to an existing unshipped order:
           } catch (_) {}
         }
 
-        const voiceOnlyDetails = /(?:৳|টাকা|\bBDT\b|#(?:DOT-)?[A-Z0-9-]{4,}|অর্ডার|order|স্টক|stock|ডেলিভারি|delivery|ঠিকানা|address|পেন্ডিং|pending|tracking|ট্র্যাক)/i.test(replyText);
         const preferVoiceOnly = Boolean(replyVoiceOut?.ok && absReplyAudioUrl
-          && ['mirror_voice', 'welcome_hook'].includes(String(replyVoiceOut.reason || ''))
+          && !voiceInputUnclear
           && replyText.trim().length <= 240
           && !voiceOnlyDetails
           && replyImageUrls.length === 0
-          && !aiResult?.createdOrder);
+          && !aiResult?.createdOrder
+          && (Boolean(turnAudio) || ['mirror_voice', 'welcome_hook'].includes(String(replyVoiceOut.reason || ''))));
 
         const sendRes = await sendChannelOutbound({
           channel,
@@ -2275,8 +2303,8 @@ or when adding missing item(s) to an existing unshipped order:
           text: replyText,
           imageUrl: replyImageUrl,
           imageUrls: replyImageUrls,
-          audioUrl: absReplyAudioUrl,
-          audioFilePath: replyVoiceOut?.filePath || '',
+          audioUrl: preferVoiceOnly ? absReplyAudioUrl : '',
+          audioFilePath: preferVoiceOnly ? (replyVoiceOut?.filePath || '') : '',
           preferVoiceOnly,
           cfg,
           businessConnectionId: curThread.businessConnectionId || turnBizId || '',
