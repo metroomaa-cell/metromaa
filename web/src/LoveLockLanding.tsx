@@ -697,14 +697,16 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
       if (!cName) throw new Error('অনুগ্রহ করে আপনার নাম লিখুন');
       if (!phoneCheck.isValid) throw new Error(phoneCheck.error || 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন');
       if (!cAddr) throw new Error('অনুগ্রহ করে আপনার সম্পূর্ণ ঠিকানা লিখুন');
-      const zone: 'inside' | 'outside' = payload?.area === 'inside' || /inside|ঢাকা/i.test(String(payload?.area || '')) ? 'inside' : 'outside';
+      const zone: 'inside' | 'outside' = payload?.area === 'inside' || payload?.zone === 'dhaka' || payload?.zone === 'inside_dhaka' || /inside|^ঢাকা$/i.test(String(payload?.area || payload?.district || '')) ? 'inside' : 'outside';
       const qty = Math.max(1, parseInt(payload?.qty || payload?.quantity || '1', 10) || 1);
       const unitPrice = Number(payload?.price || currentItem?.price || cfg?.price || 0);
-      const shipCost = payload?.shippingCost !== undefined ? Number(payload.shippingCost) : (isFreeDelivery ? 0 : (zone === 'inside' ? Number(cfg?.insideDhakaShipping ?? 60) : Number(cfg?.outsideDhakaShipping ?? 120)));
+      const shipCost = payload?.shippingCost !== undefined ? Number(payload.shippingCost) : (isFreeDelivery ? 0 : (zone === 'inside' ? Number(cfg?.deliveryInside ?? cfg?.insideDhakaShipping ?? 80) : Number(cfg?.deliveryOutside ?? cfg?.outsideDhakaShipping ?? 130)));
       const itemTitle = String(payload?.productName || currentItem?.title || cfg?.title || 'Product').trim();
       const itemImage = String(payload?.image || currentItem?.image || cfg?.heroImage || '').trim();
       const itemColor = String(payload?.color || '').trim();
       const itemSize = String(payload?.size || '').trim();
+      const custDistrict = String(payload?.district || '').trim();
+      const custNote = String(payload?.note || '').trim();
       const res = await placeOrder({
         items: Array.isArray(payload?.items) && payload.items.length > 0 ? payload.items : [{
           id: currentItem?.id || cfg?.slug || 'custom-item',
@@ -721,12 +723,16 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
           name: cName,
           phone: phoneCheck.clean,
           address: cAddr,
+          ...(custDistrict ? { district: custDistrict } : {}),
+          ...(custNote ? { note: custNote } : {}),
           area: zone,
+          zone: zone === 'inside' ? 'inside_dhaka' : 'outside_dhaka',
+          deliveryCharge: shipCost,
           landing: cfg?.slug || slug,
           source: getTrafficAttribution().channel || 'direct',
           freeDelivery: shipCost === 0,
           shippingCost: shipCost
-        },
+        } as any,
         attribution: getTrafficAttribution(),
         shipping: { cost: shipCost, method: shipCost === 0 ? 'free' : zone }
       });
@@ -763,6 +769,30 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
     };
 
     (window as any).secrateSubmitOrder = submitCustomOrder;
+    (window as any).secrateLandingBridge = {
+      submitOrder: submitCustomOrder,
+      trackView: (item: any) => { try { ecView(item); } catch (_) {} },
+      trackAddToCart: (item: any, q = 1) => { try { ecAdd(item, q); } catch (_) {} },
+      trackBeginCheckout: (tot: number, items: any[], user?: any) => { try { ecBeginCheckout(tot, items, user); } catch (_) {} },
+      pushUserData: (u: any) => { try { pushUserData(u); } catch (_) {} },
+      pingIncomplete: (body: any) => {
+        try {
+          const attr = getTrafficAttribution();
+          fetch('/api/checkout/ping', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-device-id': getDeviceId() },
+            body: JSON.stringify({
+              ...body,
+              customer: {
+                ...(body?.customer || {}),
+                landing: body?.customer?.landing || cfg?.slug || slug,
+                source: attr.channel || 'direct',
+              },
+            }),
+          }).catch(() => {});
+        } catch (_) {}
+      },
+    };
 
     const onFormSubmit = async (e: Event) => {
       const form = e.target as HTMLFormElement | null;
@@ -911,18 +941,27 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
       }
     } else {
       (async () => {
-        try {
-          await loadScript('https://cdn.tailwindcss.com', () => !!(window as any).tailwind);
-        } catch (_) {}
+        const needsTailwind = /\btailwind\b|cdn\.tailwindcss\.com|\b(?:bg|text|border)-(?:slate|gray|zinc|rose|pink|amber|emerald|indigo|violet|stone)-\d{2,3}\b|\bgrid-cols-\d\b|\brounded-(?:xl|2xl|3xl)\b/i.test(rawCode);
+        if (needsTailwind) {
+          try {
+            await loadScript('https://cdn.tailwindcss.com', () => !!(window as any).tailwind);
+          } catch (_) {}
+        }
         if (cancelled) return;
         const scripts = Array.from(container.querySelectorAll('script'));
         for (const oldScript of scripts) {
           if (cancelled || oldScript.dataset.executed) continue;
+          const sType = (oldScript.getAttribute('type') || '').trim().toLowerCase();
+          if (sType && sType !== 'text/javascript' && sType !== 'application/javascript' && sType !== 'module') {
+            oldScript.dataset.executed = '1';
+            continue;
+          }
           oldScript.dataset.executed = '1';
           if (oldScript.src) {
             await loadScript(oldScript.src).catch(() => {});
           } else {
             const s = document.createElement('script');
+            if (sType) s.type = sType;
             s.textContent = oldScript.textContent || '';
             oldScript.parentNode?.replaceChild(s, oldScript);
           }
@@ -1952,7 +1991,7 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
       >
         <style>{`
           .custom-html-landing { overflow-x: hidden; width: 100%; max-width: 100vw; }
-          .custom-html-landing header, .custom-html-landing section, .custom-html-landing footer { position: static; width: auto; height: auto; }
+          .custom-html-landing header:not([data-sticky]), .custom-html-landing section, .custom-html-landing footer { position: static; width: auto; height: auto; }
           .custom-html-landing img, .custom-html-landing video { max-width: 100%; }
           ${cfg.headlineFontSize ? `@media (min-width: 641px) { .custom-html-landing h1 { font-size: ${cfg.headlineFontSize}px !important; } }` : ''}
           @media (max-width: 640px) {
