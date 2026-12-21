@@ -197,8 +197,9 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
       });
   }, [slug]);
 
-  // General settings fallback
+  // General settings fallback + preload Thank-You chunk for 0ms post-order transition
   useEffect(() => {
+    import('./LandingThankYou').catch(() => {});
     getSettings()
       .then((s) => {
         setStoreSettings(s);
@@ -651,16 +652,31 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
 
       // Save order receipt into sessionStorage for /page/:slug/thankyou
       const targetSlug = cfg?.slug || slug;
+      const combinedNote = [
+        orderNote.trim(),
+        altPhone.trim() ? `বিকল্প ফোন: ${altPhone.trim()}` : '',
+        ...Object.entries(extraValues).map(([k, v]) => `${k}: ${v}`)
+      ].filter(Boolean).join(' | ');
       const orderReceipt = {
         id: res.id,
         total: res.total ?? total,
-        subtotal: subtotal,
-        shippingCost: shippingCost,
+        subtotal: (res as any).subtotal ?? subtotal,
+        shippingCost: (res as any).shippingCost ?? shippingCost,
+        discount: (res as any).discount ?? (appliedCoupon?.discount || 0),
+        codDue: res.codDue ?? (res.total ?? total),
+        payment: (res as any).payment || 'cash_on_delivery',
+        createdAt: (res as any).createdAt || new Date().toISOString(),
         name: name.trim(),
         phone: cleanPhone,
-        address: address.trim(),
+        address: combinedLandingAddress,
+        district: district || '',
+        thana: thana || '',
+        area: shippingZone,
+        note: combinedNote,
         color: selectedColor || '',
         landingSlug: targetSlug,
+        storePhone: cfg?.phone || phoneNum || '',
+        storeWa: cfg?.whatsapp || waNum || '',
         items: [{
           id: currentItem.id,
           name: currentItem.title,
@@ -736,26 +752,56 @@ export function LoveLockLanding({ slug = '' }: { slug?: string }) {
         attribution: getTrafficAttribution(),
         shipping: { cost: shipCost, method: shipCost === 0 ? 'free' : zone }
       });
-      const finalItems = Array.isArray(res?.items) && res.items.length > 0
-        ? res.items.map((it: any) => ({ id: String(it.id || currentItem?.id || cfg?.slug || 'custom-item'), name: String(it.name || itemTitle), price: Number(it.price) || unitPrice, qty: Number(it.qty) || 1 }))
-        : [{ id: currentItem?.id || cfg?.slug || 'custom-item', name: itemTitle, price: unitPrice, qty }];
+      const sentItems = Array.isArray(payload?.items) && payload.items.length > 0 ? payload.items : [];
+      const finalItems = Array.isArray((res as any)?.items) && (res as any).items.length > 0
+        ? (res as any).items.map((it: any, idx: number) => ({
+            id: String(it.id || sentItems[idx]?.id || currentItem?.id || cfg?.slug || 'custom-item'),
+            name: String(it.name || sentItems[idx]?.name || itemTitle),
+            price: Number(it.price) || unitPrice,
+            qty: Number(it.qty) || qty,
+            image: String(it.image || sentItems[idx]?.image || itemImage || cfg?.heroImage || ''),
+            color: String(it.color || sentItems[idx]?.color || itemColor || ''),
+            variantTitle: String(it.variantTitle || sentItems[idx]?.variantTitle || ''),
+          }))
+        : [{
+            id: sentItems[0]?.id || currentItem?.id || cfg?.slug || 'custom-item',
+            name: sentItems[0]?.name || itemTitle,
+            price: Number(sentItems[0]?.price) || unitPrice,
+            qty,
+            image: sentItems[0]?.image || itemImage || cfg?.heroImage || '',
+            color: sentItems[0]?.color || itemColor || '',
+            variantTitle: sentItems[0]?.variantTitle || payload?.variantTitle || '',
+          }];
+      const finalShipping = (res as any)?.shippingCost !== undefined ? Number((res as any).shippingCost) : shipCost;
+      const finalSubtotal = (res as any)?.subtotal !== undefined ? Number((res as any).subtotal) : (unitPrice * qty);
+      const finalTotal = res.total ?? (finalSubtotal + finalShipping);
       ecPurchase(
         res.id,
-        res.total ?? (unitPrice * qty + shipCost),
+        finalTotal,
         finalItems,
         `landing_${cfg?.slug || slug}`,
-        { name: cName, phone: phoneCheck.clean, address: cAddr, city: zone === 'inside' ? 'Dhaka' : 'Outside Dhaka' }
+        { name: cName, phone: phoneCheck.clean, address: cAddr, city: custDistrict || (zone === 'inside' ? 'Dhaka' : 'Outside Dhaka') }
       );
       const targetSlug = cfg?.slug || slug;
       const orderReceipt = {
         id: res.id,
-        total: res.total ?? (unitPrice * qty + shipCost),
-        subtotal: unitPrice * qty,
-        shippingCost: shipCost,
+        total: finalTotal,
+        subtotal: finalSubtotal,
+        shippingCost: finalShipping,
+        discount: Number((res as any)?.discount || 0),
+        codDue: res.codDue ?? finalTotal,
+        payment: (res as any)?.payment || 'cash_on_delivery',
+        createdAt: (res as any)?.createdAt || new Date().toISOString(),
         name: cName,
         phone: phoneCheck.clean,
         address: cAddr,
+        district: custDistrict,
+        area: zone,
+        note: custNote,
+        color: itemColor,
         landingSlug: targetSlug,
+        storePhone: cfg?.phone || phoneNum || '',
+        storeWa: cfg?.whatsapp || waNum || '',
         items: finalItems
       };
       try {

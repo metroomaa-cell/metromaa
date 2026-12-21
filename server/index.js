@@ -513,6 +513,7 @@ function buildDraftOrder(data) {
 }
 
 // customer checkout pings this while filling the form; a draft is captured only if nothing is placed within 90 seconds
+const prewarmedFraudPhones = new Map(); // cleanPhone -> timestamp
 app.post('/api/checkout/ping', (req, res) => {
   const b = req.body || {};
   const c = b.customer || {};
@@ -520,6 +521,14 @@ app.post('/api/checkout/ping', (req, res) => {
   if (!BD_PHONE.test(phone)) return res.status(204).end();
   const cleanPhone = phone.replace(/\D/g, '').slice(-11);
   if (isFakeBDPhone(cleanPhone)) return res.status(204).end();
+
+  // Pre-warm 24h courier profile in background while customer finishes typing address -> makes Confirm Order <100ms!
+  const lastWarm = prewarmedFraudPhones.get(cleanPhone) || 0;
+  if (Date.now() - lastWarm > 5 * 60 * 1000) {
+    prewarmedFraudPhones.set(cleanPhone, Date.now());
+    if (prewarmedFraudPhones.size > 2000) prewarmedFraudPhones.delete(prewarmedFraudPhones.keys().next().value);
+    Promise.resolve().then(() => fraudCheck(cleanPhone, null, { forceRefresh: false })).catch(() => {});
+  }
 
   const rawDid = req.headers['x-device-id'] || b.deviceId || c.deviceId || '';
   const deviceId = String(rawDid).trim();
@@ -1099,13 +1108,14 @@ async function evaluateAdvancePolicy({ phone, area = 'outside', deliveryFee = 0,
     };
   }
 
-  // 2. Courier History (Uses cached 24h profile first so BDCourier credits are never wasted)
+  // 2. Courier History (Uses cached 24h profile first so BDCourier credits are never wasted; tight 1.2s cap so checkout never feels slow, while fraudCheck finishes caching in background)
   let courierRate = null;
   let totalParcels = 0;
   try {
+    const fcPromise = fraudCheck(phoneClean, null, { forceRefresh: false }).catch(() => null);
     const fc = await Promise.race([
-      fraudCheck(phoneClean, null, { forceRefresh: false }),
-      new Promise((resolve) => setTimeout(() => resolve(null), 4500)),
+      fcPromise,
+      new Promise((resolve) => setTimeout(() => resolve(null), 1200)),
     ]);
     if (fc && typeof fc === 'object') {
       const del = Number(fc.delivered ?? fc.grandDelivered ?? 0) || 0;
@@ -1684,24 +1694,31 @@ app.post('/api/orders', async (req, res) => {
         (it.name && it.name.includes(v.title))
       );
       if (variant) {
-        const p = catalog.find((x) => x.id === it.id) || catalog.find((x) => (landingPage.productIds || []).includes(x.id));
+        const vIdLower = String(variant.id || '').toLowerCase();
+        const lpProducts = catalog.filter((x) => (landingPage.productIds || []).includes(x.id));
+        const p = catalog.find((x) => x.id === it.id || x.id === variant.productId)
+          || (vIdLower.includes('-2-') || vIdLower.includes('combo') ? lpProducts.find((x) => /combo|2pc/i.test(x.id)) : null)
+          || (vIdLower.includes('red') ? lpProducts.find((x) => /red/i.test(x.id) && !/combo|2pc/i.test(x.id)) : null)
+          || (vIdLower.includes('black') ? lpProducts.find((x) => !/red|combo|2pc/i.test(x.id)) : null)
+          || lpProducts[0];
         if (p && (p.soldOut || (p.stock != null && p.stock <= 0))) {
           return res.status(400).json({ error: `${p.name} is sold out` });
         }
         const qty = Math.max(1, Math.min(20, parseInt(it.qty, 10) || 1));
-        const baseName = (p && p.name) || landingPage.title || 'Product';
-        const itemName = `${baseName} — ${variant.title}${variant.size ? ' (' + variant.size + ')' : ''}`;
-        const itemImage = variant.image || (p && p.image) || landingPage.heroImage || '';
+        const itemName = variant.name || variant.title || (p && p.name) || landingPage.title || 'Product';
+        const itemImage = it.image || variant.image || (p && p.image) || landingPage.heroImage || '';
         lines.push({
           id: (p && p.id) || variant.id,
           variantId: variant.id,
           variantTitle: variant.title,
+          color: variant.color || it.color || '',
           name: itemName,
           sku: variant.sku || (p && p.sku) || it.sku || '',
           price: variant.price,
           qty,
           subtotal: variant.price * qty,
           image: itemImage,
+          freeDelivery: Boolean(variant.freeDelivery || vIdLower.includes('-2-') || vIdLower.includes('combo')),
         });
         continue;
       }
@@ -1909,7 +1926,7 @@ app.post('/api/orders', async (req, res) => {
   let delOutside = Number(settings.deliveryOutside) || 130;
   let isFreeDelivery = false;
   if (landingPage) {
-    isFreeDelivery = landingPage.freeDelivery === true;
+    isFreeDelivery = landingPage.freeDelivery === true || lines.some((l) => l.freeDelivery === true) || (c.freeDelivery === true && Number(c.shippingCost) === 0 && itemsTotal >= 1500);
     const insideCharge = landingPage.deliveryInside != null && landingPage.deliveryInside !== '' ? landingPage.deliveryInside : landingPage.customDeliveryInside;
     const outsideCharge = landingPage.deliveryOutside != null && landingPage.deliveryOutside !== '' ? landingPage.deliveryOutside : landingPage.customDeliveryOutside;
     if (insideCharge != null && insideCharge !== '') delInside = Number(insideCharge);
@@ -2217,7 +2234,19 @@ app.post('/api/orders', async (req, res) => {
     }
   }
   if (changed) saveCatalog(cat);
-  res.status(201).json({ id: order.id, total: order.total, status: order.status });
+  res.status(201).json({
+    id: order.id,
+    total: order.total,
+    subtotal: order.itemsTotal,
+    shippingCost: order.delivery,
+    discount: order.discount,
+    codDue: order.codDue,
+    payment: order.payment,
+    status: order.status,
+    createdAt: order.createdAt,
+    items: order.items,
+    customer: order.customer,
+  });
 });
 
 // ---- public order details for landing thank you page ----
@@ -2227,20 +2256,33 @@ app.get('/api/orders/public/:id', (req, res) => {
   const all = getOrders() || [];
   const found = all.find((o) => o.id === reqId || o.id === 'DOT-' + reqId || 'DOT-' + o.id === reqId || String(o.id).endsWith(reqId));
   if (!found) return res.status(404).json({ error: 'order not found' });
+  const ship = found.delivery != null ? Number(found.delivery) : (found.shippingCost != null ? Number(found.shippingCost) : Number(found.shipping?.cost || 0));
   res.json({
     id: found.id,
     total: found.total,
-    subtotal: found.subtotal || found.itemsTotal,
-    shippingCost: found.shippingCost || (found.shipping && found.shipping.cost) || 0,
+    subtotal: found.itemsTotal ?? found.subtotal ?? 0,
+    shippingCost: ship,
+    discount: Number(found.discount || 0),
+    codDue: found.codDue != null ? Number(found.codDue) : Number(found.total || 0),
+    payment: found.payment || 'cash_on_delivery',
     status: found.status,
+    landingSlug: found.landing || '',
+    name: found.customer?.name || '',
+    phone: found.customer?.phone || '',
+    address: found.customer?.address || '',
+    district: found.customer?.district || '',
+    thana: found.customer?.thana || '',
+    area: found.customer?.area || '',
+    note: found.customer?.note || '',
     items: (found.items || []).map((it) => ({
       id: it.id,
       name: it.name || it.title,
       price: it.price,
       qty: it.qty,
-      color: it.color,
-      variantTitle: it.variantTitle,
-      image: it.image
+      color: it.color || '',
+      size: it.size || '',
+      variantTitle: it.variantTitle || '',
+      image: it.image || ''
     })),
     createdAt: found.createdAt
   });
@@ -4501,6 +4543,10 @@ app.get('/api/landings/:slug', (req, res) => {
   const landing = getLandingBySlug(req.params.slug);
   if (!landing) return res.status(404).json({ error: 'landing page not found' });
   const { fbToken, ttkToken, ...safeLanding } = landing;
+  if (req.query.slim === '1') {
+    const { customHtml, html, ...slimLanding } = safeLanding;
+    return res.json(slimLanding);
+  }
   res.json(safeLanding);
 });
 
