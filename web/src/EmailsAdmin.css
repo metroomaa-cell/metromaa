@@ -939,6 +939,19 @@
   transition: background 0.15s, color 0.15s;
 }
 
+.wm-paper.has-iframe {
+  padding: 0;
+  overflow: hidden;
+}
+
+.wm-paper-iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  min-height: 220px;
+}
+
 .wm-paper.light {
   background: #ffffff;
   color: #111827;

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import './EmailsAdmin.css';
-import { escapeEmailHtml, sanitizeEmailHtml } from './emailSecurity';
+import { buildSafeEmailDocument, cleanEmailSnippet, escapeEmailHtml } from './emailSecurity';
 
 const ADMIN_TOKEN_KEY = 'dot_admin';
 
@@ -446,9 +446,49 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
 
   // Selection & Reader state
   const [selectedEmail, setSelectedEmail] = useState<EmailItem | null>(null);
-  const safeSelectedEmailHtml = useMemo(() => sanitizeEmailHtml(selectedEmail?.bodyHtml), [selectedEmail?.bodyHtml]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [paperMode, setPaperMode] = useState<'light' | 'dark'>('light');
+  const safeEmailSrcDoc = useMemo(
+    () => (selectedEmail?.bodyHtml ? buildSafeEmailDocument(selectedEmail.bodyHtml, paperMode) : ''),
+    [selectedEmail?.bodyHtml, paperMode]
+  );
+  const [iframeHeight, setIframeHeight] = useState(420);
+  const emailIframeRef = useRef<HTMLIFrameElement>(null);
+  const syncEmailIframe = () => {
+    const iframe = emailIframeRef.current;
+    if (!iframe) return;
+    try {
+      const doc = iframe.contentDocument;
+      if (!doc || !doc.body) return;
+      // Gracefully hide broken/blocked remote images & 1x1 tracking pixels instead of showing ugly "Image" alt text
+      const imgs = Array.from(doc.querySelectorAll('img'));
+      const updateH = () => {
+        try {
+          const h = Math.max(doc.body.scrollHeight || 0, doc.documentElement.scrollHeight || 0);
+          if (h > 80) setIframeHeight(Math.min(h + 24, 4800));
+        } catch {}
+      };
+      imgs.forEach((img) => {
+        const w = Number(img.getAttribute('width') || 0);
+        const h = Number(img.getAttribute('height') || 0);
+        if ((w === 1 && h === 1) || (img.complete && img.naturalWidth === 0)) {
+          img.style.display = 'none';
+          return;
+        }
+        img.addEventListener('error', () => {
+          img.style.display = 'none';
+          updateH();
+        }, { once: true });
+        img.addEventListener('load', () => {
+          if (img.naturalWidth <= 2 && img.naturalHeight <= 2) img.style.display = 'none';
+          updateH();
+        }, { once: true });
+      });
+      updateH();
+      setTimeout(updateH, 250);
+      setTimeout(updateH, 900);
+    } catch {}
+  };
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [aiSummary, setAiSummary] = useState('');
   const [aiSummarizing, setAiSummarizing] = useState(false);
@@ -1599,7 +1639,7 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
                         <span className="wm-row-time">{formatSmartTime(em.createdAt)}</span>
                       </div>
                       <div className="wm-row-subj">{em.subject || '(No Subject)'}</div>
-                      <div className="wm-row-snip">{em.snippet || em.bodyText || ''}</div>
+                      <div className="wm-row-snip">{cleanEmailSnippet(em.snippet, em.bodyText)}</div>
 
                       <div className="wm-row-badges">
                         {em.folder === 'draft' && <span className="wm-badge draft">Draft</span>}
@@ -1866,10 +1906,19 @@ export function EmailsAdmin({ onUnreadChange }: EmailsAdminProps) {
                   )}
                 </div>
 
-                {/* REALISTIC EMAIL PAPER CANVAS (100% READABLE!) */}
-                <div className={`wm-paper ${paperMode}`}>
-                  {safeSelectedEmailHtml ? (
-                    <div dangerouslySetInnerHTML={{ __html: safeSelectedEmailHtml }} />
+                {/* REALISTIC EMAIL PAPER CANVAS (GMAIL-GRADE ISOLATED IFRAME — ZERO CSS BLEED!) */}
+                <div className={`wm-paper ${paperMode} ${safeEmailSrcDoc ? 'has-iframe' : ''}`}>
+                  {safeEmailSrcDoc ? (
+                    <iframe
+                      ref={emailIframeRef}
+                      key={`${selectedEmail.id}-${paperMode}`}
+                      title={selectedEmail.subject || 'Email preview'}
+                      className="wm-paper-iframe"
+                      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                      srcDoc={safeEmailSrcDoc}
+                      onLoad={syncEmailIframe}
+                      style={{ height: iframeHeight }}
+                    />
                   ) : (
                     <pre>{selectedEmail.bodyText || '(Empty message body)'}</pre>
                   )}
