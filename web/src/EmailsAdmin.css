@@ -946,6 +946,30 @@
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.28);
 }
 
+.wm-paper.light table,
+.wm-paper.light tbody,
+.wm-paper.light thead,
+.wm-paper.light tfoot,
+.wm-paper.light tr,
+.wm-paper.light td,
+.wm-paper.light th {
+  background: transparent !important;
+  background-color: transparent !important;
+  color: #111827 !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+.wm-paper.light table {
+  width: auto !important;
+  max-width: 100% !important;
+  box-shadow: none !important;
+}
+
+.wm-paper.light td,
+.wm-paper.light th {
+  padding: 4px 6px !important;
+}
+
 .wm-paper.light a {
   color: #4f46e5;
 }
