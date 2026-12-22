@@ -22,6 +22,7 @@ import { ContentStudioAdmin } from './ContentStudioAdmin';
 import { StaffEnterpriseHub } from './StaffEnterpriseHub';
 import { CorporateTeamPortal } from './CorporateTeamPortal';
 import { CeoDailyReportStudio } from './CeoDailyReportStudio';
+import RealProfitDashboard from './RealProfitDashboard';
 import { BD_GEO } from './bd-geo';
 
 const KEY = 'dot_admin';
@@ -39727,7 +39728,7 @@ function CampaignAnalyticsAdmin({
     const delivered = list.reduce((s, c) => s + (c.delivered || 0), 0);
     const spend = list.reduce((s, c) => s + (c.adSpend || 0), 0);
     const revenue = list.reduce((s, c) => s + (c.deliveredSales || 0), 0);
-    const net = revenue - spend;
+    const net = list.reduce((s, c) => s + (Number(c.realizedProfit ?? c.netProfit ?? 0)), 0);
     const roas = spend > 0 ? (revenue / spend).toFixed(2) : '—';
     const active = list.filter(isAdActive).length;
     const paused = list.filter(isAdPaused).length;
@@ -39937,6 +39938,12 @@ function CampaignAnalyticsAdmin({
       {/* 1. ADS DASHBOARD */}
       {/* ============================================================== */}
       {currentTab === 'dashboard' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <RealProfitDashboard initialSubTab="campaigns" onViewOrders={onViewOrders} onOpenAdsConfig={() => setShowConfigBox(true)} />
+        </div>
+      )}
+
+      {currentTab === 'dashboard' && false && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {/* Executive KPI Cards */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
@@ -40420,6 +40427,7 @@ function CampaignAnalyticsAdmin({
       {/* ============================================================== */}
       {currentTab === 'spend' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <RealProfitDashboard initialSubTab="daily_spend" onViewOrders={onViewOrders} onOpenAdsConfig={() => setShowConfigBox(true)} />
           {/* Action Toolbar */}
           <div style={{ padding: 20, borderRadius: 16, background: '#13111c', border: '1px solid rgba(255, 255, 255, 0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
             <div>
@@ -40552,6 +40560,10 @@ function CampaignAnalyticsAdmin({
       {/* 4. AD PROFIT ANALYSIS */}
       {/* ============================================================== */}
       {currentTab === 'profit' && (
+        <RealProfitDashboard initialSubTab="products" onViewOrders={onViewOrders} onOpenAdsConfig={() => setShowConfigBox(true)} />
+      )}
+
+      {currentTab === 'profit' && false && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {/* Post-Delivery True Profit Scorecard */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>

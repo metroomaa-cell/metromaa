@@ -26,7 +26,7 @@ try {
 try { dns.setDefaultResultOrder('ipv4first'); } catch {}
 import { resolveStoreBrand, getCatalog, getOrders, addOrder, updateOrder, deleteOrder, addProduct, updateProduct, deleteProduct, getSettings, saveSettings, saveCatalog, addCategory, updateCategory, deleteCategory, getCoupons, saveCoupons, getReviews, saveReviews, getUsers, saveUsers, getIntegrations, saveIntegrations, getLandings, saveLandings, getLandingBySlug, addLanding, updateLanding, deleteLanding, getColors, saveColors, addColor, deleteColor, getCustomers, saveCustomers, getCustomerByPhone, getCustomerByEmail, saveCustomer, syncCustomersFromOrders, initStorageProtection, getPersistentDataDirectory, getAuditLogs, addAuditLog, getStaffActivity, updateStaffPresence, recordStaffKpiAction, getStaffMonitoringData, getBangladeshDate, getWaChatContacts, upsertWaChatContact, syncWhatsAppSessionContacts, getWaMessages, getWaInboxThreads, pruneWhatsAppInboxMedia, getWaAutoLogs, recordWaAutoLog, canSendAutoWa, getStaffNotifications, addStaffNotification, markStaffNotificationsRead, autoAssignOnlineStaff, setStaffUnavailableChecker, getCalls, saveCall, deleteCall, getCallStats, getTelephonySettings, saveTelephonySettings, getCallTransfers, saveCallTransfer, updateCallTransfer, cleanupOldRecordings, getCourierIntelligenceMap, getCourierProfile, mergeCourierProfile, recordOrderCourierOutcome, getStaffChatMessages, addStaffChatMessage, markStaffChatRead, getLoginAudits, addLoginAudit, getPaymentSmsLogs, addPaymentSmsLog, markPaymentSmsMatched } from './store.js';
 import { getWhatsAppSettings, saveWhatsAppSettings, sendWhatsAppNotification, formatWhatsAppMessage, isNightConfirmationTime } from './whatsapp_engine.js';
-import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber, setHrInboundWhatsAppHandler, setWhatsAppVoiceHook } from './whatsapp_baileys.js';
+import { startWhatsAppSocket, getWhatsAppLiveStatus, requestPairingCode, sendBaileysMessage, waitForQrCode, clearWhatsAppSession, getWhatsAppProfilePicture, resolveWhatsAppPhoneNumber, setHrInboundWhatsAppHandler, setOwnerCeoWhatsAppHandler, setWhatsAppVoiceHook } from './whatsapp_baileys.js';
 import { getWaAiConfig, saveWaAiConfig, getWaAiFaqs, addWaAiFaq, deleteWaAiFaq, pauseAiForChat, resumeAiForChat, isAiPausedForChat, setWhatsAppVerifierDeps } from './whatsapp_ai_agent.js';
 import { getVapidPublicKey, getPushPopupSettings, savePushPopupSettings, upsertPushSubscriber, linkSubscriberPhone, removePushSubscriber, getPushSubscriberStats, sendBroadcastPush, sendOrderPushNotifications } from './push_engine.js';
 import { registerMailRoutes, renderBrandedEmailTemplate, recordSentMailItem } from './mail_engine.js';
@@ -41,6 +41,8 @@ import { registerSaikaQualityRoutes, recordQualityReply } from './saika_quality.
 import { registerStaffEnterpriseRoutes } from './staff_enterprise_engine.js';
 import { registerCorporateHrAndSupervisorRoutes, validateEmployeeAccess, generateNextEmployeeId } from './corporate_hr_engine.js';
 import { registerVoiceRoutes, generateAutoVoiceIfEligible, synthesizeSaikaVoice, loadVoiceConfig } from './voice_engine.js';
+import { registerAdsProfitRoutes } from './ads_profit_engine.js';
+import { createOwnerCeoEngine } from './owner_ceo_engine.js';
 
 let omniNotifyOrderLifecycle = null;
 let staffEnterpriseApi = null;
@@ -5587,6 +5589,18 @@ corporateHrApi = registerCorporateHrAndSupervisorRoutes(app, {
   loadOmniStore: omniEngineApi?.loadOmniStore,
 });
 setHrInboundWhatsAppHandler((phone, text) => corporateHrApi?.handleIncomingStaffWhatsAppReply?.(phone, text));
+
+// Register Real Profit & Loss + Daily Ad Spend Engine & Saika Owner-Only CEO WhatsApp Assistant
+const ownerCeoApi = createOwnerCeoEngine({
+  sendWhatsAppMessage: async (phone, text, eventType) => sendBaileysMessage(phone, text, eventType || 'ceo_assistant'),
+});
+setOwnerCeoWhatsAppHandler((payload) => ownerCeoApi.handleIncomingCeoWhatsApp(payload));
+ownerCeoApi.startScheduler();
+registerAdsProfitRoutes(app, {
+  adminAuth,
+  requireRole,
+  sendDigestNow: (opts) => ownerCeoApi.sendDigestNow(opts),
+});
 
 // Register AI Content Studio & Regular Auto-Publisher (Posters, High-Demand Videos, 5★ Review Cards & Screenshots)
 registerContentStudioRoutes(app, {

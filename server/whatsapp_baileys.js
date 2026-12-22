@@ -36,10 +36,14 @@ let connectionError = null;
 let consecutiveFailures = 0;
 const recentMessageMap = new Map(); // id -> message proto
 let _hrInboundWhatsAppHandler = null;
+let _ownerCeoWhatsAppHandler = null;
 let _waVoiceHook = null;
 const recentInboundWaMeta = new Map();
 export function setHrInboundWhatsAppHandler(fn) {
   _hrInboundWhatsAppHandler = typeof fn === 'function' ? fn : null;
+}
+export function setOwnerCeoWhatsAppHandler(fn) {
+  _ownerCeoWhatsAppHandler = typeof fn === 'function' ? fn : null;
 }
 export function setWhatsAppVoiceHook(fn) {
   _waVoiceHook = typeof fn === 'function' ? fn : null;
@@ -764,6 +768,27 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
       if (handledByHr) return;
     } catch (hrErr) {
       console.error('[Saika HR WA Reply Intercept Error]:', hrErr?.message || hrErr);
+    }
+  }
+
+  // 0a. Saika CEO Assistant (Owner-Only WhatsApp AI + Optional HR/Manager Cost-Entry Reply)
+  if (_ownerCeoWhatsAppHandler && phone && phone.length >= 10) {
+    try {
+      const isOwnerAudio = isWhatsAppAudioMessage(m);
+      let audioBuffer = null;
+      let audioMime = 'audio/ogg';
+      if (isOwnerAudio && downloadMediaMessage && sock) {
+        try {
+          audioBuffer = await downloadMediaMessage(m, 'buffer', {}, { logger: { info() {}, warn() {}, error() {}, debug() {}, trace() {}, child() { return this; } }, reuploadRequest: sock.updateMediaMessage });
+          audioMime = m.message?.audioMessage?.mimetype || 'audio/ogg';
+        } catch (_) {}
+      }
+      if (rawText || audioBuffer) {
+        const handledByCeo = await _ownerCeoWhatsAppHandler({ phone, text: rawText, audioBuffer, audioMime });
+        if (handledByCeo) return;
+      }
+    } catch (ceoErr) {
+      console.error('[Saika CEO WA Intercept Error]:', ceoErr?.message || ceoErr);
     }
   }
 

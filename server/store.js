@@ -34,6 +34,7 @@ if (!EXTERNAL_DIR) {
   }
 }
 if (!EXTERNAL_DIR) EXTERNAL_DIR = join(DATA_DIR, 'persistent');
+export function getExternalDir() { return EXTERNAL_DIR; }
 const BACKUPS_DIR = join(EXTERNAL_DIR, 'backups');
 
 function copyMissingTree(sourceDir, targetDir) {
