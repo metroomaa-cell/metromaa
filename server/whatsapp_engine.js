@@ -210,26 +210,19 @@ export function formatWhatsAppMessage(template, order) {
   const consignment = order?.courier?.consignment || '';
   const phone = order?.customer?.phone || '';
 
-  let trackingUrl = consignment ? (order?.courier?.url || '') : '';
-  if (trackingUrl && trackingUrl.includes('pathao.com/courier/tracking/')) {
-    const p = phone ? cleanBDPhone(phone) : '';
-    trackingUrl = `https://merchant.pathao.com/tracking?consignment_id=${encodeURIComponent(consignment)}${p ? `&phone=${encodeURIComponent(p)}` : ''}`;
-  }
-  if (!trackingUrl && consignment) {
-    const cLow = String(courier).toLowerCase();
-    if (cLow.includes('pathao')) {
-      const p = phone ? cleanBDPhone(phone) : '';
-      trackingUrl = `https://merchant.pathao.com/tracking?consignment_id=${encodeURIComponent(consignment)}${p ? `&phone=${encodeURIComponent(p)}` : ''}`;
-    } else if (cLow.includes('steadfast')) {
-      trackingUrl = `https://steadfast.com.bd/track/${encodeURIComponent(consignment)}`;
-    }
-  }
   const storeLow = String(store || '').toLowerCase();
-  const baseDomain = storeLow.includes('secrate') ? 'secrate.shop' : (storeLow.includes('metrroma') || storeLow.includes('metromaa')) ? 'metrroma.com' : 'timingboost.xyz';
-  // A tracking link is only valid after a courier consignment exists. In
-  // particular, do not turn an unbooked order into a fake store tracking URL.
-  const storeTrackingUrl = consignment && orderId ? `https://${baseDomain}/track?id=${encodeURIComponent(orderId)}` : '';
-  if (!trackingUrl && consignment) trackingUrl = storeTrackingUrl;
+  const envBrand = String(process.env.STORE_BRAND || '').toLowerCase();
+  const siteHint = String(order?.siteDomain || st.siteDomain || st.domain || envBrand || storeLow || '').toLowerCase();
+  const baseDomain = siteHint.includes('minmoy')
+    ? 'minmoy.shop'
+    : siteHint.includes('secrate')
+      ? 'secrate.shop'
+      : (siteHint.includes('metrroma') || siteHint.includes('metromaa'))
+        ? 'metrroma.com'
+        : 'timingboost.xyz';
+  // Always send our own store's branded /track page so customers never get broken/wrong third-party courier links!
+  const storeTrackingUrl = orderId ? `https://${baseDomain}/track?id=${encodeURIComponent(orderId)}` : '';
+  const trackingUrl = storeTrackingUrl;
 
   const address = order?.customer?.address || '';
   const items = (order?.items || []).map((i) => i.name || i.title || 'পণ্য').join(', ') || 'পণ্য';

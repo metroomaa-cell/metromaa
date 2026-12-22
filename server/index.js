@@ -44,6 +44,7 @@ import { registerVoiceRoutes, generateAutoVoiceIfEligible, synthesizeSaikaVoice,
 import { registerAdsProfitRoutes } from './ads_profit_engine.js';
 import { createOwnerCeoEngine } from './owner_ceo_engine.js';
 import { registerCourierFinanceRoutes } from './courier_finance_engine.js';
+import { registerGrowthConversionRoutes } from './growth_conversion_engine.js';
 
 let omniNotifyOrderLifecycle = null;
 let staffEnterpriseApi = null;
@@ -594,7 +595,7 @@ app.post('/api/checkout/ping', (req, res) => {
   }
 
   const configuredDelayMinutes = Number(getWhatsAppSettings().triggers?.incomplete?.delayMinutes);
-  const incompleteDelayMs = Math.max(1, Math.min(120, Number.isFinite(configuredDelayMinutes) && configuredDelayMinutes ? configuredDelayMinutes : 2)) * 60 * 1000;
+  const incompleteDelayMs = Math.max(1, Math.min(120, Number.isFinite(configuredDelayMinutes) && configuredDelayMinutes ? configuredDelayMinutes : 5)) * 60 * 1000;
   const entry = { data };
   entry.timer = setTimeout(() => {
     draftTimers.delete(cleanPhone);
@@ -5607,6 +5608,10 @@ registerCourierFinanceRoutes(app, {
   requireRole,
   sendOwnerAlert: (text) => ownerCeoApi.sendToOwner(text),
 });
+registerGrowthConversionRoutes(app, {
+  uploadsDir: UPLOADS,
+  sendWhatsAppMessage: async (phone, text, eventType) => sendBaileysMessage(phone, text, eventType || 'growth_automation'),
+});
 
 // Register AI Content Studio & Regular Auto-Publisher (Posters, High-Demand Videos, 5★ Review Cards & Screenshots)
 registerContentStudioRoutes(app, {
@@ -8533,7 +8538,7 @@ function getLifecycleConfig() {
   const s = getSettings();
   return {
     abandonedRecoveryEnabled: !!s.lifecycle?.abandonedRecoveryEnabled,
-    abandonedDelayMins: Math.max(15, Number(s.lifecycle?.abandonedDelayMins || 25)),
+    abandonedDelayMins: Math.max(5, Number(s.lifecycle?.abandonedDelayMins || 7)),
     abandonedOfferText: s.lifecycle?.abandonedOfferText || 'অর্ডারটি সম্পূর্ণ করলে স্পেশাল ফ্রি ডেলিভারি / ডিসকাউন্ট সুবিধা পাবেন!',
     abandonedDailyCap: Math.min(30, Math.max(1, Number(s.lifecycle?.abandonedDailyCap || 15))),
     refillAutoSendEnabled: !!s.lifecycle?.refillAutoSendEnabled,
@@ -8556,7 +8561,7 @@ app.put('/api/admin/automation/lifecycle', adminAuth, requireRole('owner', 'mana
   const next = {
     ...prev,
     ...(typeof b.abandonedRecoveryEnabled === 'boolean' ? { abandonedRecoveryEnabled: b.abandonedRecoveryEnabled } : {}),
-    ...(b.abandonedDelayMins !== undefined ? { abandonedDelayMins: Math.max(15, Number(b.abandonedDelayMins) || 25) } : {}),
+    ...(b.abandonedDelayMins !== undefined ? { abandonedDelayMins: Math.max(5, Number(b.abandonedDelayMins) || 7) } : {}),
     ...(typeof b.abandonedOfferText === 'string' ? { abandonedOfferText: b.abandonedOfferText } : {}),
     ...(b.abandonedDailyCap !== undefined ? { abandonedDailyCap: Math.min(30, Math.max(1, Number(b.abandonedDailyCap) || 15)) } : {}),
     ...(typeof b.refillAutoSendEnabled === 'boolean' ? { refillAutoSendEnabled: b.refillAutoSendEnabled } : {}),

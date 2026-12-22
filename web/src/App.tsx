@@ -14,6 +14,7 @@ import { LiveAiCallClient } from './liveAiCall';
 const Admin = lazy(() => import('./admin').then((m) => ({ default: m.Admin })));
 const LoveLockLanding = lazy(() => import('./LoveLockLanding').then((m) => ({ default: m.LoveLockLanding })));
 const LandingThankYou = lazy(() => import('./LandingThankYou').then((m) => ({ default: m.LandingThankYou })));
+const PublicReviewPage = lazy(() => import('./PublicReviewPage'));
 
 function getSiteBrandDefaults() {
   const h = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
@@ -4580,6 +4581,14 @@ function Shell() {
         <LoveLockLanding slug={route.param} />
         <SmartWhatsAppChat />
         <Toast />
+      </Suspense>
+    );
+  }
+
+  if (typeof window !== 'undefined' && /^\/review\/?$/i.test(window.location.pathname)) {
+    return (
+      <Suspense fallback={<StoreLoading />}>
+        <PublicReviewPage />
       </Suspense>
     );
   }

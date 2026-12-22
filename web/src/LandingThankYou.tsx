@@ -142,6 +142,41 @@ export function LandingThankYou({ slug }: { slug: string }) {
   }, [orderIdFromUrl]);
 
   const purchaseTrackedRef = useRef(false);
+  const [upsellOffers, setUpsellOffers] = useState<any[]>([]);
+  const [addingUpsellId, setAddingUpsellId] = useState('');
+  const [upsellNotice, setUpsellNotice] = useState('');
+
+  useEffect(() => {
+    const oid = orderIdFromUrl || order?.id || '';
+    if (!oid) return;
+    fetch(`/api/orders/public/${encodeURIComponent(oid)}/upsell-offers`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.ok && d.eligible && Array.isArray(d.offers)) setUpsellOffers(d.offers);
+      })
+      .catch(() => {});
+  }, [orderIdFromUrl, order?.id]);
+
+  const handleAddUpsell = async (offer: any) => {
+    const oid = orderIdFromUrl || order?.id || '';
+    if (!oid || addingUpsellId) return;
+    setAddingUpsellId(offer.offerId);
+    try {
+      const res = await fetch(`/api/orders/public/${encodeURIComponent(oid)}/upsell`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ offerId: offer.offerId, productId: offer.productId }),
+      });
+      const d = await res.json();
+      if (d?.ok && d.order) {
+        setOrder((prev) => ({ ...(prev || {}), ...d.order }));
+        setUpsellOffers((prev) => prev.filter((x) => x.offerId !== offer.offerId));
+        setUpsellNotice(`✓ "${offer.title}" আপনার একই পার্সেলে যোগ হয়েছে (৳০ এক্সট্রা ডেলিভারি)!`);
+      }
+    } finally {
+      setAddingUpsellId('');
+    }
+  };
 
   // 2. Slim landing metadata + store settings
   useEffect(() => {
@@ -1238,6 +1273,50 @@ export function LandingThankYou({ slug }: { slug: string }) {
               </div>
             )}
           </div>
+
+          {/* 1-Click Same-Parcel Post-Purchase Upsell */}
+          {(upsellOffers.length > 0 || upsellNotice) && (
+            <div style={{ marginTop: 18, background: 'linear-gradient(135deg, #fffdf9, #fdf5e7)', border: '1.5px solid rgba(184,136,59,0.45)', borderRadius: 16, padding: '18px 20px', boxShadow: '0 10px 28px rgba(107,18,48,0.06)' }}>
+              <div style={{ marginBottom: 12 }}>
+                <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#8b5e1a' }}>
+                  EXCLUSIVE SAME-PARCEL OFFER
+                </span>
+                <h3 style={{ margin: '3px 0 0', fontSize: 16.5, fontWeight: 700, color: '#2b121b' }}>
+                  একই পার্সেলে যোগ করুন — কোনো এক্সট্রা ডেলিভারি চার্জ নেই!
+                </h3>
+              </div>
+              {upsellNotice && (
+                <div style={{ padding: '10px 14px', borderRadius: 10, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontSize: 13.5, fontWeight: 700, marginBottom: upsellOffers.length > 0 ? 12 : 0 }}>
+                  {upsellNotice}
+                </div>
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {upsellOffers.map((of) => (
+                  <div key={of.offerId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 14px', borderRadius: 12, background: '#ffffff', border: '1px solid #eadcc6', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
+                      {of.image && <img src={of.image} alt={of.title} style={{ width: 52, height: 52, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: '#0f766e' }}>{of.badge}</div>
+                        <div style={{ fontSize: 14.5, fontWeight: 700, color: '#1f161b' }}>{of.title}</div>
+                        <div style={{ fontSize: 13.5, marginTop: 2 }}>
+                          <strong style={{ color: '#6b1230' }}>{fmtTakaBn(of.specialPrice)}</strong>{' '}
+                          <span style={{ textDecoration: 'line-through', color: '#9ca3af', fontSize: 12 }}>{fmtTakaBn(of.originalPrice)}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={addingUpsellId === of.offerId}
+                      onClick={() => handleAddUpsell(of)}
+                      style={{ padding: '9px 16px', borderRadius: 10, background: 'linear-gradient(135deg, #6b1230, #4a0a20)', color: '#fff', border: 'none', fontWeight: 700, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                    >
+                      {addingUpsellId === of.offerId ? 'যোগ হচ্ছে...' : '+ ১ ক্লিকে যোগ করুন'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* 3-Point Luxury Assurance */}
           <div className="lty-assurance">
