@@ -4076,12 +4076,12 @@ Return ONLY this JSON object:
 {"name":"","phone":"","address":"","area":"outside","items":[{"productId":"","productName":"","qty":1,"variant":""}],"discount":0,"agreedTotal":0,"giftNote":""}`;
 
     let extracted = null;
-    const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+    const models = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
     let lastErr = '';
     for (const model of models) {
       try {
         const ctrl = new AbortController();
-        const tmr = setTimeout(() => ctrl.abort(), 14000);
+        const tmr = setTimeout(() => ctrl.abort(), 22000);
         const resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
