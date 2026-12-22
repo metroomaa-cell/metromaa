@@ -1829,6 +1829,7 @@ export function getMailItems() {
 export function saveMailItems(list) {
   const safeList = Array.isArray(list) ? list : [];
   writeSafe(EXT_MAIL_ITEMS, PERSISTENT_MAIL_ITEMS, MAIL_ITEMS, safeList, 'mail_items', BACKUP_MAIL_ITEMS);
+  try { chmodSync(EXT_MAIL_ITEMS, 0o666); } catch (_) {}
   return safeList;
 }
 
