@@ -3976,13 +3976,21 @@ or when adding missing item(s) to an existing unshipped order:
     let threadLastProductId = '';
     let businessConnectionId = '';
 
+    const isUsefulMsg = (txt) => {
+      const t = String(txt || '').trim();
+      if (!t) return false;
+      if (/^\[(?:Voice Note|Image|Video|Sticker|Audio)\]$/i.test(t)) return false;
+      if (/^\/(order|ok|saveorder|confirmorder)\b/i.test(t)) return false;
+      return true;
+    };
+
     if (channel === 'whatsapp') {
       const waMsgs = typeof getWaMessages === 'function' ? (getWaMessages(extId, remoteJid) || []) : [];
-      rawMessages = waMsgs.slice(-20).map((m) => ({
+      rawMessages = waMsgs.map((m) => ({
         role: m.direction === 'in' || m.fromMe === false ? 'Customer' : 'Staff/AI',
         text: String(m.text || m.body || m.caption || '').trim(),
         at: m.at || m.timestamp || '',
-      })).filter((m) => m.text);
+      })).filter((m) => isUsefulMsg(m.text)).slice(-25);
       threadCustomerPhone = toAsciiDigits(extId).replace(/\D/g, '');
       if (threadCustomerPhone.startsWith('880')) threadCustomerPhone = '0' + threadCustomerPhone.slice(3);
     } else if (channel === 'web_chat') {
@@ -3991,11 +3999,11 @@ or when adding missing item(s) to an existing unshipped order:
       if (!ws) return { ok: false, error: 'Web chat session not found' };
       threadCustomerName = String(ws.customerName || ws.name || '').trim();
       threadCustomerPhone = String(ws.customerPhone || ws.phone || '').trim();
-      rawMessages = (ws.messages || []).slice(-20).map((m) => ({
+      rawMessages = (ws.messages || []).map((m) => ({
         role: m.role === 'user' ? 'Customer' : 'Staff/AI',
         text: String(m.text || '').trim(),
         at: m.at || '',
-      })).filter((m) => m.text);
+      })).filter((m) => isUsefulMsg(m.text)).slice(-25);
     } else {
       const store = loadOmniStore();
       const th = store.threads.find((t) => t.id === threadId);
@@ -4004,11 +4012,11 @@ or when adding missing item(s) to an existing unshipped order:
       threadCustomerPhone = String(th.customerPhone || '').trim();
       threadLastProductId = String(th.lastDiscussedProductId || '').trim();
       businessConnectionId = String(th.businessConnectionId || '').trim();
-      rawMessages = (th.messages || []).slice(-20).map((m) => ({
+      rawMessages = (th.messages || []).map((m) => ({
         role: m.direction === 'in' ? 'Customer' : 'Staff/AI',
         text: String(m.text || '').trim(),
         at: m.at || '',
-      })).filter((m) => m.text);
+      })).filter((m) => isUsefulMsg(m.text)).slice(-25);
     }
 
     if (rawMessages.length === 0) {
@@ -4061,10 +4069,11 @@ EXTRACTION RULES:
    - If customer ordered a combo/2pc, set qty or match the combo product accurately.
    - If product wasn't named in chat, use Last Discussed Product ID or the first catalog product if only 1 exists.
 6. "discount": Any Taka discount explicitly agreed in chat or Staff Override Note (number, default 0).
-7. "giftNote": CRITICAL! If the customer wrote ANY custom gift note, love note, wish card message, birthday/anniversary message, or special note to be printed/placed inside the gift box, copy their EXACT note text verbatim here (keep Bengali/English/emojis intact, strip only meta-prefixes like "note:" or "নোট লিখবেন:"). If no custom gift note was requested, return "".
+7. "agreedTotal": If staff explicitly quoted a final grand total including delivery (e.g. "টোটাল: ৮০০৳" / "total 800"), put that exact number here (e.g. 800); otherwise 0.
+8. "giftNote": CRITICAL! If the customer wrote ANY custom gift note, love note, wish card message, birthday/anniversary message, or special note to be printed/placed inside the gift box, copy their EXACT note text verbatim here (keep Bengali/English/emojis intact, strip only meta-prefixes like "note:" or "নোট লিখবেন:"). If no custom gift note was requested, return "".
 
 Return ONLY this JSON object:
-{"name":"","phone":"","address":"","area":"outside","items":[{"productId":"","productName":"","qty":1,"variant":""}],"discount":0,"giftNote":""}`;
+{"name":"","phone":"","address":"","area":"outside","items":[{"productId":"","productName":"","qty":1,"variant":""}],"discount":0,"agreedTotal":0,"giftNote":""}`;
 
     let extracted = null;
     const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
@@ -4189,8 +4198,12 @@ Return ONLY this JSON object:
     const insideFee = Number(settings?.delivery?.inside ?? settings?.deliveryInside ?? 80);
     const outsideFee = Number(settings?.delivery?.outside ?? settings?.deliveryOutside ?? 130);
     const delivery = isFreeDel ? 0 : (geo.area === 'inside' ? insideFee : outsideFee);
-    const discount = Math.max(0, Math.min(itemsTotal, Number(extracted.discount || 0) || 0));
-    const total = Math.max(0, itemsTotal - discount + delivery);
+    const agreedTotal = Number(extracted.agreedTotal || 0) || 0;
+    let discount = Math.max(0, Math.min(itemsTotal, Number(extracted.discount || 0) || 0));
+    if (agreedTotal > 0 && agreedTotal < itemsTotal + delivery) {
+      discount = Math.max(discount, (itemsTotal + delivery) - agreedTotal);
+    }
+    const total = Math.max(0, itemsTotal + delivery - discount);
 
     // 6) Create Real Order in orders.json (with giftNote saved cleanly for Thermal Gift Note Printer!)
     const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
@@ -4351,6 +4364,22 @@ Return ONLY this JSON object:
       deliveryError,
     };
   }
+
+  // Expose WhatsApp Phone-App /order & Natural-Phrase Handler globally for whatsapp_baileys.js
+  globalThis.__metrromaWaStaffOrderHandler = async ({ remoteJid, phone, text, isHiddenCommand }) => {
+    const extraHint = isHiddenCommand
+      ? String(text || '').replace(/^\/(order|ok|saveorder|confirmorder)\b\s*/i, '').trim()
+      : '';
+    return extractAndCreateOrderFromThread({
+      threadId: `whatsapp:${phone || remoteJid}`,
+      channel: 'whatsapp',
+      extId: String(phone || remoteJid),
+      remoteJid: String(remoteJid || ''),
+      staffName: 'WhatsApp Staff',
+      extraHint,
+      sendConfirmToCustomer: Boolean(isHiddenCommand),
+    });
+  };
 
   // Unified Staff Send Message (All Channels + Hidden /order Command + Auto-Pause AI Takeover + Optional 1-Click Product Push)
   app.post('/api/admin/omnichannel/send', adminAuth, async (req, res) => {

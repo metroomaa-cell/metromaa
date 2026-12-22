@@ -733,6 +733,27 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
       if (p) humanRepresentativeActiveChats.set(p, Date.now());
       pauseAiForChat(remoteJid, p, 'human_whatsapp_reply');
       console.log(`[Representative Active] Human staff spoke with ${remoteJid} (${p || 'no-phone'}). Automation paused for ${getWaAiConfig().pauseMinutes} minutes.`);
+
+      // Support Hidden /order Command & Natural Auto-Order Phrase directly from WhatsApp phone app!
+      const staffOutText = String(extractMessageText(m) || '').trim();
+      const isHiddenOrderCmd = /^\/(order|ok|saveorder|confirmorder)\b/i.test(staffOutText);
+      const isNaturalOrderPhrase = /(?:অর্ডার(?:টি)?\s*নোট\s*করা\s*হলো|অর্ডার\s*কনফার্ম\s*করা\s*হলো\s*✅)/i.test(staffOutText);
+      if ((isHiddenOrderCmd || isNaturalOrderPhrase) && typeof globalThis.__metrromaWaStaffOrderHandler === 'function') {
+        if (isHiddenOrderCmd && sock && m.key) {
+          // Immediately delete "/order" for everyone so customer doesn't see the command
+          sock.sendMessage(remoteJid, { delete: m.key }).catch(() => {});
+        }
+        Promise.resolve(globalThis.__metrromaWaStaffOrderHandler({
+          remoteJid,
+          phone: p || remoteJid.split('@')[0],
+          text: staffOutText,
+          isHiddenCommand: isHiddenOrderCmd,
+        })).then((r) => {
+          console.log(`[WA Phone Auto-Order] ${r?.ok ? `Created #${r.order?.id} (৳${r.order?.total})` : `Skipped: ${r?.error || 'unknown'}`}`);
+        }).catch((e) => {
+          console.error('[WA Phone Auto-Order Error]', e?.message || e);
+        });
+      }
       return;
     }
   }
