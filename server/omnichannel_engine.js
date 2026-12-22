@@ -485,6 +485,11 @@ export function registerOmnichannelRoutes(app, deps) {
         lastHealthOk: raw.tiktok?.lastHealthOk ?? null,
         lastHealthError: raw.tiktok?.lastHealthError || '',
       },
+      imo: {
+        enabled: raw.imo?.enabled !== false,
+        bridgeSecret: String(raw.imo?.bridgeSecret || '').trim(),
+        aiAutoReply: raw.imo?.aiAutoReply !== false,
+      },
       whatsapp: {
         aiAutoReply: raw.whatsapp?.aiAutoReply !== false,
       },
@@ -505,6 +510,7 @@ export function registerOmnichannelRoutes(app, deps) {
       messenger: { ...cur.messenger, ...(patch.messenger || {}) },
       instagram: { ...cur.instagram, ...(patch.instagram || {}) },
       tiktok: { ...cur.tiktok, ...(patch.tiktok || {}) },
+      imo: { ...cur.imo, ...(patch.imo || {}) },
       whatsapp: { ...cur.whatsapp, ...(patch.whatsapp || {}) },
       web_chat: { ...cur.web_chat, ...(patch.web_chat || {}) },
       autoApprove: { ...cur.autoApprove, ...(patch.autoApprove || {}) },
@@ -786,6 +792,10 @@ export function registerOmnichannelRoutes(app, deps) {
       } catch (e) {
         return { ok: false, error: e?.message || 'Meta Graph API error' };
       }
+    }
+
+    if (channel === 'imo') {
+      return { ok: true, externalMsgId: `imo_${Date.now()}`, bridged: true };
     }
 
     if (channel === 'tiktok') {
@@ -3018,6 +3028,67 @@ or when adding missing item(s) to an existing unshipped order:
 
     const out = await runTikTokInbound();
     return res.status(200).json({ ok: true, processed: Boolean(out) });
+  });
+
+  // =========================================================================
+  // 2D. IMO ANDROID NOTIFICATION WEBHOOK BRIDGE (AutoResponder / MacroDroid -> Saika AI!)
+  // =========================================================================
+  app.get('/api/webhooks/imo', (_req, res) => {
+    res.status(200).json({ ok: true, channel: 'imo', mode: 'android_notification_bridge' });
+  });
+
+  app.post('/api/webhooks/imo', async (req, res) => {
+    try {
+      const cfg = getOmniConfig();
+      const imoCfg = cfg.imo || { enabled: true, aiAutoReply: true, bridgeSecret: '' };
+      if (!imoCfg.enabled) {
+        return res.status(200).json({ ok: true, replies: [] });
+      }
+      const providedSecret = String(req.query?.secret || req.headers['x-imo-secret'] || req.body?.secret || '').trim();
+      if (imoCfg.bridgeSecret && providedSecret !== imoCfg.bridgeSecret) {
+        return res.status(403).json({ ok: false, error: 'Invalid imo bridge secret', replies: [] });
+      }
+
+      const b = req.body || {};
+      // Supports BOTH AutoResponder ({ query: { sender, message } }) AND MacroDroid/Generic ({ sender, message/text })
+      const senderRaw = String(b.query?.sender || b.sender || b.from || b.phone || b.name || '').trim();
+      const msgText = String(b.query?.message || b.message || b.text || b.body || '').trim();
+      if (!senderRaw || !msgText) {
+        return res.status(200).json({ ok: true, replies: [] });
+      }
+
+      const senderKey = senderRaw.toLowerCase().replace(/[^a-z0-9+]/g, '').slice(0, 48) || `imo_${Date.now()}`;
+      const out = await processIncomingOmnichannelMessage({
+        channel: 'imo',
+        externalUserId: senderKey,
+        customerName: senderRaw,
+        text: msgText,
+        externalMsgId: `imo_${senderKey}_${Date.now()}`,
+        skipDebounce: true,
+      });
+
+      // Extract the latest Saika AI reply generated for this thread
+      let replyText = '';
+      if (out?.replyText) {
+        replyText = String(out.replyText).trim();
+      } else {
+        const store = loadOmniStore();
+        const thr = (store.threads || []).find((t) => t.channel === 'imo' && t.externalUserId === senderKey);
+        const lastAi = thr ? [...(thr.messages || [])].reverse().find((m) => m.from === 'ai' || m.sender === 'ai') : null;
+        if (lastAi && (Date.now() - new Date(lastAi.at || lastAi.createdAt || 0).getTime() < 20000)) {
+          replyText = String(lastAi.text || '').trim();
+        }
+      }
+
+      return res.status(200).json({
+        ok: true,
+        reply: replyText,
+        replies: replyText ? [{ message: replyText }] : [],
+      });
+    } catch (e) {
+      console.error('[imo Bridge Error]:', e?.message || e);
+      return res.status(200).json({ ok: false, replies: [] });
+    }
   });
 
   // =========================================================================

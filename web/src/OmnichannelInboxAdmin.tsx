@@ -5,7 +5,7 @@ import { useStoreLanguage } from './language';
 import { CommentAutomationPanel } from './CommentAutomationPanel';
 import { OmnichannelMarketingModal } from './OmnichannelMarketingModal';
 
-type OmniChannel = 'whatsapp' | 'messenger' | 'instagram' | 'telegram' | 'tiktok' | 'web_chat';
+type OmniChannel = 'whatsapp' | 'messenger' | 'instagram' | 'telegram' | 'tiktok' | 'imo' | 'web_chat';
 
 interface OmniThreadSummary {
   id: string;
@@ -66,6 +66,7 @@ const CHANNEL_META: Record<OmniChannel, { label: string; color: string; bg: stri
   instagram: { label: 'Instagram', color: '#f472b6', bg: 'rgba(236, 72, 153, 0.15)', border: 'rgba(244, 114, 182, 0.38)' },
   telegram: { label: 'Telegram', color: '#29A8EB', bg: 'rgba(41, 168, 235, 0.15)', border: 'rgba(56, 189, 248, 0.38)' },
   tiktok: { label: 'TikTok', color: '#2dd4bf', bg: 'rgba(0, 242, 234, 0.14)', border: 'rgba(45, 212, 191, 0.42)' },
+  imo: { label: 'imo', color: '#38bdf8', bg: 'rgba(14, 165, 233, 0.16)', border: 'rgba(56, 189, 248, 0.45)' },
   web_chat: { label: 'Web Chat', color: '#f6dc93', bg: 'rgba(212, 175, 55, 0.14)', border: 'rgba(232, 197, 104, 0.38)' },
 };
 
@@ -134,6 +135,13 @@ function ChannelLogo({ channel, size = 16 }: { channel: OmniChannel; size?: numb
       </svg>
     );
   }
+  if (channel === 'imo') {
+    return (
+      <span style={{ display: 'inline-grid', placeItems: 'center', width: size, height: size, borderRadius: '50%', background: '#0ea5e9', color: '#fff', fontSize: Math.max(7, Math.round(size * 0.44)), fontWeight: 900, lineHeight: 1, flexShrink: 0 }}>
+        imo
+      </span>
+    );
+  }
   if (channel === 'tiktok') {
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>
@@ -173,7 +181,7 @@ export function OmnichannelInboxAdmin() {
   const L = useCallback((en: string, bn: string) => (isEn ? en : bn), [isEn]);
 
   const [threads, setThreads] = useState<OmniThreadSummary[]>([]);
-  const [counts, setCounts] = useState<Record<string, number>>({ all: 0, whatsapp: 0, messenger: 0, instagram: 0, telegram: 0, tiktok: 0, web_chat: 0, unread: 0 });
+  const [counts, setCounts] = useState<Record<string, number>>({ all: 0, whatsapp: 0, messenger: 0, instagram: 0, telegram: 0, tiktok: 0, imo: 0, web_chat: 0, unread: 0 });
   const [channelFilter, setChannelFilter] = useState<'all' | OmniChannel>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'unread' | 'ai' | 'staff'>('all');
   const [searchQ, setSearchQ] = useState('');
@@ -223,7 +231,7 @@ export function OmnichannelInboxAdmin() {
   const [showMarketingModal, setShowMarketingModal] = useState(false);
   const [optInBusy, setOptInBusy] = useState(false);
   const [syncHistoryBusy, setSyncHistoryBusy] = useState(false);
-  const [setupTab, setSetupTab] = useState<'telegram' | 'meta' | 'tiktok' | 'ai' | 'comments'>('telegram');
+  const [setupTab, setSetupTab] = useState<'telegram' | 'meta' | 'tiktok' | 'imo' | 'ai' | 'comments'>('telegram');
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupMsg, setSetupMsg] = useState('');
   const [showSimModal, setShowSimModal] = useState(false);
@@ -817,7 +825,7 @@ export function OmnichannelInboxAdmin() {
             </div>
             {/* Official Brand Logo Health Strip */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 6, flexWrap: 'wrap' }}>
-              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'tiktok', 'web_chat'] as OmniChannel[]).map((ch) => {
+              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'tiktok', 'imo', 'web_chat'] as OmniChannel[]).map((ch) => {
                 const h = channelHealth[ch];
                 const ok = Boolean(h?.connected);
                 return (
@@ -970,7 +978,7 @@ export function OmnichannelInboxAdmin() {
                 <span>{L('All', 'সব')}</span>
                 <span style={{ fontSize: 10, opacity: 0.85 }}>{counts.all || 0}</span>
               </button>
-              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'tiktok', 'web_chat'] as OmniChannel[]).map((ch) => {
+              {(['whatsapp', 'messenger', 'instagram', 'telegram', 'tiktok', 'imo', 'web_chat'] as OmniChannel[]).map((ch) => {
                 const active = channelFilter === ch;
                 const meta = CHANNEL_META[ch];
                 return (
@@ -1904,6 +1912,27 @@ export function OmnichannelInboxAdmin() {
               </button>
               <button
                 type="button"
+                onClick={() => { setSetupTab('imo'); setSetupMsg(''); }}
+                style={{
+                  padding: '9px 6px',
+                  borderRadius: 10,
+                  border: setupTab === 'imo' ? '1px solid rgba(56,189,248,0.6)' : '1px solid rgba(255,255,255,0.08)',
+                  background: setupTab === 'imo' ? 'rgba(14,165,233,0.16)' : 'rgba(255,255,255,0.03)',
+                  color: setupTab === 'imo' ? '#7dd3fc' : '#94a3b8',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                }}
+              >
+                <ChannelLogo channel="imo" size={14} />
+                <span>imo</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => { setSetupTab('comments'); setSetupMsg(''); }}
                 style={{
                   padding: '9px 8px',
@@ -2203,6 +2232,53 @@ export function OmnichannelInboxAdmin() {
                     {L('Save Only', 'শুধু সেভ')}
                   </button>
                 </div>
+              </div>
+            )}
+
+            {setupTab === 'imo' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ padding: 12, borderRadius: 10, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(56,189,248,0.3)', fontSize: 12, color: '#bae6fd', lineHeight: 1.55 }}>
+                  <strong>imo Android Webhook Bridge (Saika AI Auto-Reply):</strong> অফিসের Android ফোনে আসল imo অ্যাপ চালু রেখে Play Store-এর <strong>AutoResponder</strong> বা <strong>MacroDroid</strong> অ্যাপে নিচের Webhook URL বসিয়ে দিলেই Saika AI অটো-রিপ্লাই দেবে এবং সব imo চ্যাট এই ইনবক্সে সেভ হবে।
+                </div>
+                <div style={{ padding: 10, borderRadius: 9, background: '#090b12', border: '1px solid rgba(255,255,255,0.12)', fontSize: 12, color: '#7dd3fc', wordBreak: 'break-all' }}>
+                  <strong>imo Webhook URL:</strong> {typeof window !== 'undefined' ? `${window.location.origin}/api/webhooks/imo` : 'https://metrroma.com/api/webhooks/imo'}
+                </div>
+                <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: '#e2e8f0' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={config?.imo?.enabled !== false}
+                      onChange={(e) => setConfig((c: any) => ({ ...c, imo: { ...(c?.imo || {}), enabled: e.target.checked } }))}
+                    />
+                    <span>Enable imo Bridge</span>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={config?.imo?.aiAutoReply !== false}
+                      onChange={(e) => setConfig((c: any) => ({ ...c, imo: { ...(c?.imo || {}), aiAutoReply: e.target.checked } }))}
+                    />
+                    <span>Saika AI Auto-Reply on imo</span>
+                  </label>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>Bridge Secret Key (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="Optional secret (pass as ?secret=... or x-imo-secret header)"
+                    value={config?.imo?.bridgeSecret || ''}
+                    onChange={(e) => setConfig((c: any) => ({ ...c, imo: { ...(c?.imo || {}), bridgeSecret: e.target.value } }))}
+                    style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.14)', background: '#090b12', color: '#fff', fontSize: 12.5 }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={setupBusy}
+                  onClick={handleSaveConfig}
+                  style={{ padding: '10px 14px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #0ea5e9, #0284c7)', color: '#fff', fontWeight: 800, fontSize: 12.5, cursor: 'pointer' }}
+                >
+                  {setupBusy ? 'Saving...' : '💾 Save imo Settings'}
+                </button>
               </div>
             )}
 
