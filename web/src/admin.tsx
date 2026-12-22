@@ -23,6 +23,7 @@ import { StaffEnterpriseHub } from './StaffEnterpriseHub';
 import { CorporateTeamPortal } from './CorporateTeamPortal';
 import { CeoDailyReportStudio } from './CeoDailyReportStudio';
 import RealProfitDashboard from './RealProfitDashboard';
+import CourierFinanceHub from './CourierFinanceHub';
 import { BD_GEO } from './bd-geo';
 
 const KEY = 'dot_admin';
@@ -2572,7 +2573,7 @@ export function Admin() {
   const canUseSaika = role === 'owner' || !!me?.canAccessSaika || !!perms.canAccessSaika;
   const customTabs = role !== 'owner' && Array.isArray(me?.allowedTabs) && me.allowedTabs.length > 0 ? me.allowedTabs : null;
   const allowed = role === 'owner'
-    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'omnichannel_inbox', 'content_studio', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'staff_hub', 'integrations', 'settings']
+    ? ['dashboard', 'saika', 'orders', 'scanner', 'campaigns', 'finance', 'reports', 'payment_gateways', 'omnichannel_inbox', 'content_studio', 'web_chat', 'whatsapp', 'message_marketing', 'calls', 'emails', 'push_popups', 'backup', 'customers', 'courier_finance', 'courier_intelligence', 'products', 'categories', 'colors', 'reviews', 'landings', 'media', 'coupons', 'fraud', 'staff', 'staff_hub', 'integrations', 'settings']
     : customTabs
       ? Array.from(new Set(['staff_hub', ...customTabs, ...(canUseSaika ? ['saika'] : [])]))
       : role === 'manager'
@@ -2667,7 +2668,7 @@ export function Admin() {
 
   const [activeSubItem, setActiveSubItem] = useState<string>(() => ({
     saika: 'Command Center',
-    orders: 'Order List', scanner: 'Scan To Update', fraud: 'Fraud & Risk Protection', courier_intelligence: 'Courier Intelligence DB',
+    orders: 'Order List', scanner: 'Scan To Update', fraud: 'Fraud & Risk Protection', courier_finance: 'Courier Balance & Withdrawals', courier_intelligence: 'Courier Intelligence DB',
     campaigns: 'Ad Profit Analysis', products: 'Product List', categories: 'Categories',
     colors: 'Color Palette', landings: 'Landing Pages', media: 'Media Library',
     web_chat: 'Website Live Chat', whatsapp: 'WhatsApp Automation', emails: 'Business Webmail', push_popups: 'Push Notifications',
@@ -2692,6 +2693,7 @@ export function Admin() {
     const groupForNav: Record<string, string> = {
       saika: 'saika_ai',
       orders: 'approved_orders',
+      courier_finance: 'courier_hub',
       courier_intelligence: 'courier_hub',
       scanner: 'courier_hub',
       fraud: 'courier_hub',
@@ -2761,6 +2763,7 @@ export function Admin() {
       coupons: 'purchase',
       customers: 'task_followup',
       reviews: 'task_followup',
+      courier_finance: 'courier_hub',
       courier_intelligence: 'courier_hub',
       scanner: 'courier_hub',
       fraud: 'courier_hub',
@@ -3338,6 +3341,7 @@ export function Admin() {
               <circle cx="18.5" cy="18.5" r="2.5" />
             </svg>,
             [
+              { id: 'courier_finance', label: 'Courier Balance & Withdrawals', action: () => { setNav('courier_finance'); setActiveSubItem('Courier Balance & Withdrawals'); setMobileMenuOpen(false); } },
               { id: 'courier_intelligence', label: 'Courier Intelligence DB', action: () => { setNav('courier_intelligence'); setActiveSubItem('Courier Intelligence DB'); setMobileMenuOpen(false); } },
               { id: 'integrations', label: 'Courier API Setup' },
               { id: 'finance', label: 'Courier Invoice Upload', action: navigateToCourierReconcile },
@@ -3666,6 +3670,7 @@ export function Admin() {
         {cur === 'media' && <MediaAdmin />}
         {cur === 'coupons' && <CouponsAdmin />}
         {cur === 'fraud' && <FraudDetectorAdmin />}
+        {cur === 'courier_finance' && <CourierFinanceHub />}
         {cur === 'courier_intelligence' && <CourierIntelligenceAdmin />}
         {cur === 'staff' && <StaffAdmin />}
         {cur === 'staff_hub' && <StaffEnterpriseHub me={me} onOpenOrder={(oid) => navigateOrders('Order List', 'all', oid)} />}
