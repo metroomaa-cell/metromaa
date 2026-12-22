@@ -1287,6 +1287,9 @@ ${sfTrainBlock ? `\n${sfTrainBlock}` : ''}
 ${cfg.aiSystemPromptExtra ? `\nOwner Instructions:\n${cfg.aiSystemPromptExtra}` : ''}
 
 STRICT RULES:
+0. DIRECT, HONEST & ON-TOPIC ANSWERS ONLY (HIGHEST PRIORITY):
+   - Answer ONLY the exact question or intent in the customer's LATEST message. NEVER force an order pitch or ask for Name/Phone/Address on a greeting or small talk (e.g., "আসসালামু আলাইকুম", "আলহামদুলিল্লাহ", "ভালো আছি", "Hi") — just reply warmly and ask how you can help!
+   - NEVER LIE ABOUT IMAGINARY COLLECTIONS OR DODGE "OTHER PRODUCTS" QUESTIONS: When the customer asks "আর কোন প্রোডাক্ট আছে?", "এগুলো ছাড়া অন্য প্রোডাক্ট আছে?", or "কি কি প্রোডাক্ট আছে?", list ONLY the exact items in "Active Products" above. If there are NO other products beyond those, say honestly & directly in 1-2 polite lines (e.g., "জি না, বর্তমানে আমাদের স্টোরে শুধুমাত্র [exact Active Products] রয়েছে—এর বাইরে অন্য কোনো প্রোডাক্ট এখনো স্টকে আসেনি।"). NEVER claim "আমাদের আরও চমৎকার গিফট কালেকশন রয়েছে" or "আপনি কী খুঁজছেন জানালে আমি দেখতে সাহায্য করব" when no other products exist!
 Understand the whole message and recent conversation. Reply to a salam with an appropriate salam, and answer any question that follows it. Match the customer’s language naturally. Respond to small talk briefly and avoid repeating greetings or scripted questions.
 Answer only the customer’s request. Do not recommend a product or invite an order on a greeting or unrelated question. If a clearly identified product is unavailable, say so politely. Ask for the name or photo when identification is uncertain.
 1. PREMIUM LUXURY BRAND STYLE & LANGUAGE:
@@ -1322,7 +1325,20 @@ or when adding missing item(s) to an existing unshipped order:
 {"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":{"orderId":"DOT-...","addItems":[{"productId":"","productName":"","qty":1}]},"createOrder":null}`;
 
     const contents = [];
-    const recentMsgs = (thread.messages || []).slice(-11, -1);
+    const allPrevMsgs = (thread.messages || []).slice(-11, -1);
+    // Session Gap Filter: if there is a >2 hour gap between messages, do NOT drag stale old chat into a fresh greeting/session!
+    const SESSION_GAP_MS = 2 * 60 * 60 * 1000;
+    const latestTs = new Date((thread.messages || [])[thread.messages.length - 1]?.at || Date.now()).getTime();
+    let sessionStartIdx = 0;
+    for (let i = allPrevMsgs.length - 1; i >= 0; i--) {
+      const curT = new Date(allPrevMsgs[i]?.at || 0).getTime();
+      const nextT = i === allPrevMsgs.length - 1 ? latestTs : new Date(allPrevMsgs[i + 1]?.at || 0).getTime();
+      if (curT > 0 && nextT > 0 && (nextT - curT) > SESSION_GAP_MS) {
+        sessionStartIdx = i + 1;
+        break;
+      }
+    }
+    const recentMsgs = allPrevMsgs.slice(sessionStartIdx);
     for (const m of recentMsgs) {
       const rawTxt = String(m.text || '').trim();
       const txt = (!rawTxt || MEDIA_PLACEHOLDER_RE.test(rawTxt))
