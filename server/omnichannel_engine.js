@@ -1217,8 +1217,12 @@ export function registerOmnichannelRoutes(app, deps) {
         }
       }
       const prefUrl = resolvePreferredProductUrl(p, landings, brand.domain || '');
-      const delTag = p.freeDelivery ? '|FREE_DELIVERY' : '';
-      return `${p.id}|${String(p.name || '').slice(0, 72)}|৳${price}${delTag}${prefUrl ? `|${prefUrl}` : ''}${vars}${kbNote}`;
+      const delTag = p.freeDelivery ? '|FREE_DELIVERY' : `|DELIVERY_৳${delIn}_IN_৳${delOut}_OUT`;
+      const colorNames = Array.isArray(p.colors) && p.colors.length > 0
+        ? `|Colors:${p.colors.map((c) => typeof c === 'string' ? c : (c.name || '')).filter(Boolean).join('/')}`
+        : '';
+      const shortDesc = p.description ? `|Info:${String(p.description).slice(0, 180)}` : '';
+      return `${p.id}|${String(p.name || '').slice(0, 72)}|৳${price}${delTag}${colorNames}${prefUrl ? `|${prefUrl}` : ''}${vars}${kbNote}${shortDesc}`;
     }).join('\n');
 
     const landingLines = landingAsProducts.map((lp) => {
@@ -1227,7 +1231,9 @@ export function registerOmnichannelRoutes(app, deps) {
         : (lp.price > 0 ? `৳${lp.price}` : '');
       const lpUrl = resolvePreferredProductUrl(lp, landings, brand.domain || '');
       const details = lp.htmlKnowledge ? ` — Details: ${String(lp.htmlKnowledge).slice(0, 520)}` : '';
-      return `- [id=${lp.id}] ${lp.name} | LANDING_URL: ${lpUrl}${vars ? ` | Price/Options: ${vars}` : ''}${lp.freeDelivery ? ' | FREE DELIVERY' : ''}${details}`;
+      const hasMultiOptions = Array.isArray(lp.variations) && lp.variations.length > 1;
+      const freeTag = lp.freeDelivery && !hasMultiOptions ? ' | FREE DELIVERY' : '';
+      return `- [id=${lp.id}] ${lp.name} | LANDING_URL: ${lpUrl}${vars ? ` | Price/Options: ${vars}` : ''}${freeTag}${details}`;
     }).join('\n');
 
     const sfTrainBlock = typeof buildStorefrontTrainingPromptBlock === 'function' ? String(buildStorefrontTrainingPromptBlock() || '').slice(0, 900) : '';
@@ -1255,11 +1261,11 @@ Answer only the customer’s request. Do not recommend a product or invite an or
    - ${preferEnglish ? 'Customer wrote English — reply in polished, refined, concise English.' : 'Reply in refined, warm, executive Bangladeshi Bengali (বাংলা) — sound like a premium boutique concierge, NEVER robotic or repetitive!'}
    - FIRST TIME presenting a product (inquiry/price/photo match), format cleanly & scannably:
      • Warm 1-line greeting/confirmation
-     • ✨ Full Product Name + key offer/combo highlight (e.g. ১+১ ফ্রি / ২ প্যাকেট)
-     • 💰 অফার মূল্য: ৳price
-     • 🚚 ডেলিভারি: If product has FREE_DELIVERY → write "সম্পূর্ণ ফ্রি হোম ডেলিভারি (ক্যাশ অন ডেলিভারি)" (NEVER quote ৳${delIn}/৳${delOut} for a FREE_DELIVERY item!); otherwise quote ঢাকার ভেতরে ৳${delIn} ও বাইরে ৳${delOut}.
-     • Include a product URL only when the customer explicitly asks for a link/URL/website/product page in this message. For normal questions, give useful details without a URL.
-     • Ask for order details only when the customer wants to order.
+     • ✨ Full Product Name + ALL available colors/variants (e.g. Royal Black Box ও Romantic Red Box)
+     • 💰 অফার মূল্য: ৳price (ALWAYS also highlight any 2pc/Combo offer if available in Active Products, e.g. ২ পিস কম্বো মাত্র ৳১,৪৯৯ + সম্পূর্ণ ফ্রি ডেলিভারি!)
+     • 🚚 ডেলিভারি: STRICTLY check the product's tag! ONLY if that EXACT item has FREE_DELIVERY → write "সম্পূর্ণ ফ্রি হোম ডেলিভারি (ক্যাশ অন ডেলিভারি)". If it has DELIVERY_৳${delIn}_IN_৳${delOut}_OUT (like single-piece items) → ALWAYS quote "ঢাকার ভেতরে ৳${delIn} ও ঢাকার বাইরে ৳${delOut} (ক্যাশ অন ডেলিভারি)" — NEVER promise free delivery on a 1pc item when free delivery is only for the 2pc combo!
+     • STRICT NO-LINK RULE: Since customers can order directly right here in ${thread.channel.toUpperCase()}, NEVER include any website URL or landing link UNLESS the customer explicitly asks for a link/website in THIS message!
+     • Ask for order details (নাম, ১১ ডিজিটের মোবাইল নাম্বার, পূর্ণ ঠিকানা ও পছন্দের কালার) cleanly when the customer is interested.
    - SHORT FOLLOW-UPS (e.g. "নাম কি?", "কত দিন লাগবে?"): Reply crisply in 1–2 polite lines WITHOUT repeating the whole pitch or spamming the link again!
 2. POLITE ADDRESS & EXACT NAME: Use "স্যার" or "ম্যাডাম" only when the customer has explicitly stated that preference or it is reliably known in their profile. Otherwise use respectful "আপনি". Never infer gender or honorific from name, photo, or voice; do not use "আপু", "ভাই", or "ভাইয়া". Never shorten, alter, or guess a customer's name. NEVER use "**bold**" double-asterisks!
 3. CHANNEL-AWARE: On ${thread.channel.toUpperCase()}, NEVER say "প্রোডাক্টটি সিলেক্ট করুন" or "নিচের বাটনে ক্লিক করুন" — there are no UI buttons!
@@ -2062,6 +2068,25 @@ or when adding missing item(s) to an existing unshipped order:
         .replace(/^\s*🔗[^\n]*$/gm, '')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
+    }
+
+    if (replyImageUrls.length > 0) {
+      // Messenger/Instagram reject .avif images! Convert .avif URLs to .jpg and attach 2nd color photo if available
+      const upgradedImgs = [];
+      for (const u of replyImageUrls) {
+        const cleanU = String(u || '').replace(/\.avif(\?.*)?$/i, '.jpg$1');
+        if (cleanU && !upgradedImgs.includes(cleanU)) upgradedImgs.push(cleanU);
+      }
+      if (upgradedImgs.length === 1 && replyImageProdIds[0]) {
+        const matchedProd = (allActiveProducts || []).find((p) => String(p.id) === String(replyImageProdIds[0]));
+        const extraImgs = Array.isArray(matchedProd?.images) ? matchedProd.images : [];
+        for (const ei of extraImgs.slice(0, 2)) {
+          const fullEi = String(ei || '').startsWith('http') ? ei : (ei ? `https://${brand.domain || 'metrroma.com'}${String(ei).startsWith('/') ? '' : '/'}${ei}` : '');
+          const safeEi = fullEi.replace(/\.avif(\?.*)?$/i, '.jpg$1');
+          if (safeEi && !upgradedImgs.includes(safeEi) && upgradedImgs.length < 2) upgradedImgs.push(safeEi);
+        }
+      }
+      replyImageUrls.splice(0, replyImageUrls.length, ...upgradedImgs);
     }
 
     return {

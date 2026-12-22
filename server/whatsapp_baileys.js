@@ -754,24 +754,8 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
     return;
   }
 
-  // Honor persisted human takeover and escalation pauses before any bot workflow runs.
-  const automationPause = isAiPausedForChat(remoteJid, phone);
-  if (automationPause) {
-    console.log(`[Bot Silenced] Automation paused for ${remoteJid} (${automationPause.reason}) until the handoff window expires.`);
-    return;
-  }
-
-  // 0. Saika AI Corporate HR Two-Way Staff Check-In Reply Interceptor
-  if (_hrInboundWhatsAppHandler && phone && rawText) {
-    try {
-      const handledByHr = await _hrInboundWhatsAppHandler(phone, rawText);
-      if (handledByHr) return;
-    } catch (hrErr) {
-      console.error('[Saika HR WA Reply Intercept Error]:', hrErr?.message || hrErr);
-    }
-  }
-
   // 0a. Saika CEO Assistant (Owner-Only WhatsApp AI + Optional HR/Manager Cost-Entry Reply)
+  // Runs BEFORE automationPause so Owner's live CEO queries are NEVER silenced!
   if (_ownerCeoWhatsAppHandler && phone && phone.length >= 10) {
     try {
       const isOwnerAudio = isWhatsAppAudioMessage(m);
@@ -789,6 +773,23 @@ async function handleIncomingWhatsAppBotMessage(m, { shouldRunAutomation = true 
       }
     } catch (ceoErr) {
       console.error('[Saika CEO WA Intercept Error]:', ceoErr?.message || ceoErr);
+    }
+  }
+
+  // Honor persisted human takeover and escalation pauses before any bot workflow runs.
+  const automationPause = isAiPausedForChat(remoteJid, phone);
+  if (automationPause) {
+    console.log(`[Bot Silenced] Automation paused for ${remoteJid} (${automationPause.reason}) until the handoff window expires.`);
+    return;
+  }
+
+  // 0. Saika AI Corporate HR Two-Way Staff Check-In Reply Interceptor
+  if (_hrInboundWhatsAppHandler && phone && rawText) {
+    try {
+      const handledByHr = await _hrInboundWhatsAppHandler(phone, rawText);
+      if (handledByHr) return;
+    } catch (hrErr) {
+      console.error('[Saika HR WA Reply Intercept Error]:', hrErr?.message || hrErr);
     }
   }
 
