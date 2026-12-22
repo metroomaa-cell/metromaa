@@ -1703,6 +1703,93 @@ function printDoc(title: string, inner: string) {
 }
 function printInvoice(o: any) { printDoc(o.id, invoiceBody(o)); }
 function printInvoices(list: any[]) { if (list.length) printDoc('invoices', list.map(invoiceBody).join('')); }
+function extractOrderGiftNote(o: any) {
+  const raw = String(o?.giftNote || o?.customer?.giftNote || o?.customer?.note || o?.note || '').trim();
+  const m = raw.match(/(?:gift\s*note|wish\s*note|গিফট\s*নোট)\s*[:\-–]\s*(.+)/i);
+  if (m && m[1]) return m[1].trim();
+  if (/^\[EXCHANGE PARCEL\]/i.test(raw)) return '';
+  return raw;
+}
+function printThermalGiftNote(o: any) {
+  updateLiveSettingsCache();
+  const h = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  const brand = h.includes('secrate') ? 'SECRATE' : h.includes('minmoy') ? 'MINMOY' : (h.includes('metrroma') || h.includes('metromaa')) ? 'METRROMA' : 'TIMEBOOST';
+  const initialNote = extractOrderGiftNote(o) || 'তোমার জন্য ছোট্ট একটি ভালোবাসার উপহার। সবসময় ভালো থেকো, হাসিখুশি থেকো।';
+  const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Gift Note #${esc(o?.id || '')}</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Hind+Siliguri:wght@500;600;700&display=swap" />
+<style>
+  @page { margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #141122; font-family: 'Hind Siliguri', sans-serif; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .toolbar { width: 100%; max-width: 440px; background: #1e1933; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 14px; color: #f8fafc; display: flex; flex-direction: column; gap: 10px; }
+  .toolbar textarea { width: 100%; min-height: 76px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: #0d0b17; color: #fff; padding: 8px 10px; font-family: inherit; font-size: 13.5px; resize: vertical; }
+  .toolbar-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .tb-btn { padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: #2a2344; color: #e2e8f0; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .tb-btn.active { background: #7c3aed; border-color: #a78bfa; color: #fff; }
+  .tb-btn.print { background: #10b981; border-color: #34d399; color: #fff; padding: 8px 18px; font-size: 13px; }
+  .card { background: #ffffff; color: #000000; width: 76mm; padding: 5mm 4mm; text-align: center; border-radius: 4px; box-shadow: 0 12px 32px rgba(0,0,0,0.45); }
+  .card.size-4x6 { width: 100mm; min-height: 132mm; padding: 9mm 7mm; display: flex; flex-direction: column; justify-content: center; }
+  .frame { border: 2px solid #000; padding: 2.5px; }
+  .frame-inner { border: 1px solid #000; padding: 7mm 5mm; display: flex; flex-direction: column; align-items: center; gap: 4mm; }
+  .crest { font-size: 18px; letter-spacing: 6px; line-height: 1; }
+  .kicker { font-family: 'Cormorant Garamond', Georgia, serif; font-size: 13px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; border-bottom: 1px solid #000; padding-bottom: 3px; }
+  .note { font-size: 15.5px; font-weight: 600; line-height: 1.65; white-space: pre-wrap; word-break: break-word; padding: 3mm 0; }
+  .card.size-4x6 .note { font-size: 18px; padding: 6mm 1mm; }
+  .divider { width: 32mm; height: 1px; background: #000; }
+  .sign { font-family: 'Cormorant Garamond', Georgia, serif; font-style: italic; font-size: 14px; font-weight: 700; }
+  .brand { font-size: 10px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; margin-top: 1mm; }
+  @media print {
+    body { background: #fff; padding: 0; margin: 0; }
+    .toolbar { display: none !important; }
+    .card { box-shadow: none; border-radius: 0; margin: 0 auto; }
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div style="font-size:13px;font-weight:700;">🎁 Thermal Gift Note Card — #${esc(o?.id || '')}</div>
+    <textarea id="noteInput" placeholder="কাস্টমারের কাস্টম নোট লিখুন বা এডিট করুন...">${esc(initialNote)}</textarea>
+    <div class="toolbar-row">
+      <div style="display:flex;gap:6px;">
+        <button type="button" id="btn80" class="tb-btn active" onclick="setSize('80mm')">80mm Thermal</button>
+        <button type="button" id="btn4x6" class="tb-btn" onclick="setSize('4x6')">4×6" Label</button>
+      </div>
+      <button type="button" class="tb-btn print" onclick="window.print()">🖨️ Print Gift Card</button>
+    </div>
+  </div>
+  <div id="card" class="card">
+    <div class="frame">
+      <div class="frame-inner">
+        <div class="crest">♡ ✦ ♡</div>
+        <div class="kicker">A Special Note For You</div>
+        <div id="noteOut" class="note">${esc(initialNote)}</div>
+        <div class="divider"></div>
+        <div class="sign">With Endless Love</div>
+        <div class="brand">${esc(brand)}</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const inp = document.getElementById('noteInput');
+    const out = document.getElementById('noteOut');
+    inp.addEventListener('input', () => { out.textContent = inp.value.trim() || ' '; });
+    function setSize(sz) {
+      const c = document.getElementById('card');
+      document.getElementById('btn80').classList.toggle('active', sz === '80mm');
+      document.getElementById('btn4x6').classList.toggle('active', sz === '4x6');
+      c.classList.toggle('size-4x6', sz === '4x6');
+    }
+  <\/script>
+</body>
+</html>`;
+  const w = window.open('', '_blank', 'width=520,height=680');
+  if (w) { w.document.write(html); w.document.close(); }
+}
 function printSlips(list: any[]) {
   if (!list.length) return;
   updateLiveSettingsCache();
@@ -9211,6 +9298,9 @@ function OrdersAdmin({
                 <button className="eye-btn" title="Print invoice" onClick={() => printInvoice(o)}>
                   <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M5 7V2.5h8V7M5 13H3.5V7.5h11V13H13M5 11h8v4.5H5z" /></svg>
                 </button>
+                <button className="eye-btn" title="Print Thermal Gift Note Card" onClick={() => printThermalGiftNote(o)} style={{ fontSize: 13 }}>
+                  🎁
+                </button>
                 {phone && (
                   <button
                     type="button"
@@ -12295,6 +12385,9 @@ function OrderDrawer({ o, orders, onClose, onSaved }: { o: any; orders?: any[]; 
             </button>
             <button className="sa-btn ghost" onClick={() => printInvoice({ ...o, customer: { ...o.customer, name: custName, phone: custPhone, address: custAddress }, items, delivery, discount, total: grandTotal })}>
               Print Invoice
+            </button>
+            <button className="sa-btn ghost" onClick={() => printThermalGiftNote({ ...o, customer: { ...o.customer, name: custName, phone: custPhone, address: custAddress } })}>
+              🎁 Print Gift Note
             </button>
           </div>
           <div className="sa-om-foot-right">
