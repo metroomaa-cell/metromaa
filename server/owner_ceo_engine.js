@@ -37,6 +37,7 @@ import {
   saveProductBuyingCost,
   computeRealProfitReport,
 } from './ads_profit_engine.js';
+import { computeCourierFinanceOverview } from './courier_finance_engine.js';
 
 const BD_OFFSET_MS = 6 * 60 * 60 * 1000;
 
@@ -159,9 +160,10 @@ export function formatProfitDigest(report, title = 'আজকের Real Profit 
   return lines.join('\n');
 }
 
-function buildLiveCeoSnapshot() {
+async function buildLiveCeoSnapshot() {
   const todayPnl = computeRealProfitReport({ range: 'today' });
   const monthPnl = computeRealProfitReport({ range: 'this_month' });
+  const courierFinance = await computeCourierFinanceOverview({ fetchLiveBalances: true }).catch(() => null);
   const cat = getCatalog();
   const lowStock = (cat?.products || [])
     .filter((p) => p && Number(p.stock ?? 999) <= 10)
@@ -217,6 +219,14 @@ function buildLiveCeoSnapshot() {
     lowStockProducts: lowStock,
     activeStaffCount: staffList.length,
     staffList,
+    courierFinance: courierFinance ? {
+      summary: courierFinance.summary,
+      liveBalances: courierFinance.liveBalances,
+      comparison: courierFinance.comparison,
+      stuckParcels: (courierFinance.stuckParcels || []).slice(0, 6),
+      cashMismatches: (courierFinance.cashMismatches || []).slice(0, 6),
+      pendingReturnHandovers: (courierFinance.pendingReturnHandovers || []).slice(0, 6),
+    } : null,
   };
 }
 
@@ -225,7 +235,7 @@ async function askGeminiCeo(question, audioBuffer = null, audioMime = 'audio/ogg
   if (!apiKey) {
     return null;
   }
-  const snapshot = buildLiveCeoSnapshot();
+  const snapshot = await buildLiveCeoSnapshot();
   const sysPrompt = `You are Saika, the loyal, razor-sharp personal CEO Business Assistant for the Store Owner of "${snapshot.storeName}".
 Answer the Owner's question in warm, concise, natural Bengali (max 8-12 lines, WhatsApp friendly with clean bullet points).
 STRICT RULES:
@@ -499,6 +509,12 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
       await sendDigestNow({ range: 'today', force: false });
     }
 
+    // E. Courier Finance Live Balance, Auto-Withdraw Detect, Cash Mismatch & 5-Day Stuck Parcel Checks
+    await computeCourierFinanceOverview({
+      fetchLiveBalances: true,
+      sendOwnerAlert: sendToOwner,
+    }).catch(() => {});
+
     if (stateDirty) writeState(st);
   }
 
@@ -513,6 +529,7 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
   return {
     handleIncomingCeoWhatsApp,
     sendDigestNow,
+    sendToOwner,
     startScheduler,
     runScheduledChecks,
   };

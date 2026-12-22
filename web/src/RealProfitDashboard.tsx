@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
+import CourierFinanceHub from './CourierFinanceHub';
 
 const ADMIN_TOKEN_KEY = 'dot_admin';
 
@@ -21,7 +22,7 @@ function fmtTk(n: any) {
 }
 
 export interface RealProfitDashboardProps {
-  initialSubTab?: 'products' | 'campaigns' | 'daily_spend';
+  initialSubTab?: 'products' | 'campaigns' | 'daily_spend' | 'courier_finance';
   onViewOrders?: (campaign: string) => void;
   onOpenAdsConfig?: () => void;
 }
@@ -34,7 +35,7 @@ export default function RealProfitDashboard({
   const [range, setRange] = useState<'today' | 'yesterday' | '7d' | '30d' | 'this_month' | 'all' | 'custom'>('7d');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [subTab, setSubTab] = useState<'products' | 'campaigns' | 'daily_spend'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'products' | 'campaigns' | 'daily_spend' | 'courier_finance'>(initialSubTab);
 
   const [report, setReport] = useState<any>(null);
   const [catalogProducts, setCatalogProducts] = useState<any[]>([]);
@@ -504,6 +505,7 @@ export default function RealProfitDashboard({
           ['products', `📦 Product-Wise Real P&L (${(report?.products || []).length})`],
           ['campaigns', `🎯 Campaign-Wise ROI (${(report?.campaigns || []).length})`],
           ['daily_spend', `💸 Daily Ad Spend Ledger (${(report?.dailySpends || []).length})`],
+          ['courier_finance', '🏦 Courier Balance & Withdrawals (Owner)'],
         ] as const).map(([k, lbl]) => (
           <button
             key={k}
@@ -738,6 +740,8 @@ export default function RealProfitDashboard({
           </div>
         </div>
       )}
+      {/* TAB 4: OWNER COURIER FINANCE HUB */}
+      {subTab === 'courier_finance' && <CourierFinanceHub />}
     </div>
   );
 }

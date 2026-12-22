@@ -43,6 +43,7 @@ import { registerCorporateHrAndSupervisorRoutes, validateEmployeeAccess, generat
 import { registerVoiceRoutes, generateAutoVoiceIfEligible, synthesizeSaikaVoice, loadVoiceConfig } from './voice_engine.js';
 import { registerAdsProfitRoutes } from './ads_profit_engine.js';
 import { createOwnerCeoEngine } from './owner_ceo_engine.js';
+import { registerCourierFinanceRoutes } from './courier_finance_engine.js';
 
 let omniNotifyOrderLifecycle = null;
 let staffEnterpriseApi = null;
@@ -5601,6 +5602,11 @@ registerAdsProfitRoutes(app, {
   requireRole,
   sendDigestNow: (opts) => ownerCeoApi.sendDigestNow(opts),
 });
+registerCourierFinanceRoutes(app, {
+  adminAuth,
+  requireRole,
+  sendOwnerAlert: (text) => ownerCeoApi.sendToOwner(text),
+});
 
 // Register AI Content Studio & Regular Auto-Publisher (Posters, High-Demand Videos, 5★ Review Cards & Screenshots)
 registerContentStudioRoutes(app, {
@@ -6165,8 +6171,12 @@ async function courierStatus(acc, consignment) {
         headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' },
       });
       const data = await r.json();
-      const raw = data?.data?.order_status || data?.order_status || '';
-      return { ok: r.ok, raw, mapped: mapCourierStatus(raw), riderNote: data?.data?.status_reason || '' };
+      const d = data?.data || {};
+      const raw = d.order_status || data?.order_status || '';
+      const deliveryFee = Number(d.delivery_fee ?? d.total_fee ?? 0) || 0;
+      const codFee = Number(d.cod_fee ?? 0) || 0;
+      const collectedAmount = d.collected_amount != null ? Number(d.collected_amount) : (d.paid_amount != null ? Number(d.paid_amount) : null);
+      return { ok: r.ok, raw, mapped: mapCourierStatus(raw), riderNote: d.status_reason || '', deliveryFee, codFee, collectedAmount };
     } catch (err) {
       return { ok: false, error: String(err.message || err) };
     }
@@ -6213,7 +6223,10 @@ async function courierStatus(acc, consignment) {
       const riderNote = String(d.note || d.reason || d.status_reason || d.order?.status_reason || d.comment || '').trim();
       const attempt = Number(d.attempt || d.delivery_attempts || 0) || 0;
       const courierUpdatedAt = String(d.updated_at || '').trim();
-      return { ok: r.ok, raw, mapped: mapCourierStatus(raw), riderNote, attempt, courierUpdatedAt };
+      const deliveryFee = Number(d.delivery_fee ?? d.order?.delivery_fee ?? 0) || 0;
+      const codFee = Number(d.cod_fee ?? d.order?.cod_fee ?? 0) || 0;
+      const collectedAmount = d.collected_amount != null ? Number(d.collected_amount) : (d.order?.collected_amount != null ? Number(d.order.collected_amount) : null);
+      return { ok: r.ok, raw, mapped: mapCourierStatus(raw), riderNote, attempt, courierUpdatedAt, deliveryFee, codFee, collectedAmount };
     } catch (err) {
       return { ok: false, error: String(err.message || err) };
     }
@@ -6231,7 +6244,23 @@ async function courierStatus(acc, consignment) {
       const data = await r.json();
       const raw = data?.tracking?.[0]?.messageEn || data?.tracking?.[0]?.status || data?.status || '';
       const riderNote = data?.tracking?.[0]?.reason || '';
-      return { ok: r.ok, raw, mapped: mapCourierStatus(raw), riderNote };
+      let deliveryFee = 0;
+      let codFee = 0;
+      let collectedAmount = null;
+      try {
+        const ir = await fetch(`${baseUrl}/v1.0.0-beta/parcel/info/${consignment}`, {
+          headers: { 'API-ACCESS-TOKEN': authHeader, 'Accept': 'application/json' },
+        });
+        if (ir.ok) {
+          const idata = await ir.json().catch(() => ({}));
+          const p = idata?.parcel || idata?.data || {};
+          deliveryFee = Number(p.charge ?? p.delivery_charge ?? 0) || 0;
+          codFee = Number(p.cod_charge ?? 0) || 0;
+          if (p.collected_amount != null) collectedAmount = Number(p.collected_amount);
+          else if (p.cash_collection_amount != null && /deliver/i.test(raw)) collectedAmount = Number(p.cash_collection_amount);
+        }
+      } catch (_) {}
+      return { ok: r.ok, raw, mapped: mapCourierStatus(raw), riderNote, deliveryFee, codFee, collectedAmount };
     } catch (err) {
       return { ok: false, error: String(err.message || err) };
     }
@@ -6287,6 +6316,10 @@ async function syncOrderCourier(order, force) {
       riderNote: riderNote,
       attempt: r.attempt != null ? r.attempt : (c.attempt || 0),
       courierUpdatedAt: r.courierUpdatedAt || c.courierUpdatedAt || '',
+      actualDeliveryFee: r.deliveryFee > 0 ? r.deliveryFee : (c.actualDeliveryFee || 0),
+      actualCodFee: r.codFee > 0 ? r.codFee : (c.actualCodFee || 0),
+      collectedAmount: r.collectedAmount != null ? r.collectedAmount : (c.collectedAmount ?? null),
+      isPartialDelivery: /partial/i.test(rawStatus) || Boolean(c.isPartialDelivery),
       lastSync: new Date().toISOString(),
     },
   };

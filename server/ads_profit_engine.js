@@ -542,9 +542,17 @@ export function computeRealProfitReport({ range = '7d', from = '', to = '' } = {
     if (!isDateInBounds(bdDate, bounds)) continue;
 
     const totalAmt = Number(o.total || 0);
+    const effectiveRevenue = o.courier?.collectedAmount != null && Number(o.courier.collectedAmount) > 0
+      ? Number(o.courier.collectedAmount)
+      : totalAmt;
     const inside = isInsideDhakaOrder(o);
-    const actualCourierFee = inside ? pSettings.courierInsideDhaka : pSettings.courierOutsideDhaka;
-    const codFee = Math.round(totalAmt * (pSettings.codFeePct / 100));
+    const hasRealCourierFee = Number(o.courier?.actualDeliveryFee || 0) > 0;
+    const actualCourierFee = hasRealCourierFee
+      ? Number(o.courier.actualDeliveryFee)
+      : (inside ? pSettings.courierInsideDhaka : pSettings.courierOutsideDhaka);
+    const codFee = hasRealCourierFee
+      ? Number(o.courier.actualCodFee || 0)
+      : Math.round(effectiveRevenue * (pSettings.codFeePct / 100));
     const fullDeliveredCourierCost = actualCourierFee + codFee;
     const returnPenalty = (inside ? pSettings.returnFeeInsideDhaka : pSettings.returnFeeOutsideDhaka) + pSettings.packagingCostPerOrder;
     const isFreeDelivery = Number(o.delivery || 0) === 0;
@@ -597,18 +605,18 @@ export function computeRealProfitReport({ range = '7d', from = '', to = '' } = {
       cRow.expectedTransitProfit += exp;
     } else if (st === 'delivered') {
       deliveredOrders += 1;
-      deliveredSales += totalAmt;
+      deliveredSales += effectiveRevenue;
       deliveredCogs += orderCogs;
       deliveredCourierFees += fullDeliveredCourierCost;
       deliveredPackaging += pSettings.packagingCostPerOrder;
       if (isFreeDelivery) freeDeliveryHiddenCost += actualCourierFee;
 
-      const netCash = Math.max(0, totalAmt - fullDeliveredCourierCost);
+      const netCash = Math.max(0, effectiveRevenue - fullDeliveredCourierCost);
       if (o.payoutReceived) courierReconciledCash += netCash;
       else courierPendingCash += netCash;
 
       cRow.delivered += 1;
-      cRow.deliveredSales += totalAmt;
+      cRow.deliveredSales += effectiveRevenue;
       cRow.deliveredCogs += orderCogs;
       cRow.courierAndReturnLoss += fullDeliveredCourierCost;
       cRow.packagingCost += pSettings.packagingCostPerOrder;
