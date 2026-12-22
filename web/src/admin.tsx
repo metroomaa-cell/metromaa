@@ -29754,6 +29754,22 @@ function LandingsAdmin() {
                     Include the country code (e.g. 8801...) to link directly to WhatsApp chat.
                   </div>
                 </div>
+
+                <div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#38bdf8', marginBottom: 6 }}>
+                    <span style={{ display: 'inline-grid', placeItems: 'center', width: 16, height: 16, borderRadius: '50%', background: '#0ea5e9', color: '#fff', fontSize: 9, fontWeight: 800 }}>imo</span>
+                    <span>imo Contact Number</span>
+                  </label>
+                  <input
+                    value={f.imo || ''}
+                    onChange={(e) => setF((s: any) => ({ ...s, imo: e.target.value }))}
+                    placeholder="01633617136"
+                    style={{ width: '100%', padding: '9px 12px', background: '#13111f', color: '#fff', border: '1px solid rgba(56,189,248,0.3)', borderRadius: 6 }}
+                  />
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                    Shown as a 1-tap imo contact button on Thank-You &amp; Storefront pages (defaults to store phone if empty).
+                  </div>
+                </div>
               </div>
             </div>
           </div>

@@ -145,6 +145,7 @@ export function LandingThankYou({ slug }: { slug: string }) {
   const [upsellOffers, setUpsellOffers] = useState<any[]>([]);
   const [addingUpsellId, setAddingUpsellId] = useState('');
   const [upsellNotice, setUpsellNotice] = useState('');
+  const [imoCopied, setImoCopied] = useState(false);
 
   useEffect(() => {
     const oid = orderIdFromUrl || order?.id || '';
@@ -1348,6 +1349,21 @@ export function LandingThankYou({ slug }: { slug: string }) {
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M20.52 3.48A11.82 11.82 0 0 0 12.04 0C5.5 0 .18 5.32.18 11.86c0 2.09.55 4.13 1.59 5.93L0 24l6.38-1.67a11.84 11.84 0 0 0 5.66 1.44h.01c6.54 0 11.86-5.32 11.86-11.86 0-3.17-1.23-6.15-3.39-8.43ZM12.05 21.77h-.01a9.86 9.86 0 0 1-5.03-1.38l-.36-.21-3.79.99 1.01-3.69-.24-.38a9.85 9.85 0 0 1-1.51-5.24c0-5.46 4.44-9.9 9.91-9.9 2.64 0 5.13 1.03 7 2.9a9.84 9.84 0 0 1 2.9 7c0 5.46-4.44 9.91-9.88 9.91Zm5.43-7.42c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.25-.46-2.39-1.48-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35Z" /></svg>
                 <span>WhatsApp</span>
               </a>
+              <button
+                type="button"
+                className="lty-help-btn"
+                style={{ background: '#e0f2fe', borderColor: '#7dd3fc', color: '#0369a1' }}
+                onClick={() => {
+                  const imoNum = displayPhone;
+                  try { navigator.clipboard?.writeText(imoNum); } catch {}
+                  setImoCopied(true);
+                  setTimeout(() => setImoCopied(false), 3000);
+                }}
+                title="imo নাম্বার কপি করুন"
+              >
+                <span style={{ display: 'inline-grid', placeItems: 'center', width: 16, height: 16, borderRadius: '50%', background: '#0284c7', color: '#fff', fontSize: 8.5, fontWeight: 800 }}>imo</span>
+                <span>{imoCopied ? `কপি হয়েছে: ${displayPhone}` : 'imo'}</span>
+              </button>
               <a href={`tel:${telPhone}`} data-direct-tel="1" className="lty-help-btn">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" /></svg>
                 <span>{displayPhone}</span>
