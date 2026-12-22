@@ -299,13 +299,13 @@ export function registerOmnichannelRoutes(app, deps) {
     return stickyEnglish;
   }
 
-  async function callGeminiFastJson({ apiKey, apiKeys = [], systemPrompt, contents, maxOutputTokens = 850, timeoutMs = 18000, hasMedia = false }) {
+  async function callGeminiFastJson({ apiKey, apiKeys = [], systemPrompt, contents, maxOutputTokens = 850, timeoutMs = 25000, hasMedia = false }) {
     const keyPool = (Array.isArray(apiKeys) && apiKeys.length > 0 ? apiKeys : [apiKey]).filter(Boolean);
-    const firstTimeout = hasMedia ? Math.max(timeoutMs, 26000) : Math.max(timeoutMs, 18000);
+    const firstTimeout = hasMedia ? Math.max(timeoutMs, 30000) : Math.max(timeoutMs, 25000);
     const attempts = [
-      { model: 'gemini-3.5-flash-lite', tMs: firstTimeout, delayMs: 0 },
-      { model: 'gemini-3.5-flash', tMs: Math.max(18000, firstTimeout), delayMs: 250 },
-      { model: 'gemini-3.8-flash', tMs: 18000, delayMs: 0 },
+      { model: 'gemini-3.5-flash', tMs: firstTimeout, delayMs: 0 },
+      { model: 'gemini-3.8-flash', tMs: firstTimeout, delayMs: 150 },
+      { model: 'gemini-3.5-flash-lite', tMs: 22000, delayMs: 0 },
     ];
     for (const att of attempts) {
       const model = att.model;
@@ -819,7 +819,11 @@ export function registerOmnichannelRoutes(app, deps) {
     }
 
     if (channel === 'imo') {
-      return { ok: true, externalMsgId: `imo_${Date.now()}`, bridged: true };
+      return {
+        ok: false,
+        bridged: true,
+        error: 'imo-র অফিশিয়াল API নেই (শুধু অটো-রিপ্লাই কাজ করে) — ম্যানুয়াল মেসেজ ফোনের imo অ্যাপ থেকে পাঠান।',
+      };
     }
 
     if (channel === 'tiktok') {
@@ -2088,6 +2092,25 @@ or when adding missing item(s) to an existing unshipped order:
         replyText = preferEnglish
           ? `The standard delivery charge is ৳${delIn} inside Dhaka and ৳${delOut} outside Dhaka. Product offers may differ.`
           : `সাধারণ ডেলিভারি চার্জ ঢাকার ভেতরে ৳${delIn} এবং বাইরে ৳${delOut}। পণ্যের অফার অনুযায়ী চার্জ আলাদা হতে পারে।`;
+      } else if (allActiveProducts.length > 0 && /দাম|কত|price|offer|অফার|বক্স|box|গিফট|gift|প্রোডাক্ট|product|ছবি|pic|photo|কম্বো|combo|আছে|পাওয়া/i.test(userText)) {
+        // Smart Live Catalog Fallback: NEVER send robotic "তথ্য যাচাই করতে পারিনি" on price/product questions if Gemini times out!
+        const topProds = (rankedProducts.length > 0 ? rankedProducts : allActiveProducts).slice(0, 3);
+        const lines = topProds.map((p) => {
+          const sp = Number(p.salePrice || p.price || 0);
+          const delTxt = p.freeDelivery ? 'ফ্রি ডেলিভারি' : `ডেলিভারি চার্জ ঢাকার ভেতরে ৳${delIn} ও বাইরে ৳${delOut}`;
+          return `• ${p.name}: ৳${sp} (${delTxt})`;
+        });
+        replyText = preferEnglish
+          ? `Hello! Here are our current live offers:\n${lines.join('\n')}\nTo order right here, just share your Name, 11-digit Phone & Full Address!`
+          : `আসসালামু আলাইকুম! আমাদের বর্তমান অফার প্রাইস:\n${lines.join('\n')}\nসম্পূর্ণ ক্যাশ অন ডেলিভারি! অর্ডার করতে আপনার নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা লিখে পাঠিয়ে দিন।`;
+        for (const tp of topProds.slice(0, 2)) {
+          const rawImg = tp.image || (Array.isArray(tp.images) && tp.images[0]) || '';
+          const rImg = resolvePublicImageUrl(rawImg, brand);
+          if (rImg && !replyImageUrls.includes(rImg)) {
+            replyImageUrls.push(rImg);
+            replyImageProdIds.push(String(tp.id));
+          }
+        }
       } else {
         replyText = preferEnglish
           ? 'I could not verify an answer just now. Could you share the product name or clarify your question?'
@@ -2130,6 +2153,22 @@ or when adding missing item(s) to an existing unshipped order:
           const fullEi = String(ei || '').startsWith('http') ? ei : (ei ? `https://${brand.domain || 'metrroma.com'}${String(ei).startsWith('/') ? '' : '/'}${ei}` : '');
           const safeEi = fullEi.replace(/\.avif(\?.*)?$/i, '.jpg$1');
           if (safeEi && !upgradedImgs.includes(safeEi) && upgradedImgs.length < 2) upgradedImgs.push(safeEi);
+        }
+        // If still 1 photo and catalog has a sibling color/variant product (e.g. Black Box + Red Box), attach 2nd variant photo!
+        if (upgradedImgs.length === 1 && matchedProd?.name) {
+          const prefix2 = String(matchedProd.name).toLowerCase().split(/\s+/).slice(0, 2).join(' ');
+          if (prefix2.length >= 5) {
+            const sibling = (allActiveProducts || []).find((p) => (
+              String(p.id) !== String(matchedProd.id)
+              && String(p.name || '').toLowerCase().startsWith(prefix2)
+              && !/combo|কম্বো|2\s*pc/i.test(String(p.name || ''))
+            ));
+            if (sibling) {
+              const sibRaw = sibling.image || (Array.isArray(sibling.images) && sibling.images[0]) || '';
+              const sibUrl = resolvePublicImageUrl(sibRaw, brand).replace(/\.avif(\?.*)?$/i, '.jpg$1');
+              if (sibUrl && !upgradedImgs.includes(sibUrl)) upgradedImgs.push(sibUrl);
+            }
+          }
         }
       }
       replyImageUrls.splice(0, replyImageUrls.length, ...upgradedImgs);
@@ -4214,6 +4253,7 @@ Return ONLY this JSON object:
       status: 'confirmed',
       payment: 'cash_on_delivery',
       source: `manual_chat_${channel}`,
+      skipAutoWaConfirm: Boolean(sendConfirmToCustomer),
       giftNote: cleanGiftNote || undefined,
       chatOrigin: {
         channel,

@@ -15278,8 +15278,8 @@ async function synthesizeHumanVoiceMp3(rawText, voiceName = 'bn-BD-NabanitaNeura
 
   if (!clean) throw new Error('Clean speech text is empty');
 
-  // 1. Try Microsoft Edge Neural Female Voice (True Human Prosody & Bangladeshi Bangla)
-  if (EdgeTTSClass) {
+  // 1. Try Microsoft Edge Neural Female Voice (with 10-min circuit breaker on 429 rate-limit!)
+  if (EdgeTTSClass && Date.now() >= (globalThis.__edgeTtsCooldownUntil || 0)) {
     try {
       const selectedVoice = voiceName === 'bn-IN-TanishaaNeural' ? 'bn-IN-TanishaaNeural' : 'bn-BD-NabanitaNeural';
       const tts = new EdgeTTSClass({
@@ -15299,7 +15299,11 @@ async function synthesizeHumanVoiceMp3(rawText, voiceName = 'bn-BD-NabanitaNeura
         }
       }
     } catch (edgeErr) {
-      console.warn('[Saika Neural TTS] EdgeTTS temporary fallback:', edgeErr?.message || edgeErr);
+      const em = String(edgeErr?.message || edgeErr || '');
+      if (/429|timed out|timeout/i.test(em)) {
+        globalThis.__edgeTtsCooldownUntil = Date.now() + 10 * 60 * 1000;
+      }
+      console.warn('[Saika Neural TTS] EdgeTTS temporary fallback:', em);
     }
   }
 

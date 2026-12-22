@@ -294,6 +294,10 @@ export async function sendWhatsAppNotification(order, eventType) {
     console.log(`[WhatsApp Auto-Send] Skipped ${eventType}: order #${orderId} has no courier consignment.`);
     return { sent: false, reason: 'Courier shipment has not been booked' };
   }
+  if (eventType === 'confirmed' && currentOrder.skipAutoWaConfirm) {
+    console.log(`[WhatsApp Auto-Send] Skipped duplicate confirmed message for #${orderId} (already confirmed via /order chat).`);
+    return { sent: false, reason: 'Already confirmed directly in chat via /order' };
+  }
   if (eventType === 'night_confirmation' && ['cancelled', 'return', 'lost'].includes(String(currentOrder.status || '').toLowerCase())) {
     return { sent: false, reason: 'Order is no longer active' };
   }

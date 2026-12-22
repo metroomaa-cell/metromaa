@@ -415,8 +415,8 @@ function resolveWaGeminiKeys(waSettings, telForKey, igForKey) {
 
 async function callGeminiSmartAgent({ apiKey, apiKeys = [], systemPrompt, parts, hasMedia = false }) {
   const keyPool = (Array.isArray(apiKeys) && apiKeys.length > 0 ? apiKeys : [apiKey]).filter(Boolean);
-  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.8-flash'];
-  const timeoutMs = hasMedia ? 24000 : 18000;
+  const models = ['gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+  const timeoutMs = hasMedia ? 30000 : 25000;
   let lastError = null;
 
   for (const model of models) {
