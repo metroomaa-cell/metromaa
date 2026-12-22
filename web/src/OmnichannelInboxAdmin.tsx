@@ -396,7 +396,16 @@ export function OmnichannelInboxAdmin() {
       if (res.humanTakeover && activeThread) {
         setActiveThread((prev: any) => (prev ? { ...prev, humanTakeover: true } : prev));
       }
-      if (res.deliveryError) {
+      if (res.hiddenCommand && res.order) {
+        flash(
+          'ok',
+          L(
+            `⚡ Order #${res.order.id} auto-created (৳${res.order.total})${res.giftNote ? ' · 🎁 Gift Note saved!' : ''}`,
+            `⚡ অর্ডার #${res.order.id} অটো তৈরি হয়েছে (৳${res.order.total})${res.giftNote ? ' · 🎁 গিফট নোট সেভ হয়েছে!' : ''}`
+          )
+        );
+        loadThread(activeId, curSummary?.remoteJid || '', true);
+      } else if (res.deliveryError) {
         flash('err', L(`Saved locally, channel delivery failed: ${res.deliveryError}`, `সেভ হয়েছে কিন্তু চ্যানেলে যায়নি: ${res.deliveryError}`));
       } else {
         flash('ok', productId ? L('Product card sent', 'প্রোডাক্ট কার্ড পাঠানো হয়েছে') : L('Message sent', 'মেসেজ পাঠানো হয়েছে'));
@@ -1426,7 +1435,7 @@ export function OmnichannelInboxAdmin() {
                         handleSend();
                       }
                     }}
-                    placeholder={L('Reply as staff… (Enter to send · auto-pauses AI for this chat)', 'স্টাফ হিসেবে মেসেজ লিখুন… (Enter = পাঠান · রিপ্লাই দিলেই এই চ্যাটে AI অটো পজ হবে)')}
+                    placeholder={L('Reply as staff… (Type /order to auto-create order + gift note silently · Enter to send)', 'স্টাফ হিসেবে লিখুন… (অর্ডার + গিফট নোট অটো সেভ করতে /order লিখে Enter দিন — কাস্টমার /order দেখবে না)')}
                     style={{
                       flex: 1,
                       padding: '8px 11px',
@@ -1440,6 +1449,28 @@ export function OmnichannelInboxAdmin() {
                       lineHeight: 1.4,
                     }}
                   />
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => handleSend('/order')}
+                    title={L('Hidden /order: Auto-extract Name, Phone, Address, Product & Gift Note from chat and confirm order', 'হিডেন /order: চ্যাট থেকে নাম, ফোন, ঠিকানা, প্রোডাক্ট ও গিফট নোট অটো নিয়ে অর্ডার কনফার্ম করুন')}
+                    style={{
+                      height: 40,
+                      padding: '0 12px',
+                      borderRadius: 10,
+                      border: '1px solid rgba(52,211,153,0.45)',
+                      background: 'rgba(16,185,129,0.16)',
+                      color: '#6ee7b7',
+                      fontWeight: 800,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap',
+                      opacity: sending ? 0.6 : 1,
+                    }}
+                  >
+                    ⚡ /order
+                  </button>
                   <button
                     type="button"
                     disabled={sending || (!draft.trim() && !draftImage.trim())}

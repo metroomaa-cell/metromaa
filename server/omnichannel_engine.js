@@ -1312,7 +1312,8 @@ Answer only the customer’s request. Do not recommend a product or invite an or
 9. Output STRICT JSON ONLY:
 {"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":null}
 or when creating a single or multi-product combo order (include "discount": 0 or agreed negotiation discount):
-{"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","discount":0,"items":[{"productId":"","productName":"","qty":1}]}}
+{"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","discount":0,"giftNote":"","items":[{"productId":"","productName":"","qty":1}]}}
+(If the customer wrote a custom gift note / wish card message to include in the box, copy their EXACT message verbatim into "createOrder.giftNote"!)
 or when adding missing item(s) to an existing unshipped order:
 {"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":{"orderId":"DOT-...","addItems":[{"productId":"","productName":"","qty":1}]},"createOrder":null}`;
 
@@ -1959,12 +1960,14 @@ or when adding missing item(s) to an existing unshipped order:
                 const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
                 const nowIso = new Date().toISOString();
                 const lastInMsg = [...(thread.messages || [])].reverse().find((m) => m.direction === 'in');
+                const cleanGiftNote = String(co.giftNote || co.gift_note || '').trim().slice(0, 600);
                 createdOrder = addOrder({
                   id: newOrderId,
                   createdAt: nowIso,
                   status: finalStatus,
                   payment: finalPayment,
                   source: `omnichannel_${thread.channel}`,
+                  giftNote: cleanGiftNote || undefined,
                   chatOrigin: {
                     channel: thread.channel,
                     externalUserId: thread.externalUserId,
@@ -1979,13 +1982,13 @@ or when adding missing item(s) to an existing unshipped order:
                     area: finalGeo.area,
                     district: finalGeo.district || (finalGeo.area === 'inside' ? 'Dhaka' : ''),
                     thana: finalGeo.thana || '',
-                    note: `Created via Saika AI (${thread.channel.toUpperCase()})${approvedDiscount > 0 ? ` · Negotiated Discount: ৳${approvedDiscount}` : ''} · ${forceIdentityAdvance ? `Identity Shield: ${orderIdentityIntel.riskReasonsBn.join('; ')}` : (ver.verificationRecord?.reasonBn || '')}`,
+                    giftNote: cleanGiftNote || undefined,
+                    note: `${cleanGiftNote ? `🎁 Gift Note: ${cleanGiftNote} · ` : ''}Created via Saika AI (${thread.channel.toUpperCase()})${approvedDiscount > 0 ? ` · Negotiated Discount: ৳${approvedDiscount}` : ''} · ${forceIdentityAdvance ? `Identity Shield: ${orderIdentityIntel.riskReasonsBn.join('; ')}` : (ver.verificationRecord?.reasonBn || '')}`,
                   },
-                  discount: approvedDiscount,
                   items: resolvedItems,
                   itemsTotal,
                   delivery,
-                  discount: 0,
+                  discount: approvedDiscount,
                   total,
                   advanceRequired: effectiveAdvanceRequired,
                   advanceAmount: effectiveAdvanceAmount,
@@ -2779,6 +2782,16 @@ or when adding missing item(s) to an existing unshipped order:
               th.staffRepliedAt = nowIso;
               if (cfg.autoPauseAiOnStaffReply) th.humanTakeover = true;
               saveOmniStore(store);
+              // Natural Secret Phrase trigger even from Facebook Page / Instagram mobile app!
+              if (/(?:অর্ডার(?:টি)?\s*নোট\s*করা\s*হলো|অর্ডার\s*কনফার্ম\s*করা\s*হলো\s*✅)/i.test(echoText)) {
+                extractAndCreateOrderFromThread({
+                  threadId: echoThreadId,
+                  channel,
+                  extId: recipientId,
+                  staffName: 'Page Inbox Staff',
+                  sendConfirmToCustomer: false,
+                }).catch((e) => console.error('[Omni Echo Auto-Order Error]', e?.message || e));
+              }
             }
             continue;
           }
@@ -3939,7 +3952,407 @@ or when adding missing item(s) to an existing unshipped order:
     }
   });
 
-  // Unified Staff Send Message (All 5 Channels + Auto-Pause AI Takeover + Optional 1-Click Product Push)
+  // Hidden /order Command & Natural-Phrase Auto-Order Extractor (with Custom Gift Note support!)
+  async function extractAndCreateOrderFromThread({
+    threadId,
+    channel,
+    extId,
+    remoteJid = '',
+    staffName = 'Staff',
+    extraHint = '',
+    sendConfirmToCustomer = true,
+  }) {
+    if (typeof addOrder !== 'function') {
+      return { ok: false, error: 'Order creation is not enabled on this server' };
+    }
+    const cfg = getOmniConfig();
+    const settings = getSettings ? (getSettings() || {}) : {};
+    const catalogProducts = (getCatalog ? (getCatalog()?.products || []) : []).filter((p) => p && p.active !== false);
+
+    // 1) Collect recent messages from the exact channel
+    let rawMessages = [];
+    let threadCustomerName = '';
+    let threadCustomerPhone = '';
+    let threadLastProductId = '';
+    let businessConnectionId = '';
+
+    if (channel === 'whatsapp') {
+      const waMsgs = typeof getWaMessages === 'function' ? (getWaMessages(extId, remoteJid) || []) : [];
+      rawMessages = waMsgs.slice(-20).map((m) => ({
+        role: m.direction === 'in' || m.fromMe === false ? 'Customer' : 'Staff/AI',
+        text: String(m.text || m.body || m.caption || '').trim(),
+        at: m.at || m.timestamp || '',
+      })).filter((m) => m.text);
+      threadCustomerPhone = toAsciiDigits(extId).replace(/\D/g, '');
+      if (threadCustomerPhone.startsWith('880')) threadCustomerPhone = '0' + threadCustomerPhone.slice(3);
+    } else if (channel === 'web_chat') {
+      const sessions = typeof loadWebChats === 'function' ? (loadWebChats() || []) : [];
+      const ws = sessions.find((s) => s.sessionId === extId);
+      if (!ws) return { ok: false, error: 'Web chat session not found' };
+      threadCustomerName = String(ws.customerName || ws.name || '').trim();
+      threadCustomerPhone = String(ws.customerPhone || ws.phone || '').trim();
+      rawMessages = (ws.messages || []).slice(-20).map((m) => ({
+        role: m.role === 'user' ? 'Customer' : 'Staff/AI',
+        text: String(m.text || '').trim(),
+        at: m.at || '',
+      })).filter((m) => m.text);
+    } else {
+      const store = loadOmniStore();
+      const th = store.threads.find((t) => t.id === threadId);
+      if (!th) return { ok: false, error: 'চ্যাট থ্রেড পাওয়া যায়নি' };
+      threadCustomerName = String(th.customerName || '').trim();
+      threadCustomerPhone = String(th.customerPhone || '').trim();
+      threadLastProductId = String(th.lastDiscussedProductId || '').trim();
+      businessConnectionId = String(th.businessConnectionId || '').trim();
+      rawMessages = (th.messages || []).slice(-20).map((m) => ({
+        role: m.direction === 'in' ? 'Customer' : 'Staff/AI',
+        text: String(m.text || '').trim(),
+        at: m.at || '',
+      })).filter((m) => m.text);
+    }
+
+    if (rawMessages.length === 0) {
+      return { ok: false, error: 'এই চ্যাটে অর্ডার তথ্য খোঁজার মতো কোনো মেসেজ নেই।' };
+    }
+
+    // 2) Ask Gemini Flash to extract structured order + custom gift note from the conversation
+    const apiKey = (typeof getStorefrontChatGeminiKey === 'function' && getStorefrontChatGeminiKey())
+      || (typeof getCallCenterGeminiApiKey === 'function' && getCallCenterGeminiApiKey())
+      || process.env.GEMINI_API_KEY
+      || '';
+    if (!apiKey) {
+      return { ok: false, error: 'Gemini API Key সেট করা নেই — Settings থেকে Gemini Key দিন।' };
+    }
+
+    const catalogSummary = catalogProducts.slice(0, 30).map((p) => ({
+      id: p.id,
+      name: p.name,
+      price: Number(p.salePrice || p.price || 0),
+      freeDelivery: Boolean(p.freeDelivery),
+      variants: Array.isArray(p.variants) ? p.variants.map((v) => v.name || v.label || v).filter(Boolean).slice(0, 6) : [],
+    }));
+
+    const chatTranscript = rawMessages
+      .map((m, idx) => `${idx + 1}. [${m.role}]: ${m.text}`)
+      .join('\n');
+
+    const prompt = `You are a strict Bengali/English e-commerce order extractor for a Bangladeshi online store.
+Read the chat conversation below and extract the confirmed order details into STRICT JSON ONLY (no markdown, no explanation).
+
+LIVE STORE CATALOG:
+${JSON.stringify(catalogSummary)}
+
+DEFAULT CUSTOMER HINTS:
+- Thread Name: ${threadCustomerName || 'Unknown'}
+- Thread Phone: ${threadCustomerPhone || 'Unknown'}
+- Last Discussed Product ID: ${threadLastProductId || 'None'}
+${extraHint ? `- Staff Override Note (HIGHEST PRIORITY): ${extraHint}` : ''}
+
+CONVERSATION (most recent last):
+${chatTranscript}
+
+EXTRACTION RULES:
+1. "phone": Extract the customer's 11-digit Bangladesh mobile number in ASCII digits (01XXXXXXXXX). Convert Bengali digits (০-৯) to 0-9. If none found, return "".
+2. "name": Customer's full name (from chat or Thread Name if real name; never "Messenger User" / "Instagram User" / "Customer" unless no name exists).
+3. "address": Full delivery address (house, road, area, thana, district). Combine split messages if customer sent address in multiple bubbles.
+4. "area": "inside" if Dhaka city / Dhaka Metro, else "outside".
+5. "items": Array of ordered products matched to LIVE STORE CATALOG: [{"productId":"...","productName":"...","qty":1,"variant":""}].
+   - If customer chose a color/box/size (e.g. Black Box / Red Box / L / XL), put it in "variant".
+   - If customer ordered a combo/2pc, set qty or match the combo product accurately.
+   - If product wasn't named in chat, use Last Discussed Product ID or the first catalog product if only 1 exists.
+6. "discount": Any Taka discount explicitly agreed in chat or Staff Override Note (number, default 0).
+7. "giftNote": CRITICAL! If the customer wrote ANY custom gift note, love note, wish card message, birthday/anniversary message, or special note to be printed/placed inside the gift box, copy their EXACT note text verbatim here (keep Bengali/English/emojis intact, strip only meta-prefixes like "note:" or "নোট লিখবেন:"). If no custom gift note was requested, return "".
+
+Return ONLY this JSON object:
+{"name":"","phone":"","address":"","area":"outside","items":[{"productId":"","productName":"","qty":1,"variant":""}],"discount":0,"giftNote":""}`;
+
+    let extracted = null;
+    const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+    let lastErr = '';
+    for (const model of models) {
+      try {
+        const ctrl = new AbortController();
+        const tmr = setTimeout(() => ctrl.abort(), 14000);
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+            }),
+          }
+        );
+        clearTimeout(tmr);
+        const data = await resp.json().catch(() => ({}));
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        if (resp.ok && rawText) {
+          const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+          const firstBrace = cleaned.indexOf('{');
+          const lastBrace = cleaned.lastIndexOf('}');
+          extracted = JSON.parse(firstBrace >= 0 && lastBrace > firstBrace ? cleaned.slice(firstBrace, lastBrace + 1) : cleaned);
+          break;
+        }
+        lastErr = data?.error?.message || `HTTP ${resp.status}`;
+      } catch (e) {
+        lastErr = e?.message || 'AI request failed';
+      }
+    }
+
+    if (!extracted || typeof extracted !== 'object') {
+      return { ok: false, error: `AI অর্ডার ডেটা পড়তে পারেনি (${lastErr || 'unknown'})` };
+    }
+
+    // 3) Validate Phone & Address strictly (never save garbage orders!)
+    const rawPhone = toAsciiDigits(extracted.phone || threadCustomerPhone || '').replace(/[^\d]/g, '');
+    const cleanPhone = typeof cleanBDPhone === 'function'
+      ? cleanBDPhone(rawPhone)
+      : (rawPhone.startsWith('880') ? '0' + rawPhone.slice(3) : rawPhone);
+    if (!/^01[3-9]\d{8}$/.test(cleanPhone)) {
+      return { ok: false, error: 'চ্যাটে সঠিক ১১ ডিজিটের মোবাইল নম্বর পাওয়া যায়নি। কাস্টমারের নম্বর নিয়ে তারপর /order দিন।' };
+    }
+
+    const cleanAddr = String(extracted.address || '').trim();
+    if (cleanAddr.length < 5) {
+      return { ok: false, error: 'চ্যাটে সম্পূর্ণ ডেলিভারি ঠিকানা পাওয়া যায়নি। কাস্টমারের ঠিকানা নিয়ে তারপর /order দিন।' };
+    }
+
+    const cleanName = String(extracted.name || threadCustomerName || 'Customer')
+      .replace(/^(?:Messenger|Instagram|TikTok|Telegram)\s*User$/i, 'Customer')
+      .trim() || 'Customer';
+    const cleanGiftNote = String(extracted.giftNote || '').trim().slice(0, 600);
+
+    // 4) Duplicate Guard (5 minutes window unless staff typed "/order force")
+    const forceDuplicate = /\bforce\b/i.test(extraHint);
+    if (!forceDuplicate && typeof getOrders === 'function') {
+      const fiveMinAgo = Date.now() - 5 * 60 * 1000;
+      const dup = (getOrders() || []).find((o) => {
+        const oPhone = toAsciiDigits(o?.customer?.phone || '').replace(/[^\d]/g, '');
+        const oTs = new Date(o?.createdAt || 0).getTime();
+        return oPhone === cleanPhone && oTs >= fiveMinAgo && !['cancelled', 'incomplete'].includes(String(o.status || '').toLowerCase());
+      });
+      if (dup) {
+        return {
+          ok: false,
+          error: `এই নম্বরে (${cleanPhone}) একটু আগেই অর্ডার #${dup.id} তৈরি হয়েছে! আবার করতে চাইলে "/order force" লিখুন।`,
+        };
+      }
+    }
+
+    // 5) Resolve Items & Pricing
+    const rawItems = Array.isArray(extracted.items) && extracted.items.length > 0 ? extracted.items : [];
+    const resolvedItems = [];
+    for (const ri of rawItems) {
+      const qty = Math.max(1, Math.min(20, Number(ri.qty || 1) || 1));
+      const pid = String(ri.productId || '').trim();
+      const pname = String(ri.productName || '').trim().toLowerCase();
+      let prod = catalogProducts.find((p) => String(p.id) === pid || String(p.slug) === pid);
+      if (!prod && pname) {
+        prod = catalogProducts.find((p) => String(p.name || '').toLowerCase().includes(pname) || pname.includes(String(p.name || '').toLowerCase().slice(0, 12)));
+      }
+      if (!prod && threadLastProductId) {
+        prod = catalogProducts.find((p) => String(p.id) === threadLastProductId);
+      }
+      if (!prod && catalogProducts.length > 0) {
+        prod = catalogProducts[0];
+      }
+      if (prod) {
+        const variantStr = String(ri.variant || '').trim();
+        const unitPrice = Number(prod.salePrice || prod.price || 0);
+        resolvedItems.push({
+          id: prod.id,
+          name: variantStr && !String(prod.name).toLowerCase().includes(variantStr.toLowerCase()) ? `${prod.name} (${variantStr})` : prod.name,
+          price: unitPrice,
+          qty,
+          image: prod.image || (Array.isArray(prod.images) ? prod.images[0] : '') || '',
+          freeDelivery: Boolean(prod.freeDelivery),
+        });
+      }
+    }
+    if (resolvedItems.length === 0 && catalogProducts.length > 0) {
+      const fallbackProd = catalogProducts.find((p) => String(p.id) === threadLastProductId) || catalogProducts[0];
+      resolvedItems.push({
+        id: fallbackProd.id,
+        name: fallbackProd.name,
+        price: Number(fallbackProd.salePrice || fallbackProd.price || 0),
+        qty: 1,
+        image: fallbackProd.image || '',
+        freeDelivery: Boolean(fallbackProd.freeDelivery),
+      });
+    }
+
+    const itemsTotal = resolvedItems.reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 1), 0);
+    const geo = normalizeBDAddress(cleanAddr, extracted.area === 'inside' ? 'inside' : 'outside');
+    const isFreeDel = isOrderItemsFreeDelivery(resolvedItems, catalogProducts, settings);
+    const insideFee = Number(settings?.delivery?.inside ?? settings?.deliveryInside ?? 80);
+    const outsideFee = Number(settings?.delivery?.outside ?? settings?.deliveryOutside ?? 130);
+    const delivery = isFreeDel ? 0 : (geo.area === 'inside' ? insideFee : outsideFee);
+    const discount = Math.max(0, Math.min(itemsTotal, Number(extracted.discount || 0) || 0));
+    const total = Math.max(0, itemsTotal - discount + delivery);
+
+    // 6) Create Real Order in orders.json (with giftNote saved cleanly for Thermal Gift Note Printer!)
+    const newOrderId = 'DOT-' + randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+    const nowIso = new Date().toISOString();
+    const createdOrder = addOrder({
+      id: newOrderId,
+      createdAt: nowIso,
+      status: 'confirmed',
+      payment: 'cash_on_delivery',
+      source: `manual_chat_${channel}`,
+      giftNote: cleanGiftNote || undefined,
+      chatOrigin: {
+        channel,
+        externalUserId: extId,
+        businessConnectionId,
+        customerLastInboundAt: nowIso,
+      },
+      customer: {
+        name: cleanName,
+        phone: cleanPhone,
+        address: geo.normalizedAddress || cleanAddr,
+        rawAddress: cleanAddr,
+        area: geo.area,
+        district: geo.district || (geo.area === 'inside' ? 'Dhaka' : ''),
+        thana: geo.thana || '',
+        giftNote: cleanGiftNote || undefined,
+        note: `${cleanGiftNote ? `🎁 Gift Note: ${cleanGiftNote} · ` : ''}Manual /order by ${staffName} (${channel.toUpperCase()})${discount > 0 ? ` · Discount: ৳${discount}` : ''}`,
+      },
+      items: resolvedItems,
+      itemsTotal,
+      delivery,
+      discount,
+      total,
+      history: [{
+        status: 'confirmed',
+        at: nowIso,
+        by: `${staffName} (/order ${channel})`,
+        note: cleanGiftNote ? `Auto-extracted via /order with Gift Note` : `Auto-extracted via /order`,
+      }],
+    });
+
+    // Update customer identity & cancel any pending order reminder
+    try {
+      recordCustomerIdentity({
+        channel,
+        externalUserId: extId,
+        businessConnectionId,
+        name: cleanName,
+        phone: cleanPhone,
+        address: geo.normalizedAddress || cleanAddr,
+        area: geo.area,
+        district: geo.district || '',
+        thana: geo.thana || '',
+        orderId: newOrderId,
+      });
+    } catch (_) {}
+    try { cancelPendingRemindersForUser(channel, extId, 'order_created'); } catch (_) {}
+    try {
+      addStaffNotification?.({
+        type: 'new_order',
+        toUsername: 'all',
+        fromUsername: 'staff',
+        fromName: `${staffName} (/order)`,
+        phone: cleanPhone,
+        customerName: cleanName,
+        orderId: newOrderId,
+        message: `⚡ [/order Auto-Created] #${newOrderId} — ${cleanName} (${cleanPhone}) · ৳${total}${cleanGiftNote ? ' · 🎁 Gift Note Saved' : ''}`,
+      });
+    } catch (_) {}
+
+    // 7) Send clean Bengali confirmation message to customer (NEVER sending "/order"!)
+    const itemsSummary = resolvedItems.map((it) => `${it.name}${it.qty > 1 ? ` ×${it.qty}` : ''}`).join(', ');
+    const confirmText = [
+      `✅ ধন্যবাদ ${cleanName}! আপনার অর্ডারটি কনফার্ম করা হয়েছে।`,
+      `📦 অর্ডার নং: #${newOrderId}`,
+      `🛍️ প্রোডাক্ট: ${itemsSummary}`,
+      discount > 0 ? `🏷️ ডিসকাউন্ট: ৳${discount}` : '',
+      `💰 মোট বিল: ৳${total} (${delivery === 0 ? 'ফ্রি ডেলিভারি' : `ডেলিভারি চার্জ ৳${delivery} সহ`}, ক্যাশ অন ডেলিভারি)`,
+      `📍 ঠিকানা: ${geo.normalizedAddress || cleanAddr}`,
+      cleanGiftNote ? `🎁 আপনার কাস্টম গিফট নোট: "${cleanGiftNote}" (বক্সের সাথে সুন্দর করে প্রিন্ট করে দেওয়া হবে)` : '',
+      `খুব শীঘ্রই আমাদের কুরিয়ার পার্সেল নিয়ে আপনার সাথে যোগাযোগ করবে।`,
+    ].filter(Boolean).join('\n');
+
+    let confirmMsgObj = null;
+    let deliveryError = '';
+
+    if (sendConfirmToCustomer) {
+      if (channel === 'whatsapp') {
+        const r = await sendBaileysMessage(extId, confirmText, null, 'omnichannel_order_confirm', null, null, null, remoteJid || '');
+        if (!r?.sent && !r?.ok) deliveryError = r?.error || 'WhatsApp send failed';
+        confirmMsgObj = { id: `wa_ord_${Date.now()}`, direction: 'out', senderType: 'staff', senderName: `${staffName} (⚡ /order)`, text: confirmText, at: nowIso, delivered: !deliveryError };
+      } else if (channel === 'web_chat') {
+        const sessions = loadWebChats();
+        const ws = sessions.find((s) => s.sessionId === extId);
+        if (ws) {
+          const nowMs = Date.now();
+          ws.messages = ws.messages || [];
+          ws.messages.push({ id: `wco_${nowMs}`, role: 'agent', agentName: `${staffName} (⚡ /order)`, text: confirmText, ts: nowMs, at: nowIso });
+          ws.customerPhone = cleanPhone;
+          ws.customerName = cleanName;
+          ws.updatedAt = nowMs;
+          saveWebChats(sessions);
+          confirmMsgObj = { id: `wco_${nowMs}`, direction: 'out', senderType: 'staff', senderName: `${staffName} (⚡ /order)`, text: confirmText, at: nowIso, delivered: true };
+        }
+      } else {
+        const store = loadOmniStore();
+        const th = store.threads.find((t) => t.id === threadId);
+        const sendRes = await sendChannelOutbound({ channel, externalUserId: extId, text: confirmText, cfg, businessConnectionId: th?.businessConnectionId || '' });
+        if (!sendRes?.ok) deliveryError = sendRes?.error || 'Channel delivery failed';
+        confirmMsgObj = {
+          id: `om_ord_${Date.now()}`,
+          externalMsgId: sendRes?.externalMsgId || '',
+          direction: 'out',
+          senderType: 'staff',
+          senderName: `${staffName} (⚡ /order)`,
+          text: confirmText,
+          at: nowIso,
+          delivered: Boolean(sendRes?.ok),
+        };
+        if (th) {
+          th.customerPhone = cleanPhone;
+          if (cleanName && cleanName !== 'Customer') th.customerName = cleanName;
+          th.messages.push(confirmMsgObj);
+          th.lastMessage = confirmText;
+          th.lastMessageAt = nowIso;
+          th.lastDirection = 'out';
+          th.updatedAt = nowIso;
+          th.staffRepliedAt = nowIso;
+          if (cfg.autoPauseAiOnStaffReply) th.humanTakeover = true;
+          saveOmniStore(store);
+        }
+      }
+    } else if (channel !== 'whatsapp' && channel !== 'web_chat') {
+      // Update thread phone/name silently when triggered by natural phrase
+      const store = loadOmniStore();
+      const th = store.threads.find((t) => t.id === threadId);
+      if (th) {
+        th.customerPhone = cleanPhone;
+        if (cleanName && cleanName !== 'Customer') th.customerName = cleanName;
+        th.messages.push({
+          id: `om_sys_ord_${Date.now()}`,
+          direction: 'out',
+          senderType: 'system',
+          senderName: '⚡ Auto-Order',
+          text: `⚡ অটো-অর্ডার তৈরি হয়েছে: #${newOrderId} (${cleanName}, ${cleanPhone}, ৳${total})${cleanGiftNote ? ` · 🎁 Gift Note: "${cleanGiftNote}"` : ''}`,
+          at: nowIso,
+        });
+        saveOmniStore(store);
+      }
+    }
+
+    return {
+      ok: true,
+      hiddenCommand: true,
+      order: createdOrder,
+      giftNote: cleanGiftNote,
+      message: confirmMsgObj,
+      deliveryError,
+    };
+  }
+
+  // Unified Staff Send Message (All Channels + Hidden /order Command + Auto-Pause AI Takeover + Optional 1-Click Product Push)
   app.post('/api/admin/omnichannel/send', adminAuth, async (req, res) => {
     try {
       const threadId = String(req.body?.threadId || '').trim();
@@ -3947,6 +4360,31 @@ or when adding missing item(s) to an existing unshipped order:
       let imageUrl = String(req.body?.imageUrl || '').trim();
       const productId = String(req.body?.productId || '').trim();
       const remoteJid = String(req.body?.remoteJid || '').trim();
+
+      // Hidden Staff Slash Command: /order, /ok, /saveorder (NEVER sent to customer!)
+      if (!productId && /^\/(order|ok|saveorder|confirmorder)\b/i.test(text)) {
+        const sepIdxCmd = threadId.indexOf(':');
+        if (sepIdxCmd <= 0) return res.status(400).json({ error: 'Invalid threadId' });
+        const cmdChannel = threadId.slice(0, sepIdxCmd);
+        const cmdExtId = threadId.slice(sepIdxCmd + 1);
+        const cmdStaffName = req.admin?.name || req.admin?.username || 'Staff';
+        const extraHint = text.replace(/^\/(order|ok|saveorder|confirmorder)\b\s*/i, '').trim();
+        const cmdRes = await extractAndCreateOrderFromThread({
+          threadId,
+          channel: cmdChannel,
+          extId: cmdExtId,
+          remoteJid,
+          staffName: cmdStaffName,
+          extraHint,
+          sendConfirmToCustomer: true,
+        });
+        if (!cmdRes.ok) {
+          return res.status(400).json({ error: cmdRes.error || 'অর্ডার তৈরি করা যায়নি' });
+        }
+        return res.json(cmdRes);
+      }
+
+      const isNaturalAutoOrderPhrase = !productId && /(?:অর্ডার(?:টি)?\s*নোট\s*করা\s*হলো|অর্ডার\s*কনফার্ম\s*করা\s*হলো\s*✅)/i.test(text);
 
       if (productId) {
         const prod = (getCatalog()?.products || []).find((p) => p.id === productId || p.slug === productId);
@@ -3982,6 +4420,9 @@ or when adding missing item(s) to an existing unshipped order:
         if (cfg.autoPauseAiOnStaffReply && typeof pauseWaAiForChat === 'function') {
           try { pauseWaAiForChat(remoteJid || '', extId, 'omnichannel_staff_reply'); } catch (_) {}
         }
+        if (isNaturalAutoOrderPhrase) {
+          extractAndCreateOrderFromThread({ threadId, channel, extId, remoteJid, staffName, sendConfirmToCustomer: false }).catch(() => {});
+        }
         return res.json({
           ok: true,
           humanTakeover: Boolean(cfg.autoPauseAiOnStaffReply),
@@ -4014,6 +4455,9 @@ or when adding missing item(s) to an existing unshipped order:
         ws.unreadAdmin = 0;
         ws.updatedAt = nowMs;
         saveWebChats(sessions);
+        if (isNaturalAutoOrderPhrase) {
+          extractAndCreateOrderFromThread({ threadId, channel, extId, remoteJid, staffName, sendConfirmToCustomer: false }).catch(() => {});
+        }
         return res.json({
           ok: true,
           humanTakeover: ws.humanTakeover,
@@ -4051,6 +4495,9 @@ or when adding missing item(s) to an existing unshipped order:
       }
       thread.updatedAt = nowIso;
       saveOmniStore(store);
+      if (isNaturalAutoOrderPhrase) {
+        extractAndCreateOrderFromThread({ threadId, channel, extId, remoteJid, staffName, sendConfirmToCustomer: false }).catch(() => {});
+      }
 
       res.json({
         ok: true,
