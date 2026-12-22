@@ -710,7 +710,7 @@ export function StaffEnterpriseHub({ me, onOpenOrder }: Props) {
     <table>
       <thead><tr><th>Earnings</th><th class="r">Amount</th><th>Deductions</th><th class="r">Amount</th></tr></thead>
       <tbody>
-        <tr><td>Base Salary</td><td class="r earn">${fmtTk(p.baseSalary)}</td><td>Return Penalty</td><td class="r ded">${fmtTk(p.returnPenaltyTotal)}</td></tr>
+        <tr><td>Earned Base (${st.paidDays ?? st.daysPresent}/${st.workingDaysPerMonth ?? 26}d of ${fmtTk(p.baseSalary)})</td><td class="r earn">${fmtTk(p.earnedBaseSalary ?? p.baseSalary)}</td><td>Return Penalty</td><td class="r ded">${fmtTk(p.returnPenaltyTotal)}</td></tr>
         <tr><td>Delivered Commission (${st.delivered} × ${fmtTk(row.profile?.deliveredCommission)})</td><td class="r earn">${fmtTk(p.commissionEarned)}</td><td>Late Deduction (${st.lateDays}d)</td><td class="r ded">${fmtTk(p.lateDeductionTotal)}</td></tr>
         <tr><td>Upsell Bonus (${fmtTk(st.upsellRevenue)} sales)</td><td class="r earn">${fmtTk(p.upsellBonus)}</td><td>Salary Advance</td><td class="r ded">${fmtTk(p.advanceTaken)}</td></tr>
         <tr><td>Daily Target Bonus (${st.targetHitDays}d)</td><td class="r earn">${fmtTk(p.targetBonusTotal)}</td><td>Other Deduction</td><td class="r ded">${fmtTk(p.manualDeduction)}</td></tr>
@@ -1357,7 +1357,12 @@ export function StaffEnterpriseHub({ me, onOpenOrder }: Props) {
                           <div style={{ fontWeight: 600, color: '#fff' }}>{row.name}</div>
                           <div style={{ fontSize: 11.5, color: '#7c8197' }}>{DEPT_LABELS[row.department] || row.department} · {row.stats.daysPresent}d</div>
                         </td>
-                        <td style={{ fontWeight: 600 }}>{fmtTk(row.payroll.baseSalary)}</td>
+                        <td style={{ fontWeight: 600 }}>
+                          <div>{fmtTk(row.payroll.earnedBaseSalary ?? row.payroll.baseSalary)}</div>
+                          <div style={{ fontSize: 11, color: '#7c8197' }}>
+                            {L(`of ${fmtTk(row.payroll.baseSalary)} (${row.stats.paidDays ?? row.stats.daysPresent}/${row.stats.workingDaysPerMonth ?? 26}d)`, `মূল ${fmtTk(row.payroll.baseSalary)} (${row.stats.paidDays ?? row.stats.daysPresent}/${row.stats.workingDaysPerMonth ?? 26} দিন)`)}
+                          </div>
+                        </td>
                         <td>
                           <div style={{ color: '#6ee7b7', fontWeight: 600 }}>+{fmtTk(row.payroll.commissionEarned)}</div>
                           <div style={{ fontSize: 11.5, color: '#7c8197' }}>{row.stats.delivered} Del / {row.stats.returned} Ret ({row.stats.returnRatePct}%)</div>
@@ -1956,7 +1961,7 @@ export function StaffEnterpriseHub({ me, onOpenOrder }: Props) {
               <button type="button" onClick={() => setPayslipRow(null)} className="sh-btn sm ghost icon">✕</button>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9, fontSize: 13, background: '#171524', padding: 16, borderRadius: 12 }}>
-              <div style={{ color: '#94a3b8' }}>{L('Base Salary', 'মূল বেতন')}</div><div style={{ textAlign: 'right', fontWeight: 600 }}>{fmtTk(payslipRow.payroll.baseSalary)}</div>
+              <div style={{ color: '#94a3b8' }}>{L(`Earned Base (${payslipRow.stats.paidDays ?? payslipRow.stats.daysPresent}/${payslipRow.stats.workingDaysPerMonth ?? 26}d of ${fmtTk(payslipRow.payroll.baseSalary)})`, `অর্জিত মূল বেতন (${payslipRow.stats.paidDays ?? payslipRow.stats.daysPresent}/${payslipRow.stats.workingDaysPerMonth ?? 26} দিন · মূল ${fmtTk(payslipRow.payroll.baseSalary)})`)}</div><div style={{ textAlign: 'right', fontWeight: 600 }}>{fmtTk(payslipRow.payroll.earnedBaseSalary ?? payslipRow.payroll.baseSalary)}</div>
               <div style={{ color: '#94a3b8' }}>{L(`Delivered Commission (${payslipRow.stats.delivered})`, `ডেলিভারড কমিশন (${payslipRow.stats.delivered})`)}</div><div style={{ textAlign: 'right', color: '#6ee7b7', fontWeight: 600 }}>+{fmtTk(payslipRow.payroll.commissionEarned)}</div>
               <div style={{ color: '#94a3b8' }}>{L('Upsell Bonus', 'আপসেল বোনাস')}</div><div style={{ textAlign: 'right', color: '#c4b5fd', fontWeight: 600 }}>+{fmtTk(payslipRow.payroll.upsellBonus)}</div>
               <div style={{ color: '#94a3b8' }}>{L(`Target Bonus (${payslipRow.stats.targetHitDays}d)`, `টার্গেট বোনাস (${payslipRow.stats.targetHitDays} দিন)`)}</div><div style={{ textAlign: 'right', color: '#7dd3fc', fontWeight: 600 }}>+{fmtTk(payslipRow.payroll.targetBonusTotal)}</div>

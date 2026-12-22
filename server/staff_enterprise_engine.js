@@ -268,7 +268,8 @@ export function registerStaffEnterpriseRoutes(app, deps) {
     const saved = store.staffProfiles?.[key] || {};
     return {
       department: saved.department || userObj?.department || (userObj?.role === 'manager' ? 'manager' : 'telesales'),
-      baseSalary: Number(saved.baseSalary ?? userObj?.baseSalary ?? 10000),
+      baseSalary: Number(saved.baseSalary ?? userObj?.baseSalary ?? 0),
+      workingDaysPerMonth: Math.max(1, Number(saved.workingDaysPerMonth ?? 26)),
       deliveredCommission: Number(saved.deliveredCommission ?? userObj?.commissionPerOrder ?? 15),
       returnPenalty: Number(saved.returnPenalty ?? 20),
       returnPenaltyThresholdPct: Number(saved.returnPenaltyThresholdPct ?? 15),
@@ -454,12 +455,13 @@ export function registerStaffEnterpriseRoutes(app, deps) {
       const prof = getStaffProfile(store, uname, u);
       const dailyTarget = Number(u.dailyTarget) > 0 ? Number(u.dailyTarget) : 25;
 
-      // Orders attributed to this staff in the target month
+      // Orders attributed strictly to ONE primary staff member (prevents double-commission payout!)
       const myOrders = allOrders.filter((o) => {
         if (!o || !String(o.createdAt || '').startsWith(monthPrefix)) return false;
         const asg = String(o.assignedTo || '').toLowerCase();
         const upd = String(o.lastUpdatedBy?.username || '').toLowerCase();
-        return asg === uname || upd === uname;
+        const primaryOwner = asg || upd;
+        return primaryOwner === uname;
       });
 
       const delivered = myOrders.filter((o) => String(o.status || '').toLowerCase() === 'delivered').length;
@@ -531,7 +533,15 @@ export function registerStaffEnterpriseRoutes(app, deps) {
       // Packing count in month
       const packedCount = (store.packLogs || []).filter((p) => String(p.packedBy || '').toLowerCase() === uname && String(p.at || '').startsWith(monthPrefix)).length;
 
-      const grossPay = prof.baseSalary + commissionEarned + upsellBonus + targetBonusTotal + manualBonus;
+      // Pro-rata attendance base salary: NEVER pay full monthly salary for absent / 0-day staff!
+      const workingDaysPerMonth = Math.max(1, Number(prof.workingDaysPerMonth || 26));
+      const paidDays = daysPresent + approvedLeaveDays;
+      const earnedBaseSalary = prof.baseSalary > 0 && paidDays > 0
+        ? Math.min(prof.baseSalary, Math.round((prof.baseSalary / workingDaysPerMonth) * paidDays))
+        : 0;
+      const absentDeductionTotal = Math.max(0, prof.baseSalary - earnedBaseSalary);
+
+      const grossPay = earnedBaseSalary + commissionEarned + upsellBonus + targetBonusTotal + manualBonus;
       const totalDeductions = returnPenaltyTotal + lateDeductionTotal + advanceTaken + manualDeduction;
       const netPayable = Math.max(0, Math.round(grossPay - totalDeductions));
 
@@ -553,6 +563,8 @@ export function registerStaffEnterpriseRoutes(app, deps) {
           upsellRevenue,
           packedCount,
           daysPresent,
+          paidDays,
+          workingDaysPerMonth,
           targetHitDays,
           lateDays,
           approvedLeaveDays,
@@ -562,6 +574,8 @@ export function registerStaffEnterpriseRoutes(app, deps) {
         },
         payroll: {
           baseSalary: prof.baseSalary,
+          earnedBaseSalary,
+          absentDeductionTotal,
           commissionEarned,
           upsellBonus,
           targetBonusTotal,
@@ -600,24 +614,44 @@ export function registerStaffEnterpriseRoutes(app, deps) {
       .map((s) => {
         const uname = String(s.username || '').toLowerCase();
         const prof = getStaffProfile(store, uname, s);
-        const delRate = s.deliverySuccessRate != null ? Number(s.deliverySuccessRate) : 75;
+        const hasDelRate = s.deliverySuccessRate != null && !Number.isNaN(Number(s.deliverySuccessRate));
+        const delRate = hasDelRate ? Number(s.deliverySuccessRate) : 0;
         const dailyTarget = Number(s.dailyTarget) || 25;
         const handled = Number(s.ordersHandled?.confirmed || 0) + Number(s.ordersHandled?.approved || 0);
         const targetPct = Math.min(100, Math.round((handled / Math.max(1, dailyTarget)) * 100));
         const activeSec = Number(s.activeSeconds || 0);
         const idleSec = Number(s.idleSeconds || 0);
-        const prodRatio = (activeSec + idleSec) > 0 ? Math.round((activeSec / (activeSec + idleSec)) * 100) : 80;
+        const callsTotal = Number(s.calls?.total || 0);
+        const whatsappSent = Number(s.whatsappSent || 0);
         const todaySlaMisses = Array.isArray(store.slaStrikes?.[day]?.[uname]) ? store.slaStrikes[day][uname].length : 0;
-        const slaScore = Math.max(0, 100 - todaySlaMisses * 20);
         const upsellToday = (store.upsells || [])
           .filter((x) => String(x.username || '').toLowerCase() === uname && String(x.at || '').startsWith(range === 'today' ? day : monthPrefix))
           .reduce((sum, x) => sum + Number(x.addedAmount || 0), 0);
         const packedToday = (store.packLogs || [])
           .filter((x) => String(x.packedBy || '').toLowerCase() === uname && String(x.at || '').startsWith(day)).length;
 
-        const qualityScore = Math.max(0, Math.min(100, Math.round(
-          delRate * 0.40 + targetPct * 0.25 + slaScore * 0.20 + prodRatio * 0.15
-        )));
+        // STRICT ANTI-FAKE SCORING: 0 work & 0 login = 0/100 (NEVER free 62/100 points!)
+        const totalWorkEvents = handled + packedToday + callsTotal + whatsappSent;
+        const hasPresence = (activeSec + idleSec) > 0 || totalWorkEvents > 0;
+        const prodRatio = (activeSec + idleSec) > 0 ? Math.round((activeSec / (activeSec + idleSec)) * 100) : 0;
+        const slaScore = totalWorkEvents > 0 ? Math.max(0, 100 - todaySlaMisses * 20) : 0;
+
+        let qualityScore = 0;
+        if (!hasPresence) {
+          qualityScore = 0;
+        } else if (totalWorkEvents === 0) {
+          // Logged in & sat idle with 0 orders/calls/WA/packing -> max 15/100
+          qualityScore = Math.max(0, Math.min(15, Math.round(prodRatio * 0.15)));
+        } else if (hasDelRate) {
+          qualityScore = Math.max(0, Math.min(100, Math.round(
+            delRate * 0.40 + targetPct * 0.25 + slaScore * 0.20 + prodRatio * 0.15
+          )));
+        } else {
+          // Real work done today, but courier deliveries not yet finalized -> score strictly on real output + SLA + active ratio (no fake 75%!)
+          qualityScore = Math.max(0, Math.min(100, Math.round(
+            targetPct * 0.50 + slaScore * 0.25 + prodRatio * 0.25
+          )));
+        }
 
         const activeBreak = getActiveBreakForUser(store, uname);
         const breakMinsToday = getTodayBreakMinutes(store, uname);
@@ -670,7 +704,7 @@ export function registerStaffEnterpriseRoutes(app, deps) {
       chatSampleCount = (omni.threads || []).reduce((acc, t) => acc + (t.messages || []).filter((m) => m.senderType === 'staff').length, 0);
     } catch (_) {}
 
-    const top = board[0] || null;
+    const top = board.find((s) => s.qualityScore > 0) || null;
     const redFlags = [];
     for (const s of board) {
       if (s.deliverySuccessRate != null && s.deliverySuccessRate < 75) {
@@ -691,11 +725,13 @@ export function registerStaffEnterpriseRoutes(app, deps) {
       username: s.username,
       name: s.name,
       score: Number((s.qualityScore / 10).toFixed(1)),
-      verdictBn: s.qualityScore >= 80
+      verdictBn: s.qualityScore === 0
+        ? `অনুপস্থিত / কোনো কাজ রেকর্ড হয়নি (০ অর্ডার, ০ মি. অ্যাক্টিভ)`
+        : s.qualityScore >= 80
         ? `অসাধারণ পারফরম্যান্স! (${s.handled} অর্ডার, প্রোডাক্টিভিটি ${s.prodRatio}%)`
         : s.qualityScore >= 60
         ? `ভালো চলছে, তবে দ্রুত রেসপন্স ও আপসেল বাড়ালে আরও এগিয়ে যাবে।`
-        : `নজরদারি প্রয়োজন — SLA মিস (${s.todaySlaMisses}) বা Idle (${s.idleMinutes} মি.) কমাতে হবে।`,
+        : `কাজ কম / নজরদারি প্রয়োজন (${s.handled} অর্ডার, Active ${s.activeMinutes} মি., Idle ${s.idleMinutes} মি.)।`,
     }));
 
     let summaryBn = board.length === 0
