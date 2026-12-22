@@ -889,7 +889,7 @@ export async function syncAllAdAccounts({ range = '7d', from = '', to = '' } = {
     try {
       const rate = Number(acct.usdRate) > 0 ? Number(acct.usdRate) : (Number(adsCfg.usdToBdtRate) || 122);
       const timeRange = encodeURIComponent(JSON.stringify({ since, until }));
-      const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(acct.adAccountId)}/insights?level=campaign&time_increment=1&fields=campaign_id,campaign_name,spend,impressions,clicks,date_start&time_range=${timeRange}&limit=500&access_token=${encodeURIComponent(acct.accessToken)}`;
+      const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(acct.adAccountId)}/insights?level=campaign&time_increment=1&fields=campaign_id,campaign_name,spend,impressions,clicks,date_start,account_currency&time_range=${timeRange}&limit=500&access_token=${encodeURIComponent(acct.accessToken)}`;
       const res = await fetch(url);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || json.error) {
@@ -898,15 +898,20 @@ export async function syncAllAdAccounts({ range = '7d', from = '', to = '' } = {
       }
       const rows = Array.isArray(json.data) ? json.data : [];
       for (const r of rows) {
-        const spendUsd = Number(r.spend || 0);
-        if (spendUsd <= 0) continue;
+        const rawSpend = Number(r.spend || 0);
+        if (rawSpend <= 0) continue;
         const campName = String(r.campaign_name || r.campaign_id || 'Meta Campaign').trim();
+        const isBdt = String(r.account_currency || '').toUpperCase() === 'BDT';
+        const vatMult = 1 + (pSettings.adVatOrCardFeePct || 0) / 100;
+        const finalBdt = isBdt ? Math.round(rawSpend * vatMult) : Math.round(rawSpend * rate * vatMult);
         upsertDailyAdSpend({
           date: r.date_start || until,
           platform: 'meta',
           campaign: campName,
-          spendUsd,
-          usdRate: rate,
+          spendUsd: isBdt ? 0 : rawSpend,
+          spendBdt: finalBdt,
+          manualBdtOverride: isBdt,
+          usdRate: isBdt ? 1 : rate,
           vatPct: pSettings.adVatOrCardFeePct,
           impressions: Number(r.impressions || 0),
           clicks: Number(r.clicks || 0),
@@ -917,8 +922,8 @@ export async function syncAllAdAccounts({ range = '7d', from = '', to = '' } = {
           metaCampaignName: campName,
           impressions: Number(r.impressions || 0),
           clicks: Number(r.clicks || 0),
-          spendUsd,
-          adSpend: Math.round(spendUsd * rate * (1 + (pSettings.adVatOrCardFeePct || 0) / 100)),
+          spendUsd: isBdt ? 0 : rawSpend,
+          adSpend: finalBdt,
           syncedAt: new Date().toISOString(),
         });
         metaSynced++;
@@ -938,7 +943,7 @@ export async function syncAllAdAccounts({ range = '7d', from = '', to = '' } = {
         report_type: 'BASIC',
         data_level: 'AUCTION_CAMPAIGN',
         dimensions: JSON.stringify(['campaign_id', 'stat_time_day']),
-        metrics: JSON.stringify(['campaign_name', 'spend', 'impressions', 'clicks']),
+        metrics: JSON.stringify(['campaign_name', 'spend', 'impressions', 'clicks', 'currency']),
         start_date: since,
         end_date: until,
         page_size: '500',
@@ -953,16 +958,21 @@ export async function syncAllAdAccounts({ range = '7d', from = '', to = '' } = {
       }
       const rows = Array.isArray(json?.data?.list) ? json.data.list : [];
       for (const r of rows) {
-        const spendUsd = Number(r?.metrics?.spend || 0);
-        if (spendUsd <= 0) continue;
+        const rawSpend = Number(r?.metrics?.spend || 0);
+        if (rawSpend <= 0) continue;
         const campName = String(r?.metrics?.campaign_name || r?.dimensions?.campaign_id || 'TikTok Campaign').trim();
         const dayStr = String(r?.dimensions?.stat_time_day || until).slice(0, 10);
+        const isBdt = String(r?.metrics?.currency || '').toUpperCase() === 'BDT';
+        const vatMult = 1 + (pSettings.adVatOrCardFeePct || 0) / 100;
+        const finalBdt = isBdt ? Math.round(rawSpend * vatMult) : Math.round(rawSpend * rate * vatMult);
         upsertDailyAdSpend({
           date: dayStr,
           platform: 'tiktok',
           campaign: campName,
-          spendUsd,
-          usdRate: rate,
+          spendUsd: isBdt ? 0 : rawSpend,
+          spendBdt: finalBdt,
+          manualBdtOverride: isBdt,
+          usdRate: isBdt ? 1 : rate,
           vatPct: pSettings.adVatOrCardFeePct,
           impressions: Number(r?.metrics?.impressions || 0),
           clicks: Number(r?.metrics?.clicks || 0),
