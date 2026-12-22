@@ -2842,9 +2842,109 @@ or when adding missing item(s) to an existing unshipped order:
   // =========================================================================
   // 2C. TIKTOK BUSINESS MESSAGING WEBHOOK (DM Auto-Reply + Verification!)
   // =========================================================================
-  app.get('/api/webhooks/tiktok', (req, res) => {
+  app.get('/api/webhooks/tiktok', async (req, res) => {
     const challenge = req.query?.challenge || req.query?.['hub.challenge'] || '';
     if (challenge) return res.status(200).send(String(challenge));
+
+    const authCode = String(req.query?.auth_code || '').trim();
+    const ttCode = String(req.query?.code || '').trim();
+    const cfg = getOmniConfig();
+    const appId = String(cfg.tiktok?.appId || '7721930038869786631').trim();
+    const appSecret = String(cfg.tiktok?.appSecret || '').trim();
+
+    // 1. Advertiser OAuth callback (?auth_code=...) -> Ads Reporting & Pixel API token
+    if (authCode && appId && appSecret) {
+      try {
+        const r = await fetch('https://business-api.tiktok.com/open_api/v1.3/oauth2/access_token/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ app_id: appId, secret: appSecret, auth_code: authCode }),
+        });
+        const j = await r.json().catch(() => ({}));
+        const token = j?.data?.access_token || '';
+        const advIds = Array.isArray(j?.data?.advertiser_ids) ? j.data.advertiser_ids : [];
+        if (token) {
+          saveOmniConfigPatch({
+            tiktok: {
+              ...(cfg.tiktok || {}),
+              advertiserAccessToken: token,
+              advertiserIds: advIds,
+              accessToken: cfg.tiktok?.accessToken || token,
+            },
+          });
+          // Also save into Ads Sync Config for automatic TikTok daily ad spend sync!
+          try {
+            const st = getSettings() || {};
+            const ac = st.adsSyncConfig || {};
+            const existing = Array.isArray(ac.tiktokAccounts) ? ac.tiktokAccounts : [];
+            const advId = String(advIds[0] || cfg.tiktok?.businessId || '');
+            const nextList = advId
+              ? [
+                  ...existing.filter((x) => String(x.advertiserId) !== advId),
+                  { id: `tt_${advId}`, label: 'TikTok Ads Account', advertiserId: advId, accessToken: token },
+                ]
+              : existing;
+            saveSettings({ ...st, adsSyncConfig: { ...ac, tiktokAccounts: nextList } });
+          } catch (_) {}
+          return res.status(200).send(`<html><body style="font-family:sans-serif;background:#0e0b19;color:#fff;padding:40px;text-align:center;">
+            <h2 style="color:#34d399;">✅ TikTok Advertiser Connected Successfully!</h2>
+            <p>Advertiser IDs: <strong>${advIds.join(', ') || 'Authorized'}</strong></p>
+            <p style="color:#94a3b8;">Access Token automatically saved to METRROMA Admin. You can close this tab now.</p>
+          </body></html>`);
+        }
+        return res.status(200).send(`<html><body style="font-family:sans-serif;background:#0e0b19;color:#fca5a5;padding:40px;text-align:center;">
+          <h2>⚠️ TikTok Advertiser Auth Response</h2>
+          <pre style="text-align:left;max-width:640px;margin:20px auto;background:#1a152e;padding:16px;border-radius:10px;overflow:auto;">${JSON.stringify(j, null, 2)}</pre>
+        </body></html>`);
+      } catch (e) {
+        return res.status(500).send(`OAuth error: ${e?.message || e}`);
+      }
+    }
+
+    // 2. TikTok Account Holder OAuth callback (?code=...) -> Business Account DM & Comments token
+    if (ttCode && appId && appSecret) {
+      try {
+        const redirectUri = `https://${req.get('host') || 'metrroma.com'}/api/webhooks/tiktok`;
+        const r = await fetch('https://business-api.tiktok.com/open_api/v1.3/tt_user/oauth2/token/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_id: appId,
+            client_secret: appSecret,
+            grant_type: 'authorization_code',
+            auth_code: ttCode,
+            redirect_uri: redirectUri,
+          }),
+        });
+        const j = await r.json().catch(() => ({}));
+        const token = j?.data?.access_token || '';
+        const openId = j?.data?.open_id || j?.data?.business_id || '';
+        if (token) {
+          saveOmniConfigPatch({
+            tiktok: {
+              ...(cfg.tiktok || {}),
+              enabled: true,
+              aiAutoReply: true,
+              accessToken: token,
+              businessId: openId || cfg.tiktok?.businessId || '',
+              connectedAt: new Date().toISOString(),
+            },
+          });
+          return res.status(200).send(`<html><body style="font-family:sans-serif;background:#0e0b19;color:#fff;padding:40px;text-align:center;">
+            <h2 style="color:#34d399;">✅ TikTok Business Account DM Connected!</h2>
+            <p>Business ID: <strong>${openId || cfg.tiktok?.businessId || 'Linked'}</strong></p>
+            <p style="color:#94a3b8;">Access Token automatically saved to METRROMA Admin. Refresh your Admin Inbox now!</p>
+          </body></html>`);
+        }
+        return res.status(200).send(`<html><body style="font-family:sans-serif;background:#0e0b19;color:#fca5a5;padding:40px;text-align:center;">
+          <h2>⚠️ TikTok Account Auth Response</h2>
+          <pre style="text-align:left;max-width:640px;margin:20px auto;background:#1a152e;padding:16px;border-radius:10px;overflow:auto;">${JSON.stringify(j, null, 2)}</pre>
+        </body></html>`);
+      } catch (e) {
+        return res.status(500).send(`OAuth error: ${e?.message || e}`);
+      }
+    }
+
     return res.status(200).json({ ok: true, channel: 'tiktok' });
   });
 
