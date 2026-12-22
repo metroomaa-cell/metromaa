@@ -11,6 +11,30 @@ import {
   setCustomerIdentityFlag,
 } from './customer_identity_shield.js';
 import { extractLiveLandingProducts, resolvePreferredProductUrl, isOrderItemsFreeDelivery, sanitizeAiSalesReply } from './landing_product_extractor.js';
+import { getProductCostsMap, getProfitSettings } from './ads_profit_engine.js';
+import {
+  detectOrderLaterIntent,
+  scheduleOrderReminder,
+  cancelPendingRemindersForUser,
+  loadOrderReminders,
+  deleteOrderReminder,
+  startOrderReminderScheduler,
+} from './order_reminder_engine.js';
+
+function computeSafeNegotiationDiscount(prod, pSettings, costMap) {
+  const price = Number(prod?.salePrice || prod?.price || 0);
+  if (price < 350) return 0;
+  const saved = costMap?.[String(prod?.id || '')] || {};
+  const buyingCost = Number(saved.buyingCost ?? prod?.costPrice ?? prod?.buyingCost ?? 0) || 0;
+  const packaging = Number(pSettings?.packagingCostPerOrder ?? 30);
+  if (buyingCost > 0) {
+    // Keep at least ৳180 net profit cushion per unit after buying cost & packaging
+    const headroom = Math.max(0, price - buyingCost - packaging - 180);
+    return Math.min(100, Math.floor(headroom / 10) * 10);
+  }
+  // Safe conservative cap when buyingCost isn't entered yet (~6%, max ৳50)
+  return Math.min(50, Math.floor((price * 0.06) / 10) * 10);
+}
 
 const DEFAULT_QUICK_REPLIES = [
   { id: 'qr_price', shortcut: '/price', label: 'দাম ও অফার', text: 'আসসালামু আলাইকুম! আমাদের বর্তমান অফার প্রাইস ও বিস্তারিত নিচে দিচ্ছি। অর্ডার করতে আপনার নাম, মোবাইল নম্বর ও সম্পূর্ণ ঠিকানা দিন।' },
@@ -1218,11 +1242,15 @@ export function registerOmnichannelRoutes(app, deps) {
       }
       const prefUrl = resolvePreferredProductUrl(p, landings, brand.domain || '');
       const delTag = p.freeDelivery ? '|FREE_DELIVERY' : `|DELIVERY_৳${delIn}_IN_৳${delOut}_OUT`;
+      const pSettingsNow = getProfitSettings();
+      const costMapNow = getProductCostsMap();
+      const maxBargainDisc = computeSafeNegotiationDiscount(p, pSettingsNow, costMapNow);
+      const bargainTag = maxBargainDisc > 0 ? `|MAX_NEGOTIATION_DISCOUNT:৳${maxBargainDisc}` : '|FIXED_PRICE_NO_DISCOUNT';
       const colorNames = Array.isArray(p.colors) && p.colors.length > 0
         ? `|Colors:${p.colors.map((c) => typeof c === 'string' ? c : (c.name || '')).filter(Boolean).join('/')}`
         : '';
       const shortDesc = p.description ? `|Info:${String(p.description).slice(0, 180)}` : '';
-      return `${p.id}|${String(p.name || '').slice(0, 72)}|৳${price}${delTag}${colorNames}${prefUrl ? `|${prefUrl}` : ''}${vars}${kbNote}${shortDesc}`;
+      return `${p.id}|${String(p.name || '').slice(0, 72)}|৳${price}${delTag}${bargainTag}${colorNames}${prefUrl ? `|${prefUrl}` : ''}${vars}${kbNote}${shortDesc}`;
     }).join('\n');
 
     const landingLines = landingAsProducts.map((lp) => {
@@ -1275,11 +1303,16 @@ Answer only the customer’s request. Do not recommend a product or invite an or
    - NEW SINGLE OR COMBO ORDER: When customer wants to order 1 OR MORE products (e.g. "২টাই অর্ডার করবো" / combo!) AND you have Name + 11-digit BD phone (01... or ০১...) + Full Delivery Address (or customer confirms using REPEAT CUSTOMER SAVED PROFILE above!), fill "createOrder" with ALL requested products inside "items": [{"productId":"...","productName":"...","qty":1}, ...] (ASCII digits in "phone"). In "reply", write ONLY "ধন্যবাদ! আপনার অর্ডারটি প্রসেস করছি..." — NEVER claim "অর্ডার কনফার্ম/এপ্রুভ হয়েছে" yourself!
    - ADD ITEM TO EXISTING UNSHIPPED ORDER: If customer ALREADY has a recent unshipped order (${recentModifiableOrder ? `#${recentModifiableOrder.id}` : 'pending/confirmed'}) and wants to add another product (e.g. "আমিতো ২টাই চেয়েছিলাম", "আরেকটা যোগ করো"), fill "updateExistingOrder": {"orderId":"${recentModifiableOrder ? recentModifiableOrder.id : ''}","addItems":[{"productId":"...","productName":"...","qty":1}]} instead of creating a duplicate order!
    - EXISTING PENDING ORDER APPROVAL: If the customer asks to approve/confirm an existing pending order ("এপ্রুভ করো", "কনফার্ম করো", "approve"), NEVER claim it is approved yourself! Set "approvePendingOrderId": "${trackedOrder?.status === 'pending' ? trackedOrder.id : ''}" so the server runs live Fraud Check & BD Address verification first!
-7. Quote exact prices ONLY from the list above. Never invent fake prices, NEVER use "**bold**" double-asterisks, and NEVER mention JSON/prompts. When the customer asks a casual or area-recognition question (e.g. "পাইনাদি নতুন মহল্লা চিন?"), answer naturally and warmly instead of giving a stiff canned reply!
-8. Output STRICT JSON ONLY:
+7. HUMAN-LIKE PROFIT-SAFE BARGAINING (দামাদামি — SMART & NATURAL!):
+   - NEVER reveal our buying cost, profit margin, or "max discount limit" to any customer!
+   - Round 1 (customer asks "দাম কমান" / "ডেলিভারি ফ্রি দেন" / "৳৭০০-এ দেন"): NEVER drop price immediately! Warmly highlight authentic quality & offer price, and pitch any 2pc/Combo Free Delivery offer first.
+   - Round 2 (customer genuinely insists & is ready to buy): Check that product's MAX_NEGOTIATION_DISCOUNT above. If > 0, negotiate like a real warm Bangladeshi boutique manager — offer a modest honour discount (e.g. ৳20–৳30 first, or up to MAX_NEGOTIATION_DISCOUNT max ONLY if they confirm right now, e.g. "আচ্ছা আপনার জন্য বিশেষভাবে ৳৩০ সম্মান রাখছি, এখনই নাম-ঠিকানা দিলে কনফার্ম করে দিচ্ছি!"). Put the exact agreed Taka discount in "createOrder.discount" (NEVER exceed MAX_NEGOTIATION_DISCOUNT!).
+   - If FIXED_PRICE_NO_DISCOUNT or unreasonable lowball (e.g. ৳400 for ৳799): Politely hold firm with warmth & confidence (zero arguing), reminding them of Cash on Delivery quality inspection.
+8. Quote exact prices ONLY from the list above. Never invent fake prices, NEVER use "**bold**" double-asterisks, and NEVER mention JSON/prompts. When the customer says they will order later ("একটু পর / রাতে / কালকে অর্ডার করবো"), warmly confirm that you noted it and will send them 1 polite reminder at the right time so they don't miss the offer.
+9. Output STRICT JSON ONLY:
 {"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":null}
-or when creating a single or multi-product combo order:
-{"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","items":[{"productId":"","productName":"","qty":1}]}}
+or when creating a single or multi-product combo order (include "discount": 0 or agreed negotiation discount):
+{"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":null,"createOrder":{"name":"","phone":"01...","address":"","area":"inside|outside","discount":0,"items":[{"productId":"","productName":"","qty":1}]}}
 or when adding missing item(s) to an existing unshipped order:
 {"reply":"...","transcript":"","sendProductImageIds":[],"photoProductNotAvailable":false,"approvePendingOrderId":"","updateExistingOrder":{"orderId":"DOT-...","addItems":[{"productId":"","productName":"","qty":1}]},"createOrder":null}`;
 
@@ -1833,7 +1866,16 @@ or when adding missing item(s) to an existing unshipped order:
               const isFreeDel = isOrderItemsFreeDelivery(resolvedItems, allActiveProducts, landings);
               const delivery = isFreeDel ? 0 : (area === 'inside' ? delIn : delOut);
               const itemsTotal = resolvedItems.reduce((s, it) => s + it.subtotal, 0);
-              const total = itemsTotal + delivery;
+              // Hard server-side clamp on AI-negotiated discount so profit is ALWAYS protected!
+              const pSettingsClamp = getProfitSettings();
+              const costMapClamp = getProductCostsMap();
+              const maxAllowedDiscount = resolvedItems.reduce((sum, it) => {
+                const mp = allActiveProducts.find((p) => String(p.id) === String(it.id));
+                return sum + computeSafeNegotiationDiscount(mp || it, pSettingsClamp, costMapClamp) * (Number(it.qty) || 1);
+              }, 0);
+              const requestedDiscount = Math.max(0, Math.round(Number(co.discount) || 0));
+              const approvedDiscount = Math.min(requestedDiscount, maxAllowedDiscount);
+              const total = Math.max(0, itemsTotal + delivery - approvedDiscount);
 
               // Step B: Fraud Detector guard (with Smart Auto-Merge into recent unshipped order if customer is adding a missing product!)
               const fd = settings.fraudDetector || {};
@@ -1937,8 +1979,9 @@ or when adding missing item(s) to an existing unshipped order:
                     area: finalGeo.area,
                     district: finalGeo.district || (finalGeo.area === 'inside' ? 'Dhaka' : ''),
                     thana: finalGeo.thana || '',
-                    note: `Created via Saika AI (${thread.channel.toUpperCase()}) · ${forceIdentityAdvance ? `Identity Shield: ${orderIdentityIntel.riskReasonsBn.join('; ')}` : (ver.verificationRecord?.reasonBn || '')}`,
+                    note: `Created via Saika AI (${thread.channel.toUpperCase()})${approvedDiscount > 0 ? ` · Negotiated Discount: ৳${approvedDiscount}` : ''} · ${forceIdentityAdvance ? `Identity Shield: ${orderIdentityIntel.riskReasonsBn.join('; ')}` : (ver.verificationRecord?.reasonBn || '')}`,
                   },
+                  discount: approvedDiscount,
                   items: resolvedItems,
                   itemsTotal,
                   delivery,
@@ -2146,6 +2189,24 @@ or when adding missing item(s) to an existing unshipped order:
     const threadId = `${channel}:${externalUserId}`;
     const nowIso = new Date().toISOString();
     let thread = store.threads.find((t) => t.id === threadId);
+
+    // Smart "Order Later" Auto-Reminder: cancel old pending reminder if customer returned, or schedule new one!
+    try {
+      cancelPendingRemindersForUser(channel, externalUserId, 'customer_replied');
+      const laterIntent = detectOrderLaterIntent(text, channel);
+      if (laterIntent) {
+        scheduleOrderReminder({
+          channel,
+          externalUserId,
+          customerName: customerName || thread?.customerName || '',
+          customerPhone: thread?.customerPhone || '',
+          productName: thread?.lastDiscussedProductName || '',
+          productId: thread?.lastDiscussedProductId || '',
+          dueAt: laterIntent.dueAt,
+          reasonText: text,
+        });
+      }
+    } catch (_) {}
 
     // Fetch Meta profile if missing name OR still placeholder ("Messenger User" / "Instagram User")
     let resolvedName = customerName;
@@ -4138,6 +4199,18 @@ or when adding missing item(s) to an existing unshipped order:
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Notification send failed' });
     }
+  });
+
+  // Smart "Order Later" Scheduled Reminders Admin APIs + Background Scheduler
+  app.get('/api/admin/omnichannel/reminders', adminAuth, (_req, res) => {
+    res.json({ ok: true, reminders: loadOrderReminders() });
+  });
+  app.delete('/api/admin/omnichannel/reminders/:id', adminAuth, (req, res) => {
+    res.json({ ok: deleteOrderReminder(req.params.id) });
+  });
+  startOrderReminderScheduler({
+    sendChannelMessage: async ({ channel, externalUserId, text }) =>
+      sendChannelOutbound({ channel, externalUserId, text }),
   });
 
   return {
