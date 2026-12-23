@@ -2127,6 +2127,7 @@ app.post('/api/orders', async (req, res) => {
     };
   }
 
+  const incomingGiftNote = String(req.body?.giftNote || c.giftNote || '').trim().slice(0, 600);
   const order = {
     id: 'DOT-' + randomUUID().slice(0, 8).toUpperCase(),
     createdAt: new Date().toISOString(),
@@ -2134,6 +2135,7 @@ app.post('/api/orders', async (req, res) => {
     payment: orderPayment,
     trxId: incomingAdvanceTrx || '',
     codDue: orderCodDue,
+    ...(incomingGiftNote ? { giftNote: incomingGiftNote } : {}),
     ...(advanceObj ? { advance: advanceObj } : {}),
     source: String(
       (attribution && attribution.channel ? attribution.channel : '') ||
@@ -2151,6 +2153,7 @@ app.post('/api/orders', async (req, res) => {
       area,
       district: String(c.district || '').trim(),
       thana: String(c.thana || '').trim(),
+      ...(incomingGiftNote ? { giftNote: incomingGiftNote } : {}),
       note: (c.note || '').trim(),
     },
     items: lines,
