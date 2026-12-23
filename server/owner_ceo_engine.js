@@ -294,7 +294,7 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
     const phone = getPrimaryOwnerPhone();
     if (!phone || !sendWhatsAppMessage) return { ok: false, error: 'Owner WhatsApp phone not configured' };
     try {
-      await sendWhatsAppMessage(phone, text, 'ceo_assistant');
+      await sendWhatsAppMessage(phone, text, null, `ceo_alert_${Date.now()}`);
       return { ok: true, phone };
     } catch (e) {
       return { ok: false, error: e?.message || 'WhatsApp send failed' };
@@ -335,7 +335,7 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
     const reply = async (msg) => {
       if (!sendWhatsAppMessage) return;
       const dest = String(phone).replace(/\D/g, '');
-      await sendWhatsAppMessage(dest, msg, 'ceo_assistant').catch(() => {});
+      await sendWhatsAppMessage(dest, msg, null, `ceo_reply_${Date.now()}`).catch(() => {});
     };
 
     const st = readState();
