@@ -263,21 +263,25 @@ ${JSON.stringify(snapshot)}`;
     parts.push({ text: `Owner's question: ${question}` });
   }
 
-  for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+  for (const model of ['gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']) {
     try {
+      const ctrl = new AbortController();
+      const tmr = setTimeout(() => ctrl.abort(), 22000);
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: ctrl.signal,
         body: JSON.stringify({
           system_instruction: { parts: [{ text: sysPrompt }] },
           contents: [{ role: 'user', parts }],
           generationConfig: { temperature: 0.25, maxOutputTokens: 700 },
         }),
       });
+      clearTimeout(tmr);
       if (!res.ok) continue;
       const json = await res.json();
-      const text = json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+      const text = (json?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
       if (text) return text;
     } catch (_) {}
   }
@@ -336,8 +340,12 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
 
     const st = readState();
 
-    // 1. Check active pending prompt (e.g., Owner or allowed HR replies just "320" or "126")
-    const bareNumberMatch = clean.match(/^[৳$tk\s]*(\d+(?:\.\d{1,2})?)\s*(?:টাকা|taka|tk|bdt)?$/i);
+    // Convert Bengali digits (০-৯) to ASCII (0-9) so "কেনা দাম ৪১০ টাকা করে।" works seamlessly!
+    const bnMap = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+    const cleanAscii = clean.replace(/[০-৯]/g, (d) => bnMap[d] || d);
+
+    // 1. Check active pending prompt (e.g., Owner or allowed HR replies "320", "৪১০", or "কেনা দাম ৪১০ টাকা করে।")
+    const bareNumberMatch = cleanAscii.match(/^(?:(?:কেনা\s*দাম|কস্ট|cost|buying\s*cost|দাম|রেট|ডলার\s*রেট)\s*[:=\-]?\s*)?[৳$tk\s]*(\d+(?:\.\d{1,2})?)\s*(?:টাকা|taka|tk|bdt|করে|হবে|৳)*[।.!?\s]*$/i);
     if (bareNumberMatch && st.pendingPrompt && (Date.now() - Number(st.pendingPrompt.askedAt || 0) < 48 * 3600 * 1000)) {
       const val = Number(bareNumberMatch[1]);
       if (st.pendingPrompt.type === 'buying_cost' && val > 0 && val < 500000) {
@@ -364,7 +372,7 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
     }
 
     // 2. Direct Quick Update Commands (Owner OR allowed HR/Manager)
-    const dollarCmd = clean.match(/(?:dollar\s*rate|ডলার\s*রেট|usd\s*rate)\s*[:=\-]?\s*(\d+(?:\.\d{1,2})?)/i);
+    const dollarCmd = cleanAscii.match(/(?:dollar\s*rate|ডলার\s*রেট|usd\s*rate)\s*[:=\-]?\s*(\d+(?:\.\d{1,2})?)/i);
     if (dollarCmd) {
       const rate = Number(dollarCmd[1]);
       if (rate >= 80 && rate <= 250) {
@@ -378,7 +386,7 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
       }
     }
 
-    const costCmd = clean.match(/^(?:কস্ট|কেনা\s*দাম|cost|buying\s*cost)\s+(.+?)\s+(\d+(?:\.\d{1,2})?)$/i);
+    const costCmd = cleanAscii.match(/^(?:কস্ট|কেনা\s*দাম|cost|buying\s*cost)\s+(.+?)\s+(\d+(?:\.\d{1,2})?)/i);
     if (costCmd) {
       const prodQuery = costCmd[1].trim();
       const amount = Number(costCmd[2]);
