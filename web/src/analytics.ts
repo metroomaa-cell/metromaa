@@ -241,6 +241,60 @@ export function initGA4(id: string) {
   } catch {}
 }
 
+export function initGoogleAds(awId: string) {
+  try {
+    if (import.meta.env.DEV || isAdminContext()) return;
+    const raw = String(awId || '').trim();
+    if (!raw) return;
+    const fullId = /^AW-/i.test(raw) ? raw.toUpperCase() : `AW-${raw.toUpperCase()}`;
+    if (!/^AW-[A-Z0-9-]+$/i.test(fullId)) return;
+    if (initializedGa.has(fullId)) return;
+    initializedGa.add(fullId);
+
+    const w = window as any;
+    w.dataLayer = w.dataLayer || [];
+    if (!w.gtag) {
+      function gtag() { (w.dataLayer as any).push(arguments); }
+      w.gtag = w.gtag || gtag;
+      (w.gtag as any)('js', new Date());
+    }
+    (w.gtag as any)('config', fullId);
+    if (!document.querySelector(`script[src*="googletagmanager.com/gtag/js?id=${encodeURIComponent(fullId)}"]`)) {
+      const s = document.createElement('script');
+      s.async = true;
+      s.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(fullId);
+      document.head.appendChild(s);
+    }
+  } catch {}
+}
+
+export function trackGoogleAdsPurchase(opts: {
+  awId?: string;
+  label?: string;
+  value: number;
+  currency?: string;
+  transactionId: string;
+}) {
+  try {
+    if (import.meta.env.DEV || isAdminContext()) return;
+    const rawId = String(opts?.awId || '').trim();
+    const label = String(opts?.label || '').trim();
+    if (!rawId) return;
+    const fullId = /^AW-/i.test(rawId) ? rawId.toUpperCase() : `AW-${rawId.toUpperCase()}`;
+    initGoogleAds(fullId);
+    const w = window as any;
+    if (typeof w.gtag === 'function') {
+      const sendTo = label ? `${fullId}/${label}` : fullId;
+      w.gtag('event', 'conversion', {
+        send_to: sendTo,
+        value: Math.round((Number(opts.value) || 0) * 100) / 100,
+        currency: opts.currency || 'BDT',
+        transaction_id: String(opts.transactionId || ''),
+      });
+    }
+  } catch {}
+}
+
 export function initGTM(id: string) {
   try {
     if (import.meta.env.DEV || isAdminContext()) return;

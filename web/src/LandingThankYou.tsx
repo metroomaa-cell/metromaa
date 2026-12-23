@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { getSettings } from './api';
 import { go } from './cart';
-import { ecPurchase, initFB, initTikTok, initGTM, initGA4, setAllowedLandingPixels } from './analytics';
+import { ecPurchase, initFB, initTikTok, initGTM, initGA4, initGoogleAds, trackGoogleAdsPurchase, setAllowedLandingPixels } from './analytics';
 
 type OrderItem = {
   id?: string;
@@ -142,6 +142,14 @@ export function LandingThankYou({ slug }: { slug: string }) {
   }, [orderIdFromUrl]);
 
   const purchaseTrackedRef = useRef(false);
+  const gadsPurchaseFiredRef = useRef(false);
+  const [landingGads, setLandingGads] = useState<{ awId: string; label: string }>(() => {
+    const lt = typeof window !== 'undefined' ? (window as any).__LANDING_TRACKING__ : null;
+    return {
+      awId: String(lt?.googleAdsId || '').trim(),
+      label: String(lt?.googleAdsPurchaseLabel || '').trim(),
+    };
+  });
   const [upsellOffers, setUpsellOffers] = useState<any[]>([]);
   const [addingUpsellId, setAddingUpsellId] = useState('');
   const [upsellNotice, setUpsellNotice] = useState('');
@@ -200,6 +208,12 @@ export function LandingThankYou({ slug }: { slug: string }) {
             if (data.ttkPixelId) initTikTok(String(data.ttkPixelId).trim());
             if (data.gtmId) initGTM(String(data.gtmId).trim());
             if (data.gaId) initGA4(String(data.gaId).trim());
+            if (data.googleAdsId) {
+              const awId = String(data.googleAdsId).trim();
+              const label = String(data.googleAdsPurchaseLabel || '').trim();
+              initGoogleAds(awId);
+              setLandingGads({ awId, label });
+            }
           }
         })
         .catch(() => {});
@@ -343,6 +357,28 @@ export function LandingThankYou({ slug }: { slug: string }) {
       }
     );
   }, [order, orderIdFromUrl, totalAmount, itemsList, cleanSlug, landingTitle, landingPrice, isInsideDhaka]);
+
+  // 3b. Per-Landing Google Ads Purchase Conversion (isolated per landing page!)
+  useEffect(() => {
+    const activeOrderId = order?.id || orderIdFromUrl;
+    if (!activeOrderId || !landingGads.awId || gadsPurchaseFiredRef.current) return;
+    const gKey = `ty_gads_fired_${activeOrderId}_${landingGads.awId}`;
+    try {
+      if (sessionStorage.getItem(gKey) === '1') {
+        gadsPurchaseFiredRef.current = true;
+        return;
+      }
+      sessionStorage.setItem(gKey, '1');
+    } catch (_) {}
+    gadsPurchaseFiredRef.current = true;
+    trackGoogleAdsPurchase({
+      awId: landingGads.awId,
+      label: landingGads.label,
+      value: totalAmount,
+      currency: 'BDT',
+      transactionId: activeOrderId,
+    });
+  }, [order, orderIdFromUrl, landingGads, totalAmount]);
 
   const rawWa = storeWa.replace(/[^0-9]/g, '');
   const cleanWaNumber = rawWa ? (rawWa.startsWith('88') ? rawWa : `88${rawWa}`) : '8801633617136';

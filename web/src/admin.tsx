@@ -30550,7 +30550,7 @@ function LandingsAdmin() {
               <h2 style={{ fontSize: 15, fontWeight: 600, margin: 0 }}>Server-side tracking (Conversions API) &amp; Custom Pixel</h2>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <span className="dim" style={{ fontSize: 12 }}>
-                  {!(f.fbPixelId || f.ttkPixelId || f.gtmId || f.gaId)
+                  {!(f.fbPixelId || f.ttkPixelId || f.gtmId || f.gaId || f.googleAdsId)
                     ? '🌐 Using Store Global Pixel (Auto)'
                     : (f.pixelMode === 'both' ? '⚡ Dual Active (Custom + Store)' : '🎯 Custom Pixel Active (Store OFF)')}
                 </span>
@@ -30690,6 +30690,39 @@ function LandingsAdmin() {
                   value={f.gaId || ''}
                   onChange={(e) => setF((s: any) => ({ ...s, gaId: e.target.value.trim(), gtmEnabled: true }))}
                   placeholder="G-XXXXXXXXXX"
+                  autoComplete="off"
+                />
+              </label>
+            </div>
+
+            {/* Per-Landing Google Ads Conversion Tracking */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '18px 0 10px' }}>
+              <b style={{ fontSize: 14 }}>Google Ads Conversion Tracking (এই ল্যান্ডিং পেজের জন্য আলাদা)</b>
+              <label className="sa-chk">
+                <input
+                  type="checkbox"
+                  checked={f.googleAdsEnabled ?? !!f.googleAdsId}
+                  onChange={(e) => setF((s: any) => ({ ...s, googleAdsEnabled: e.target.checked }))}
+                />
+                {adminTranslate("Enabled")}
+              </label>
+            </div>
+            <div className="sa-sgrid">
+              <label>
+                Google Ads Conversion ID (AW-...)
+                <input
+                  value={f.googleAdsId || ''}
+                  onChange={(e) => setF((s: any) => ({ ...s, googleAdsId: e.target.value.trim(), googleAdsEnabled: true }))}
+                  placeholder="AW-1234567890"
+                  autoComplete="off"
+                />
+              </label>
+              <label>
+                Purchase Conversion Label
+                <input
+                  value={f.googleAdsPurchaseLabel || ''}
+                  onChange={(e) => setF((s: any) => ({ ...s, googleAdsPurchaseLabel: e.target.value.trim(), googleAdsEnabled: true }))}
+                  placeholder="AbCdEfGhIjKlMnOp"
                   autoComplete="off"
                 />
               </label>

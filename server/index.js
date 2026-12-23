@@ -10084,7 +10084,7 @@ if (existsSync(dist)) {
         }
 
         const stForLanding = getSettings();
-        const hasCustom = Boolean(targetLanding.fbPixelId || targetLanding.ttkPixelId || targetLanding.gtmId || targetLanding.gaId);
+        const hasCustom = Boolean(targetLanding.fbPixelId || targetLanding.ttkPixelId || targetLanding.gtmId || targetLanding.gaId || targetLanding.googleAdsId);
         const isDual = targetLanding.pixelMode === 'both';
         const customPid = targetLanding.fbPixelId ? String(targetLanding.fbPixelId).trim() : null;
         const storePid = stForLanding.fbPixelId ? String(stForLanding.fbPixelId).trim() : null;
@@ -10104,6 +10104,8 @@ if (existsSync(dist)) {
           ttkPixelId: targetLanding.ttkPixelId ? String(targetLanding.ttkPixelId).trim() : null,
           gtmId: activeLandingGtm,
           gaId: targetLanding.gaId ? String(targetLanding.gaId).trim() : null,
+          googleAdsId: targetLanding.googleAdsId ? String(targetLanding.googleAdsId).trim() : null,
+          googleAdsPurchaseLabel: targetLanding.googleAdsPurchaseLabel ? String(targetLanding.googleAdsPurchaseLabel).trim() : null,
           hasCustomTracking: hasCustom,
           strictIsolation: hasCustom && !isDual,
           allowedPixels
@@ -10118,9 +10120,16 @@ if (existsSync(dist)) {
           ttkPixelId: trackingPayload.ttkPixelId,
           gtmId: activeLandingGtm,
           gaId: trackingPayload.gaId,
+          googleAdsId: trackingPayload.googleAdsId,
+          googleAdsPurchaseLabel: trackingPayload.googleAdsPurchaseLabel,
           blockGtm: !activeLandingGtm
         };
-        const landingPreloadScript = `<script>window.__AUTO_BRAIN__ = ${JSON.stringify(autoBrainPayload)}; window.__LANDING_TRACKING__ = ${JSON.stringify(trackingPayload)}; window.__ALLOWED_PIXELS__ = ${JSON.stringify(allowedPixels)};${activeLandingGtm ? ' window.__ALLOWED_GTM__ = true;' : ' window.__BLOCKED_GTM__ = true;'}</script>`;
+        const gadsRaw = trackingPayload.googleAdsId || '';
+        const gadsFull = gadsRaw ? (/^AW-/i.test(gadsRaw) ? gadsRaw.toUpperCase() : `AW-${gadsRaw}`) : '';
+        const gadsHeadSnippet = gadsFull
+          ? `\n    <script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gadsFull)}"></script>\n    <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config',${JSON.stringify(gadsFull)});</script>`
+          : '';
+        const landingPreloadScript = `<script>window.__AUTO_BRAIN__ = ${JSON.stringify(autoBrainPayload)}; window.__LANDING_TRACKING__ = ${JSON.stringify(trackingPayload)}; window.__ALLOWED_PIXELS__ = ${JSON.stringify(allowedPixels)};${activeLandingGtm ? ' window.__ALLOWED_GTM__ = true;' : ' window.__BLOCKED_GTM__ = true;'}</script>${gadsHeadSnippet}`;
         html = html.replace('<head>', `<head>\n    ${landingPreloadScript}`);
       } else {
         const brandObj = resolveStoreBrand(req);
