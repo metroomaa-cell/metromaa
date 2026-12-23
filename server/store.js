@@ -904,7 +904,9 @@ export function getIntegrations() {
   };
 }
 export function saveIntegrations(next) {
-  const integrations = { ...(next || {}) };
+  let prev = {};
+  try { prev = getIntegrations() || {}; } catch (_) {}
+  const integrations = { ...prev, ...(next || {}) };
   if (integrations.sms && Array.isArray(integrations.sms.providers)) integrations.sms = {
     ...integrations.sms,
     providers: integrations.sms.providers.map((provider) => ({
