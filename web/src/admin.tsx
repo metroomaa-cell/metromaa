@@ -1549,7 +1549,23 @@ function invoiceBody(o: any) {
   const rows = o.items.map((it: any, i: number) => `<tr><td class="c">${i + 1}</td><td><div style="display:flex;align-items:center;gap:8px">${it.image ? `<img src="${it.image}" style="width:28px;height:28px;border-radius:4px;object-fit:cover;border:1px solid #eee;flex:none"/>` : ''}<span>${it.name}</span></div></td><td class="c">${it.qty}</td><td class="r">৳${it.price ?? Math.round(it.subtotal / it.qty)}</td><td class="r">৳${it.subtotal}</td></tr>`).join('');
   const cour = o.courier && o.courier.name ? `<div class="col"><div class="lbl">Courier</div><p class="nm">${o.courier.name}</p>${o.courier.consignment ? `<p>Tracking: ${o.courier.consignment}</p>` : ''}</div>` : '';
   const disc = o.discount ? `<div class="totrow"><span>Discount${o.coupon ? ' (' + o.coupon + ')' : ''}</span><span>&minus;৳${o.discount}</span></div>` : '';
-  return `<div class="pg"><div class="doc-top"><div><div class="brand">${storeDisplayName}</div><div class="brand-sub">For your personal world.</div></div><div class="doc-meta"><div class="doc-title">INVOICE</div><div class="doc-id">${o.id}</div><div class="doc-date">${new Date(o.createdAt).toLocaleString()}</div></div></div><div class="cols"><div class="col"><div class="lbl">Deliver to</div><p class="nm">${o.customer.name}</p><p>${o.customer.phone}</p><p>${o.customer.address}${o.customer.area ? ' (' + o.customer.area + ' dhaka)' : ''}</p></div><div class="col"><div class="lbl">Payment</div><span class="pay">Cash on delivery</span></div>${cour}</div><table><thead><tr><th class="c">#</th><th>Item</th><th class="c">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table><div class="totbox"><div class="totrow"><span>Subtotal</span><span>৳${o.itemsTotal ?? o.total}</span></div><div class="totrow"><span>Delivery</span><span>${o.delivery ? '৳' + o.delivery : 'Free'}</span></div>${disc}<div class="totrow grand"><span>Total (COD)</span><span>৳${o.total}</span></div></div><div class="foot">Thank you for shopping with ${storeDisplayName}. &middot; Every order ships in plain, discreet packaging.<br>This is a computer-generated invoice and needs no signature.</div></div>`;
+  const invGiftNote = extractOrderGiftNote(o);
+  const invGiftEsc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const invGiftFontPx = invGiftNote.length > 260 ? 13 : invGiftNote.length > 140 ? 15 : 17;
+  const invGiftPage = invGiftNote ? `<div class="pg" style="display:flex;align-items:center;justify-content:center;min-height:110mm;page-break-before:always;">
+    <div style="width:100%;max-width:110mm;border:2px solid #000;padding:3px;text-align:center;color:#000;background:#fff;font-family:'Hind Siliguri',sans-serif;">
+      <div style="border:1px solid #000;padding:18px 16px;display:flex;flex-direction:column;align-items:center;gap:10px;">
+        <div style="font-size:18px;letter-spacing:6px;line-height:1;">♡ ✦ ♡</div>
+        <div style="font-size:12px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;border-bottom:1px solid #000;padding-bottom:4px;">A Special Note For You</div>
+        <div style="font-size:${invGiftFontPx}px;font-weight:600;line-height:1.65;white-space:pre-wrap;word-break:break-word;padding:6px 4px;width:100%;">${invGiftEsc(invGiftNote)}</div>
+        <div style="width:36mm;height:1px;background:#000;"></div>
+        <div style="font-style:italic;font-size:13.5px;font-weight:700;">With Endless Love</div>
+        <div style="font-size:10px;font-weight:800;letter-spacing:0.22em;text-transform:uppercase;">${invGiftEsc(storeDisplayName)}</div>
+        <div style="font-size:8.5px;color:#444;margin-top:2px;">Ref: #${invGiftEsc(o.id)}</div>
+      </div>
+    </div>
+  </div>` : '';
+  return `<div class="pg"><div class="doc-top"><div><div class="brand">${storeDisplayName}</div><div class="brand-sub">For your personal world.</div></div><div class="doc-meta"><div class="doc-title">INVOICE</div><div class="doc-id">${o.id}</div><div class="doc-date">${new Date(o.createdAt).toLocaleString()}</div></div></div><div class="cols"><div class="col"><div class="lbl">Deliver to</div><p class="nm">${o.customer.name}</p><p>${o.customer.phone}</p><p>${o.customer.address}${o.customer.area ? ' (' + o.customer.area + ' dhaka)' : ''}</p></div><div class="col"><div class="lbl">Payment</div><span class="pay">Cash on delivery</span></div>${cour}</div><table><thead><tr><th class="c">#</th><th>Item</th><th class="c">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table><div class="totbox"><div class="totrow"><span>Subtotal</span><span>৳${o.itemsTotal ?? o.total}</span></div><div class="totrow"><span>Delivery</span><span>${o.delivery ? '৳' + o.delivery : 'Free'}</span></div>${disc}<div class="totrow grand"><span>Total (COD)</span><span>৳${o.total}</span></div></div><div class="foot">Thank you for shopping with ${storeDisplayName}. &middot; Every order ships in plain, discreet packaging.<br>This is a computer-generated invoice and needs no signature.</div></div>${invGiftPage}`;
 }
 function resolveItemSku(it: any, order?: any): string {
   const rawSku = String(it?.sku || '').trim();
@@ -1650,14 +1666,38 @@ function slipBody(o: any) {
     ? `<div style="background:#fef2f2;color:#b91c1c;border:2px dashed #ef4444;border-radius:6px;padding:6px 10px;font-size:12.5px;font-weight:800;margin-bottom:8px;text-align:center;">🔒 [CLOSED BOX DELIVERY] টাকা পরিশোধ ছাড়া প্যাকেট খোলা সম্পূর্ণ নিষেধ!</div>`
     : '';
 
-  // Clean note (do not repeat exchange text if already in exchange banner)
+  // Auto-detect Custom Gift Note: keep private letter OFF the outside shipping label & auto-print it as the very next thermal card page!
+  const slipGiftNote = extractOrderGiftNote(o);
+  const escGift = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const rawNote = String(o.customer && o.customer.note ? o.customer.note : '').trim();
   const isDuplicateExchange = rawNote.toUpperCase().includes('EXCHANGE') || rawNote.includes('আগের পার্সেলটি') || rawNote.includes('এক্সচেঞ্জ') || rawNote.includes('হ্যান্ডওভার');
-  const hasNote = rawNote && rawNote !== '-' && rawNote !== 'None' && (!isExchangeOrder || !isDuplicateExchange) && !isDuplicateExchange;
+  const isSystemMetaNote = /^(?:Created via Saika|Manual \/order|Identity Shield|Approved via|Auto-extracted)/i.test(rawNote);
+  const hasNote = !slipGiftNote && rawNote && rawNote !== '-' && rawNote !== 'None' && !isDuplicateExchange && !isSystemMetaNote;
 
-  const noteSectionHtml = hasNote
-    ? `<div class="customer-note">Note: ${rawNote}</div>`
-    : '';
+  const noteSectionHtml = slipGiftNote
+    ? `<div class="customer-note" style="font-weight:800;border-top:1px dashed #000;padding-top:3px;margin-top:3px;">🎁 গিফট নোট: নিচের পেজে প্রিন্ট করা আছে (বক্সের ভেতরে দিন)</div>`
+    : (hasNote ? `<div class="customer-note">Note: ${rawNote}</div>` : '');
+
+  const giftFontPx = slipGiftNote.length > 320 ? 10.5 : slipGiftNote.length > 200 ? 11.5 : slipGiftNote.length > 100 ? 13 : 14.5;
+  const autoGiftNoteSlipHtml = slipGiftNote ? `<div class="slip-page gift-note-auto-page" style="break-inside:avoid;page-break-inside:avoid;page-break-after:always;">
+    <div class="slip-card" style="padding:4mm 3.5mm;background:#fff;color:#000;display:flex;flex-direction:column;justify-content:center;align-items:stretch;box-sizing:border-box;font-family:'Hind Siliguri','Inter',sans-serif;">
+      <div style="border:2px solid #000;padding:2.5px;flex:1;display:flex;flex-direction:column;">
+        <div style="border:1px solid #000;padding:4.5mm 3.5mm;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;gap:2.5mm;">
+          <div>
+            <div style="font-size:15px;letter-spacing:5px;line-height:1;">♡ ✦ ♡</div>
+            <div style="font-size:10.5px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;border-bottom:1px solid #000;padding-bottom:2px;margin-top:3px;">A Special Note For You</div>
+          </div>
+          <div style="font-size:${giftFontPx}px;font-weight:600;line-height:1.5;white-space:pre-wrap;word-break:break-word;width:100%;padding:1.5mm 0.5mm;">${escGift(slipGiftNote)}</div>
+          <div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;">
+            <div style="width:28mm;height:1px;background:#000;margin-bottom:2px;"></div>
+            <div style="font-style:italic;font-size:11.5px;font-weight:700;">With Endless Love</div>
+            <div style="font-size:9px;font-weight:900;letter-spacing:0.2em;text-transform:uppercase;">${escGift(storeDisplayName)}</div>
+            <div style="font-size:7.5px;color:#333;margin-top:1px;">#${escGift(o.id)}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>` : '';
 
   return `<div class="slip-page">
     <div class="slip-card">
@@ -1693,7 +1733,7 @@ function slipBody(o: any) {
         <div class="barcode-digits-row">${displayTrackingId}</div>
       </div>
     </div>
-  </div>`;
+  </div>${autoGiftNoteSlipHtml}`;
 }
 function printDoc(title: string, inner: string) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
