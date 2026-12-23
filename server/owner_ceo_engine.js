@@ -27,6 +27,7 @@ import {
   getExternalDir,
   getSettings,
   saveSettings,
+  getIntegrations,
   getUsers,
   getCatalog,
   saveCatalog,
@@ -121,7 +122,13 @@ function fmtTk(n) {
 
 function getGeminiKey() {
   const s = getSettings() || {};
+  let ig = {};
+  try { ig = getIntegrations() || {}; } catch (_) {}
+  const saikaPool = Array.isArray(ig?.saikaConfig?.geminiApiKeys) ? ig.saikaConfig.geminiApiKeys.filter(Boolean) : [];
   return String(
+    ig?.saikaConfig?.geminiApiKey ||
+    saikaPool[0] ||
+    ig?.omnichannel?.geminiApiKey ||
     s.geminiApiKey ||
     s.aiApiKey ||
     process.env.GEMINI_API_KEY ||
