@@ -4076,22 +4076,134 @@ function StaffNotificationBell() {
   const [saveFaqFlags, setSaveFaqFlags] = useState<Record<string, boolean>>({});
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [replyStatus, setReplyStatus] = useState<Record<string, string>>({});
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try { return localStorage.getItem('metrroma_notif_sound') !== 'off'; } catch { return true; }
+  });
+  const [liveToast, setLiveToast] = useState<{ title: string; body: string; isReminder?: boolean } | null>(null);
+
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const seenReminderIdsRef = useRef<Set<string>>(new Set());
+  const hydratedRef = useRef(false);
+  const soundEnabledRef = useRef(soundEnabled);
+  const baseTitleRef = useRef<string>(typeof document !== 'undefined' ? document.title : 'Admin');
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+    try { localStorage.setItem('metrroma_notif_sound', soundEnabled ? 'on' : 'off'); } catch {}
+  }, [soundEnabled]);
+
+  const unlockAudio = () => {
+    try {
+      const AC = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtxRef.current) audioCtxRef.current = new AC();
+      if (audioCtxRef.current.state === 'suspended') audioCtxRef.current.resume().catch(() => {});
+    } catch {}
+  };
+
+  const playAlertChime = (kind: 'message' | 'reminder' = 'message') => {
+    if (!soundEnabledRef.current) return;
+    try {
+      const AC = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtxRef.current) audioCtxRef.current = new AC();
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      const notes = kind === 'reminder' ? [784, 987.77, 1174.66] : [880, 1174.66];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        const startAt = now + idx * 0.11;
+        osc.frequency.setValueAtTime(freq, startAt);
+        gain.gain.setValueAtTime(0.001, startAt);
+        gain.gain.linearRampToValueAtTime(0.22, startAt + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startAt);
+        osc.stop(startAt + 0.38);
+      });
+    } catch {}
+  };
+
+  const fireDesktopAlert = (title: string, body: string) => {
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        const n = new Notification(title, { body: body.slice(0, 140), tag: 'metrroma-live-alert' });
+        setTimeout(() => { try { n.close(); } catch {} }, 6000);
+      }
+    } catch {}
+  };
 
   const loadNotifs = () => {
     aFetch('/admin/staff/notifications')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d) setData(d); })
+      .then((d) => {
+        if (!d) return;
+        const notifs = Array.isArray(d.notifications) ? d.notifications : [];
+        const rems = Array.isArray(d.dueReminders) ? d.dueReminders : [];
+
+        if (!hydratedRef.current) {
+          for (const n of notifs) if (n?.id) seenNotifIdsRef.current.add(String(n.id));
+          for (const r of rems) if (r?.id) seenReminderIdsRef.current.add(String(r.id));
+          hydratedRef.current = true;
+        } else {
+          const freshNotifs = notifs.filter((n: any) => n?.id && !n.read && !seenNotifIdsRef.current.has(String(n.id)));
+          const freshRems = rems.filter((r: any) => r?.id && !seenReminderIdsRef.current.has(String(r.id)));
+          for (const n of freshNotifs) seenNotifIdsRef.current.add(String(n.id));
+          for (const r of freshRems) seenReminderIdsRef.current.add(String(r.id));
+
+          if (freshRems.length > 0) {
+            const firstR = freshRems[0];
+            const title = `⏰ রিমাইন্ডার (${freshRems.length})`;
+            const body = `Order #${firstR.orderId || ''} · ${firstR.customerName || firstR.customerPhone || 'Follow-up due'}`;
+            playAlertChime('reminder');
+            fireDesktopAlert(title, body);
+            setLiveToast({ title, body, isReminder: true });
+            setTimeout(() => setLiveToast((cur) => (cur?.body === body ? null : cur)), 7000);
+          } else if (freshNotifs.length > 0) {
+            const firstN = freshNotifs[0];
+            const title = firstN.fromName ? `💬 ${firstN.fromName}` : '🔔 নতুন মেসেজ / অ্যালার্ট';
+            const body = String(firstN.message || 'নতুন নোটিফিকেশন এসেছে');
+            playAlertChime('message');
+            fireDesktopAlert(title, body);
+            setLiveToast({ title, body, isReminder: false });
+            setTimeout(() => setLiveToast((cur) => (cur?.body === body ? null : cur)), 6500);
+          }
+        }
+
+        const badgeTotal = Number(d.unreadCount || 0) + rems.length;
+        if (typeof document !== 'undefined') {
+          if (!baseTitleRef.current || /^\(\d+\)\s*🔔/.test(baseTitleRef.current)) {
+            baseTitleRef.current = document.title.replace(/^\(\d+\)\s*🔔\s*/, '') || 'Admin';
+          }
+          document.title = badgeTotal > 0 ? `(${badgeTotal}) 🔔 ${baseTitleRef.current}` : baseTitleRef.current;
+        }
+        setData(d);
+      })
       .catch(() => {});
   };
 
   useEffect(() => {
     loadNotifs();
-    const t = setInterval(loadNotifs, 20000);
-    const onToggle = () => setOpen((v) => !v);
+    const t = setInterval(loadNotifs, 7000);
+    const onToggle = () => {
+      unlockAudio();
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+      setOpen((v) => !v);
+    };
+    const onFirstInteraction = () => unlockAudio();
     window.addEventListener('toggle-staff-notifications', onToggle);
+    window.addEventListener('pointerdown', onFirstInteraction, { once: true });
     return () => {
       clearInterval(t);
       window.removeEventListener('toggle-staff-notifications', onToggle);
+      window.removeEventListener('pointerdown', onFirstInteraction);
     };
   }, []);
 
@@ -4127,9 +4239,31 @@ function StaffNotificationBell() {
     }
   };
 
-  const count = data.unreadCount || 0;
+  const count = (data.unreadCount || 0) + (data.dueReminders?.length || 0);
   return (
     <div className="sa-alert-dock" style={{ position: 'fixed', bottom: 18, right: 20, zIndex: 9990 }}>
+      {liveToast && !open && (
+        <div
+          onClick={() => { setOpen(true); setLiveToast(null); }}
+          style={{
+            width: 320,
+            marginBottom: 10,
+            padding: '11px 14px',
+            borderRadius: 12,
+            background: liveToast.isReminder ? 'linear-gradient(135deg,#3b2307,#1f1408)' : 'linear-gradient(135deg,#1e1438,#131122)',
+            border: liveToast.isReminder ? '1px solid rgba(251,191,36,0.65)' : '1px solid rgba(167,139,250,0.65)',
+            boxShadow: '0 14px 36px rgba(0,0,0,0.65)',
+            cursor: 'pointer',
+            color: '#fff',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <strong style={{ fontSize: 12.5, color: liveToast.isReminder ? '#fde68a' : '#c4b5fd' }}>{liveToast.title}</strong>
+            <button type="button" onClick={(e) => { e.stopPropagation(); setLiveToast(null); }} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 12 }}>✕</button>
+          </div>
+          <div style={{ fontSize: 12, color: '#e2e8f0', marginTop: 4, lineHeight: 1.4 }}>{liveToast.body}</div>
+        </div>
+      )}
       {open && (
         <div className="sa-alert-panel" style={{
           width: 340,
@@ -4144,7 +4278,26 @@ function StaffNotificationBell() {
         }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
             <strong style={{ fontSize: 13.5, color: '#fff' }}>🔔 Staff Alerts &amp; Follow-ups</strong>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAudio();
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  soundEnabledRef.current = next;
+                  if (next) {
+                    playAlertChime('message');
+                    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+                      Notification.requestPermission().catch(() => {});
+                    }
+                  }
+                }}
+                title={soundEnabled ? 'Sound ON (Click to mute)' : 'Sound OFF (Click to enable)'}
+                style={{ background: soundEnabled ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.18)', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 6, padding: '2px 7px', color: soundEnabled ? '#6ee7b7' : '#fca5a5', fontSize: 11, cursor: 'pointer', fontWeight: 700 }}
+              >
+                {soundEnabled ? '🔊 ON' : '🔇 OFF'}
+              </button>
               {data.notifications.some((n) => !n.read) && (
                 <button type="button" onClick={markAllRead} style={{ background: 'none', border: 'none', color: '#a78bfa', fontSize: 11.5, cursor: 'pointer', fontWeight: 600 }}>{adminTranslate("Mark read")}</button>
               )}
