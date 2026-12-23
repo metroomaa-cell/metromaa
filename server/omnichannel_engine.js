@@ -2109,12 +2109,16 @@ or when adding missing item(s) to an existing unshipped order:
           ? `The standard delivery charge is ৳${delIn} inside Dhaka and ৳${delOut} outside Dhaka. Product offers may differ.`
           : `সাধারণ ডেলিভারি চার্জ ঢাকার ভেতরে ৳${delIn} এবং বাইরে ৳${delOut}। পণ্যের অফার অনুযায়ী চার্জ আলাদা হতে পারে।`;
       } else if (allActiveProducts.length > 0 && /দাম|কত|price|offer|অফার|বক্স|box|গিফট|gift|প্রোডাক্ট|product|ছবি|pic|photo|কম্বো|combo|আছে|পাওয়া/i.test(userText)) {
-        // Smart Live Catalog Fallback: NEVER send robotic "তথ্য যাচাই করতে পারিনি" on price/product questions if Gemini times out!
-        const topProds = (rankedProducts.length > 0 ? rankedProducts : allActiveProducts).slice(0, 3);
+        // Smart Live Catalog Fallback: prefer real catalog.json products (avoid virtual landing duplicates with combo freeDelivery bleed!)
+        const rawPool = rankedProducts.length > 0 ? rankedProducts : allActiveProducts;
+        const realCatPool = rawPool.filter((p) => !String(p.id || '').startsWith('landing_') && !p.isLandingVirtual);
+        const topProds = (realCatPool.length > 0 ? realCatPool : rawPool).slice(0, 3);
         const lines = topProds.map((p) => {
           const sp = Number(p.salePrice || p.price || 0);
-          const delTxt = p.freeDelivery ? 'ফ্রি ডেলিভারি' : `ডেলিভারি চার্জ ঢাকার ভেতরে ৳${delIn} ও বাইরে ৳${delOut}`;
-          return `• ${p.name}: ৳${sp} (${delTxt})`;
+          const cleanName = String(p.name || '').replace(/\s*\([^)]*$/, '').trim();
+          const isRealFreeDel = Boolean(p.freeDelivery) && (!String(p.id || '').startsWith('landing_') || /combo|কম্বো|2\s*p/i.test(cleanName));
+          const delTxt = isRealFreeDel ? 'সম্পূর্ণ ফ্রি ডেলিভারি' : `ডেলিভারি চার্জ ঢাকার ভেতরে ৳${delIn} ও বাইরে ৳${delOut}`;
+          return `• ${cleanName}: ৳${sp} (${delTxt})`;
         });
         replyText = preferEnglish
           ? `Hello! Here are our current live offers:\n${lines.join('\n')}\nTo order right here, just share your Name, 11-digit Phone & Full Address!`
