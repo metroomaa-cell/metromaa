@@ -26,14 +26,20 @@ import { join } from 'node:path';
 import {
   getExternalDir,
   getSettings,
+  saveSettings,
   getUsers,
   getCatalog,
+  saveCatalog,
+  getOrders,
+  updateOrder,
+  getStaffActivity,
   getAdsSyncConfig,
   saveAdsSyncConfig,
 } from './store.js';
 import {
   getBdDateStr,
   getProfitSettings,
+  getProductCostsMap,
   saveProductBuyingCost,
   computeRealProfitReport,
 } from './ads_profit_engine.js';
@@ -165,19 +171,79 @@ async function buildLiveCeoSnapshot() {
   const monthPnl = computeRealProfitReport({ range: 'this_month' });
   const courierFinance = await computeCourierFinanceOverview({ fetchLiveBalances: true }).catch(() => null);
   const cat = getCatalog();
-  const lowStock = (cat?.products || [])
-    .filter((p) => p && Number(p.stock ?? 999) <= 10)
-    .slice(0, 8)
-    .map((p) => ({ name: p.name, stock: Number(p.stock || 0), price: Number(p.price || 0) }));
+  const costMap = getProductCostsMap ? (getProductCostsMap() || {}) : {};
+  const settings = getSettings() || {};
+  const allOrders = getOrders ? (getOrders() || []) : [];
+  const todayStr = getBdDateStr();
 
+  const activeProducts = (cat?.products || [])
+    .filter((p) => p && p.active !== false)
+    .slice(0, 25)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      salePrice: Number(p.salePrice || p.price || 0),
+      compareAt: Number(p.compareAt || 0),
+      stock: Number(p.stock ?? 0),
+      freeDelivery: Boolean(p.freeDelivery),
+      buyingCost: Number(costMap?.[String(p.id)]?.buyingCost ?? p.costPrice ?? p.buyingCost ?? 0),
+    }));
+
+  const pendingOrders = allOrders
+    .filter((o) => String(o?.status || '').toLowerCase() === 'pending')
+    .slice(0, 15)
+    .map((o) => ({
+      id: o.id,
+      name: o.customer?.name || '',
+      phone: o.customer?.phone || '',
+      address: o.customer?.address || '',
+      total: Number(o.total || 0),
+      items: (o.items || []).map((i) => `${i.name} x${i.qty || 1}`).join(', '),
+      createdAt: o.createdAt,
+    }));
+
+  const recentOrders = allOrders.slice(0, 10).map((o) => ({
+    id: o.id,
+    status: o.status,
+    name: o.customer?.name || '',
+    phone: o.customer?.phone || '',
+    total: Number(o.total || 0),
+    source: o.source || '',
+    giftNote: o.giftNote || o.customer?.giftNote || '',
+    createdAt: o.createdAt,
+  }));
+
+  const lowStock = activeProducts.filter((p) => p.stock <= 10).slice(0, 8);
+
+  const actAll = getStaffActivity ? (getStaffActivity() || {}) : {};
+  const todayAct = actAll[todayStr] || {};
   const staffList = (getUsers() || [])
     .filter((u) => u && u.active !== false && u.role !== 'owner')
-    .map((u) => ({ name: u.name || u.username, role: u.role, baseSalary: Number(u.baseSalary || 0) }));
+    .map((u) => {
+      const uname = String(u.username || '').toLowerCase();
+      const rec = todayAct[uname];
+      return {
+        name: u.name || u.username,
+        role: u.role,
+        baseSalary: Number(u.baseSalary || 0),
+        presentToday: Boolean(rec && (Number(rec.activeSeconds || 0) > 0 || Number(rec.ordersHandled?.total || 0) > 0)),
+        activeMinsToday: Math.round(Number(rec?.activeSeconds || 0) / 60),
+        handledToday: Number(rec?.ordersHandled?.confirmed || 0) + Number(rec?.ordersHandled?.approved || 0),
+      };
+    });
 
   return {
     storeName: getStoreName(),
-    todayDate: getBdDateStr(),
+    todayDate: todayStr,
     dollarRateBdt: getAdsSyncConfig().usdToBdtRate || 122,
+    deliveryCharges: {
+      insideDhaka: Number(settings?.delivery?.inside ?? settings?.deliveryInside ?? 80),
+      outsideDhaka: Number(settings?.delivery?.outside ?? settings?.deliveryOutside ?? 130),
+    },
+    activeProducts,
+    pendingOrdersCount: pendingOrders.length,
+    pendingOrders,
+    recentOrders,
     today: {
       summary: todayPnl.summary,
       topProducts: (todayPnl.products || []).slice(0, 6).map((p) => ({
@@ -230,21 +296,152 @@ async function buildLiveCeoSnapshot() {
   };
 }
 
-async function askGeminiCeo(question, audioBuffer = null, audioMime = 'audio/ogg') {
+async function executeOwnerAdminActions(actions = [], { sendWhatsAppMessage } = {}) {
+  const results = [];
+  if (!Array.isArray(actions) || actions.length === 0) return results;
+
+  for (const act of actions.slice(0, 5)) {
+    if (!act || !act.type) continue;
+    try {
+      if (act.type === 'set_buying_cost') {
+        const amt = Number(act.amount || 0);
+        if (amt <= 0 || amt > 500000) continue;
+        const cat = getCatalog();
+        const prods = (cat?.products || []).filter((p) => p && p.active !== false);
+        if (act.productId === 'all_single') {
+          const singles = prods.filter((p) => !/combo|কম্বো|2\s*p/i.test(String(p.name || '')));
+          for (const sp of singles) {
+            saveProductBuyingCost({ productId: sp.id, productName: sp.name, buyingCost: amt, updatedBy: 'owner_whatsapp_ai' });
+          }
+          results.push(`কেনা দাম সেভ হয়েছে (${singles.length}টি প্রোডাক্ট): ${fmtTk(amt)}`);
+        } else {
+          const matched = prods.find((p) => String(p.id) === String(act.productId || ''))
+            || prods.find((p) => act.productName && String(p.name || '').toLowerCase().includes(String(act.productName).toLowerCase().slice(0, 12)))
+            || prods[0];
+          const saved = saveProductBuyingCost({
+            productId: matched?.id || act.productId || '',
+            productName: matched?.name || act.productName || '',
+            buyingCost: amt,
+            updatedBy: 'owner_whatsapp_ai',
+          });
+          results.push(`${saved?.productName || act.productName || 'Product'}-এর কেনা দাম ${fmtTk(amt)} সেভ হয়েছে`);
+        }
+      } else if (act.type === 'set_product_price') {
+        const salePrice = Number(act.salePrice || act.price || 0);
+        if (salePrice <= 0) continue;
+        const cat = getCatalog();
+        const prods = cat?.products || [];
+        const matched = prods.find((p) => String(p.id) === String(act.productId || ''))
+          || prods.find((p) => act.productName && String(p.name || '').toLowerCase().includes(String(act.productName).toLowerCase().slice(0, 12)));
+        if (matched) {
+          matched.salePrice = salePrice;
+          matched.price = salePrice;
+          if (Number(act.compareAt || 0) > salePrice) matched.compareAt = Number(act.compareAt);
+          if (typeof act.freeDelivery === 'boolean') matched.freeDelivery = act.freeDelivery;
+          saveCatalog(cat);
+          results.push(`${matched.name}-এর দাম ${fmtTk(salePrice)} আপডেট হয়েছে`);
+        }
+      } else if (act.type === 'set_product_stock') {
+        const stock = Math.max(0, Math.round(Number(act.stock ?? -1)));
+        if (stock < 0) continue;
+        const cat = getCatalog();
+        const prods = cat?.products || [];
+        const matched = prods.find((p) => String(p.id) === String(act.productId || ''))
+          || prods.find((p) => act.productName && String(p.name || '').toLowerCase().includes(String(act.productName).toLowerCase().slice(0, 12)));
+        if (matched) {
+          matched.stock = stock;
+          saveCatalog(cat);
+          results.push(`${matched.name}-এর স্টক ${stock} পিস সেট হয়েছে`);
+        }
+      } else if (act.type === 'set_dollar_rate') {
+        const rate = Number(act.rate || 0);
+        if (rate >= 80 && rate <= 250) {
+          saveAdsSyncConfig({ usdToBdtRate: rate });
+          results.push(`ডলার রেট ৳${rate}/USD আপডেট হয়েছে`);
+        }
+      } else if (act.type === 'set_delivery_charge') {
+        const curSt = getSettings() || {};
+        const nextDel = {
+          ...(curSt.delivery || {}),
+          ...(Number(act.inside) >= 0 ? { inside: Number(act.inside) } : {}),
+          ...(Number(act.outside) >= 0 ? { outside: Number(act.outside) } : {}),
+        };
+        saveSettings({
+          delivery: nextDel,
+          ...(Number(act.inside) >= 0 ? { deliveryInside: Number(act.inside) } : {}),
+          ...(Number(act.outside) >= 0 ? { deliveryOutside: Number(act.outside) } : {}),
+        });
+        results.push(`ডেলিভারি চার্জ আপডেট হয়েছে (ঢাকা ৳${nextDel.inside}, বাইরে ৳${nextDel.outside})`);
+      } else if (act.type === 'update_order_status') {
+        const oid = String(act.orderId || '').trim().toUpperCase().replace(/^#/, '');
+        const newSt = String(act.status || '').trim().toLowerCase();
+        const allowed = ['pending', 'confirmed', 'approved', 'processing', 'hold', 'cancelled', 'delivered'];
+        if (oid && allowed.includes(newSt)) {
+          const allO = getOrders() || [];
+          const found = allO.find((o) => String(o.id || '').toUpperCase() === oid || String(o.id || '').toUpperCase().endsWith(oid));
+          if (found) {
+            const hist = Array.isArray(found.history) ? found.history : [];
+            updateOrder(found.id, {
+              status: newSt,
+              history: [...hist, { status: newSt, at: new Date().toISOString(), by: 'Owner (Saika WhatsApp Assistant)' }],
+            });
+            results.push(`অর্ডার #${found.id} → ${newSt} করা হয়েছে`);
+          }
+        }
+      } else if (act.type === 'send_customer_whatsapp' && sendWhatsAppMessage) {
+        const ph = String(act.phone || '').replace(/\D/g, '');
+        const msg = String(act.message || '').trim();
+        if (ph.length >= 10 && msg) {
+          await sendWhatsAppMessage(ph, msg, `owner_dm_${Date.now()}`);
+          results.push(`${ph} নম্বরে WhatsApp মেসেজ পাঠানো হয়েছে`);
+        }
+      }
+    } catch (e) {
+      results.push(`Action error (${act.type}): ${e?.message || e}`);
+    }
+  }
+  return results;
+}
+
+async function askGeminiCeo(question, audioBuffer = null, audioMime = 'audio/ogg', recentChat = []) {
   const apiKey = getGeminiKey();
   if (!apiKey) {
     return null;
   }
   const snapshot = await buildLiveCeoSnapshot();
-  const sysPrompt = `You are Saika, the loyal, razor-sharp personal CEO Business Assistant for the Store Owner of "${snapshot.storeName}".
-Answer the Owner's question in warm, concise, natural Bengali (max 8-12 lines, WhatsApp friendly with clean bullet points).
+  const sysPrompt = `You are Saika (সাইকা), the Owner's loyal, executive, all-in-one AI Admin Assistant & Business Advisor for "${snapshot.storeName}" on WhatsApp.
+You have FULL read access to live store data AND you can EXECUTE real admin changes when the Owner asks!
+
+RESPONSE FORMAT: Output STRICT JSON ONLY (no markdown fences):
+{"reply":"Warm, sharp, concise Bengali reply for WhatsApp (max 10-14 lines, clean bullets, NO **double asterisks** — use single *bold* for WhatsApp)","actions":[]}
+
+AVAILABLE REAL ACTIONS (ONLY include in "actions" when the Owner EXPLICITLY asks to add/change/update/approve/cancel/send something!):
+1. {"type":"set_buying_cost","productId":"exact_id_or_all_single","productName":"...","amount":410}
+2. {"type":"set_product_price","productId":"exact_id","productName":"...","salePrice":799,"compareAt":1450,"freeDelivery":false}
+3. {"type":"set_product_stock","productId":"exact_id","productName":"...","stock":50}
+4. {"type":"set_dollar_rate","rate":126}
+5. {"type":"set_delivery_charge","inside":80,"outside":130}
+6. {"type":"update_order_status","orderId":"DOT-XXXX","status":"confirmed|approved|hold|cancelled|delivered"}
+7. {"type":"send_customer_whatsapp","phone":"01XXXXXXXXX","message":"..."}
+
 STRICT RULES:
-1. NEVER invent, guess, or hallucinate any number. Use ONLY the live JSON business snapshot below.
-2. If data is 0 or missing (e.g. buying cost missing), state it honestly and tell the Owner how to fix it in 1 short line.
-3. Always highlight actionable advice (which ad to scale/pause, return rate warning, or courier cash pending) when relevant.
+1. NEVER invent or guess numbers — use ONLY LIVE STORE SNAPSHOT below.
+2. When Owner asks ANY question (orders, pending, profit, ads, courier balance, staff, stock, customers), give the EXACT live numbers clearly.
+3. When Owner asks for suggestions/advice ("অর্ডার বাড়াতে কী করব?", "অ্যাড কি স্কেল করব?", "দাম কত রাখব?"), give sharp, honest, data-backed Bangladeshi e-commerce CEO advice (actions: []).
+4. When Owner asks to CHANGE/ADD/UPDATE something (even referencing the previous message like "তুমি এটা এড করে দাও"), put the exact action in "actions" and confirm clearly in "reply"!
+5. NEVER say "আমি করতে পারব না" for any of the 7 supported actions above — DO IT!
 
 LIVE STORE SNAPSHOT (JSON):
 ${JSON.stringify(snapshot)}`;
+
+  const contents = [];
+  for (const turn of (recentChat || []).slice(-6)) {
+    if (!turn?.text) continue;
+    contents.push({
+      role: turn.role === 'model' ? 'model' : 'user',
+      parts: [{ text: String(turn.text).slice(0, 600) }],
+    });
+  }
 
   const parts = [];
   if (audioBuffer && Buffer.isBuffer(audioBuffer) && audioBuffer.length > 0) {
@@ -256,17 +453,18 @@ ${JSON.stringify(snapshot)}`;
     });
     parts.push({
       text: question
-        ? `Owner sent a voice message with caption: "${question}". Listen to the audio and answer the Owner's business question using the live snapshot.`
-        : `Owner sent a voice message. Listen to the audio and answer the Owner's business question concisely in Bengali using the live snapshot.`,
+        ? `Owner sent a voice message with caption: "${question}". Listen carefully and respond in strict JSON {"reply":"...","actions":[...]}.`
+        : `Owner sent a voice message. Listen carefully and respond in strict JSON {"reply":"...","actions":[...]}.`,
     });
   } else {
-    parts.push({ text: `Owner's question: ${question}` });
+    parts.push({ text: `Owner message: ${question}` });
   }
+  contents.push({ role: 'user', parts });
 
   for (const model of ['gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']) {
     try {
       const ctrl = new AbortController();
-      const tmr = setTimeout(() => ctrl.abort(), 22000);
+      const tmr = setTimeout(() => ctrl.abort(), 24000);
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(url, {
         method: 'POST',
@@ -274,15 +472,26 @@ ${JSON.stringify(snapshot)}`;
         signal: ctrl.signal,
         body: JSON.stringify({
           system_instruction: { parts: [{ text: sysPrompt }] },
-          contents: [{ role: 'user', parts }],
-          generationConfig: { temperature: 0.25, maxOutputTokens: 700 },
+          contents,
+          generationConfig: { temperature: 0.25, maxOutputTokens: 900, responseMimeType: 'application/json' },
         }),
       });
       clearTimeout(tmr);
       if (!res.ok) continue;
       const json = await res.json();
-      const text = (json?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
-      if (text) return text;
+      const raw = (json?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
+      if (!raw) continue;
+      try {
+        const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        const fb = cleaned.indexOf('{');
+        const lb = cleaned.lastIndexOf('}');
+        const parsed = JSON.parse(fb >= 0 && lb > fb ? cleaned.slice(fb, lb + 1) : cleaned);
+        if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+          return { reply: parsed.reply.trim(), actions: Array.isArray(parsed.actions) ? parsed.actions : [] };
+        }
+      } catch (_) {
+        return { reply: raw.replace(/\*\*([^*]+)\*\*/g, '*$1*'), actions: [] };
+      }
     } catch (_) {}
   }
   return null;
@@ -294,7 +503,7 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
     const phone = getPrimaryOwnerPhone();
     if (!phone || !sendWhatsAppMessage) return { ok: false, error: 'Owner WhatsApp phone not configured' };
     try {
-      await sendWhatsAppMessage(phone, text, null, `ceo_alert_${Date.now()}`);
+      await sendWhatsAppMessage(phone, text, `ceo_alert_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`);
       return { ok: true, phone };
     } catch (e) {
       return { ok: false, error: e?.message || 'WhatsApp send failed' };
@@ -335,7 +544,7 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
     const reply = async (msg) => {
       if (!sendWhatsAppMessage) return;
       const dest = String(phone).replace(/\D/g, '');
-      await sendWhatsAppMessage(dest, msg, null, `ceo_reply_${Date.now()}`).catch(() => {});
+      await sendWhatsAppMessage(dest, msg, `ceo_reply_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`).catch(() => {});
     };
 
     const st = readState();
@@ -473,11 +682,25 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
       return true;
     }
 
-    // 4. Owner Natural-Language CEO Q&A (Text or Voice Note!)
+    // 4. Owner Agentic Admin Assistant Q&A + Live Action Execution (Text or Voice Note + Multi-Turn Memory!)
     if (!clean && !audioBuffer) return true;
-    const aiAnswer = await askGeminiCeo(clean, audioBuffer, audioMime);
-    if (aiAnswer) {
-      await reply(aiAnswer);
+    const recentChat = Array.isArray(st.recentChat) ? st.recentChat : [];
+    const aiOut = await askGeminiCeo(clean, audioBuffer, audioMime, recentChat);
+    if (aiOut && aiOut.reply) {
+      let finalReply = aiOut.reply;
+      if (Array.isArray(aiOut.actions) && aiOut.actions.length > 0) {
+        const execLogs = await executeOwnerAdminActions(aiOut.actions, { sendWhatsAppMessage });
+        if (execLogs.length > 0) {
+          finalReply = `${finalReply}\n\n✅ *অ্যাকশন সম্পন্ন:*\n${execLogs.map((x) => `• ${x}`).join('\n')}`;
+        }
+      }
+      st.recentChat = [
+        ...recentChat.slice(-6),
+        { role: 'user', text: clean || '[Voice Note]' },
+        { role: 'model', text: finalReply.slice(0, 500) },
+      ].slice(-8);
+      writeState(st);
+      await reply(finalReply);
     } else {
       // Offline/no-key graceful fallback: send today's real P&L digest
       const rep = computeRealProfitReport({ range: 'today' });
