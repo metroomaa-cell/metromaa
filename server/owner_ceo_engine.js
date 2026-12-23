@@ -396,15 +396,72 @@ export function createOwnerCeoEngine({ sendWhatsAppMessage }) {
           buyingCost: amount,
           updatedBy: isOwner ? 'owner_whatsapp' : 'hr_whatsapp',
         });
+        st.pendingPrompt = null;
+        writeState(st);
         await reply(`✅ *${saved?.productName || prodQuery}*-এর কেনা দাম *${fmtTk(amount)}* সেভ করা হয়েছে!`);
         return true;
+      }
+    }
+
+    // 2b. Natural Buying Cost Saver (NO product name required! e.g. "প্রডাক্টের কেনা দাম ৪২০৳", "নাহ ৪১০ টাকা কেনা", "৪২০ টাকা")
+    const hasCostKeyword = /(?:কেনা\s*দাম|কেনা|কস্ট|buying\s*cost|buy\s*price|cost\s*price|প্রডাক্টের\s*দাম)/i.test(cleanAscii);
+    const isShortAmountReply = /^[৳$tk\s]*(\d+(?:\.\d{1,2})?)\s*(?:টাকা|taka|tk|bdt|৳|করে)*[।.!?\s]*$/i.test(cleanAscii);
+    const numMatchAny = cleanAscii.match(/(\d+(?:\.\d{1,2})?)/);
+    if ((hasCostKeyword || isShortAmountReply) && numMatchAny && !/(?:ডলার|dollar|usd|রেট|rate)/i.test(cleanAscii)) {
+      const amount = Number(numMatchAny[1]);
+      if (amount >= 10 && amount < 500000) {
+        const rep7 = computeRealProfitReport({ range: '7d' });
+        const missingList = rep7?.missingCostProducts || [];
+        let targetProdId = st.pendingPrompt?.type === 'buying_cost' ? st.pendingPrompt.productId : '';
+        let targetProdName = st.pendingPrompt?.type === 'buying_cost' ? st.pendingPrompt.productName : '';
+        if (!targetProdId && missingList.length > 0) {
+          targetProdId = missingList[0].productId;
+          targetProdName = missingList[0].productName;
+        }
+        if (!targetProdId) {
+          const allProds = (getCatalog?.()?.products || []).filter((p) => p && p.active !== false);
+          const singleProd = allProds.find((p) => !/combo|কম্বো|2\s*p/i.test(String(p.name || ''))) || allProds[0];
+          if (singleProd) {
+            targetProdId = singleProd.id;
+            targetProdName = singleProd.name;
+          }
+        }
+        if (targetProdId || targetProdName) {
+          const saved = saveProductBuyingCost({
+            productId: targetProdId,
+            productName: targetProdName,
+            buyingCost: amount,
+            updatedBy: isOwner ? 'owner_whatsapp' : 'hr_whatsapp',
+          });
+          st.pendingPrompt = null;
+          writeState(st);
+          await reply(
+            `✅ সেভ করা হয়েছে! *${saved?.productName || targetProdName}*-এর কেনা দাম এখন *${fmtTk(amount)}*।\nএখন থেকে এই কেনা দাম ধরেই আপনার লাভ-লস হিসাব হবে!`
+          );
+          return true;
+        }
       }
     }
 
     // If HR/Manager (NOT Owner), STOP here — never expose Owner P&L / CEO Q&A!
     if (!isOwner) return false;
 
-    // 3. Owner Instant 1-Second P&L Commands
+    // 3. Owner Instant 1-Second Commands (Pending Orders + P&L)
+    if (/(?:পেন্ডিং|pending).{0,25}(?:অর্ডার|order)|(?:অর্ডার|order).{0,25}(?:পেন্ডিং|pending)/i.test(clean)) {
+      const allOrds = getOrders ? (getOrders() || []) : [];
+      const pendingOrds = allOrds.filter((o) => String(o?.status || '').toLowerCase() === 'pending');
+      if (pendingOrds.length === 0) {
+        await reply(`✅ *${getStoreName()}*: এই মুহূর্তে কোনো পেন্ডিং অর্ডার নেই! সব অর্ডার প্রসেস করা আছে।`);
+      } else {
+        const listLines = pendingOrds.slice(0, 10).map((o, idx) =>
+          `${idx + 1}. *#${o.id}* — ${o.customer?.name || 'Customer'} (${o.customer?.phone || ''}) · ${fmtTk(o.total)}`
+        );
+        await reply(
+          `⏳ *${getStoreName()} — পেন্ডিং অর্ডার (${pendingOrds.length}টি)*\n\n${listLines.join('\n')}${pendingOrds.length > 10 ? `\n...আরও ${pendingOrds.length - 10}টি পেন্ডিং আছে।` : ''}`
+        );
+      }
+      return true;
+    }
     if (/^(?:আজকের\s*লাভ|আজকের\s*হিসাব|লাভ\s*লস|today\s*profit|profit|pnl|p&l)$/i.test(clean)) {
       const rep = computeRealProfitReport({ range: 'today' });
       await reply(formatProfitDigest(rep, 'আজকের Real Profit & Loss রিপোর্ট'));
