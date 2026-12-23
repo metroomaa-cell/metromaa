@@ -7264,7 +7264,7 @@ app.put('/api/admin/integrations', adminAuth, requireRole('owner', 'manager'), (
   const tracking = { ...cur.tracking, ...(b.tracking || {}) };
   if (b.tracking) { tracking.fbToken = keepSecret(b.tracking.fbToken, cur.tracking.fbToken); tracking.ttkToken = keepSecret(b.tracking.ttkToken, cur.tracking.ttkToken); }
   const fraud = { ...cur.fraud, ...(b.fraud || {}) };
-  saveIntegrations({ email, sms, couriers, tracking, fraud });
+  saveIntegrations({ ...cur, email, sms, couriers, tracking, fraud });
   res.json(maskedIntegrations());
 });
 app.post('/api/admin/fraud/check', adminAuth, requireRole('owner', 'manager', 'staff'), async (req, res) => {
