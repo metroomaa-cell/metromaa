@@ -21,3 +21,11 @@ server/persistent_storage/
 check_live.cjs
 server/data/backups.*/
 server/data/persistent.*/
+
+# Android build outputs and machine-local SDK configuration
+shakil-pay-android/.gradle/
+shakil-pay-android/.idea/
+shakil-pay-android/local.properties
+shakil-pay-android/build/
+shakil-pay-android/app/build/
+shakil-pay-android/replay_pid*.log
