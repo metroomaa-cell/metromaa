@@ -6600,6 +6600,46 @@ button.sa-mini, a.sa-mini { width: auto; height: 32px; padding: 0 11px; font-siz
     gap: 12px !important;
   }
 
+  .sa .sa-orders-queuebar {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch !important;
+    gap: 8px !important;
+    padding: 10px !important;
+    margin-bottom: 12px !important;
+  }
+
+  .sa .sa-orders-queue-actions {
+    display: contents !important;
+  }
+
+  .sa .sa-orders-queue-title {
+    grid-column: 1 / -1;
+    min-height: 30px;
+    font-size: 12px !important;
+  }
+
+  .sa .sa-orders-queue-btn,
+  .sa .sa-orders-auto-assign-btn {
+    box-sizing: border-box;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 9px !important;
+    font-size: 11px !important;
+    line-height: 1.2;
+    text-align: center;
+    white-space: normal;
+  }
+
+  .sa .sa-orders-auto-assign-btn {
+    grid-column: 1 / -1;
+  }
+
   .sa .sa-orders-filter-panel .sa-orders-status-filters {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6658,6 +6698,10 @@ button.sa-mini, a.sa-mini { width: auto; height: 32px; padding: 0 11px; font-siz
 }
 
 @media (max-width: 360px) {
+  .sa .sa-orders-queuebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .sa .sa-orders-filter-panel .sa-orders-status-filters {
     grid-template-columns: minmax(0, 1fr);
   }

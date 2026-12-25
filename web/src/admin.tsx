@@ -8196,7 +8196,7 @@ function OrdersAdmin({
       )}
       <div className="sa-toolbar sa-orders-filter-panel">
         {/* Anti-Collision & Staff Queue Control Bar */}
-        <div style={{
+        <div className="sa-orders-queuebar" style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -8208,12 +8208,13 @@ function OrdersAdmin({
           border: '1px solid rgba(139, 92, 246, 0.25)',
           flexWrap: 'wrap'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: '#c4b5fd', display: 'flex', alignItems: 'center', gap: 5 }}>
+          <div className="sa-orders-queue-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="sa-orders-queue-title" style={{ fontSize: 12, fontWeight: 700, color: '#c4b5fd', display: 'flex', alignItems: 'center', gap: 5 }}>
               {t('🛡️ Call Guard & Staff Queue:', '🛡️ কল গার্ড ও কর্মী কিউ:')}
             </span>
             <button
               type="button"
+              className="sa-orders-queue-btn"
               onClick={() => setAssignmentFilter('all')}
               style={{
                 padding: '4px 10px',
@@ -8230,6 +8231,7 @@ function OrdersAdmin({
             </button>
             <button
               type="button"
+              className="sa-orders-queue-btn"
               onClick={() => setAssignmentFilter('mine')}
               style={{
                 padding: '4px 10px',
@@ -8247,6 +8249,7 @@ function OrdersAdmin({
             </button>
             <button
               type="button"
+              className="sa-orders-queue-btn"
               onClick={() => setAssignmentFilter('unassigned')}
               style={{
                 padding: '4px 10px',
@@ -8264,6 +8267,7 @@ function OrdersAdmin({
             </button>
             <button
               type="button"
+              className="sa-orders-queue-btn"
               onClick={() => {
                 const pendingToDial = paged
                   .filter((o) => ['pending', 'incomplete'].includes(String(o.status || '').toLowerCase()) && o.customer?.phone)
@@ -8307,6 +8311,7 @@ function OrdersAdmin({
           {(role === 'owner' || role === 'manager') && unassignedCount > 0 && (
             <button
               type="button"
+              className="sa-orders-auto-assign-btn"
               onClick={handleAutoAssignPending}
               disabled={syncingAll}
               style={{
