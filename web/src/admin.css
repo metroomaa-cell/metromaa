@@ -9638,3 +9638,76 @@ body,
   .sa-phone-launcher, .sa-phone-minimized { right: 76px !important; max-width: calc(100vw - 140px); gap: 6px !important; font-size: 11px !important; }
   .ed-subnav-tabs { gap: 13px; }
 }
+
+/* Mobile order filters: keep staff actions and every status in a tidy, predictable grid. */
+@media (max-width: 600px) {
+  .sa .sa-orders-queuebar {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+    gap: 8px !important;
+    padding: 10px !important;
+  }
+  .sa .sa-orders-queuebar .sa-orders-queue-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    align-items: stretch !important;
+    gap: 7px !important;
+    min-width: 0 !important;
+  }
+  .sa .sa-orders-queuebar .sa-orders-queue-title {
+    grid-column: 1 / -1;
+    min-width: 0;
+    font-size: 11px !important;
+    line-height: 1.3;
+  }
+  .sa .sa-orders-queuebar .sa-orders-queue-actions > button {
+    display: inline-flex !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 40px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 6px 8px !important;
+    font-size: 11px !important;
+    line-height: 1.2;
+    text-align: center;
+    white-space: normal;
+  }
+  .sa .sa-orders-queuebar > button {
+    width: 100% !important;
+    min-height: 40px !important;
+    justify-content: center !important;
+  }
+  .sa .sa-orders-status-filters {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    align-items: stretch !important;
+    gap: 7px !important;
+    width: 100%;
+    max-width: 100%;
+    overflow: visible !important;
+  }
+  .sa .sa-orders-status-filters > button {
+    display: flex !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 40px !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 6px !important;
+    padding: 6px 9px !important;
+    font-size: 10.5px !important;
+    text-align: left;
+  }
+  .sa .sa-orders-status-filters > button > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sa .sa-orders-status-filters .sa-filter-count {
+    flex: 0 0 auto;
+  }
+}

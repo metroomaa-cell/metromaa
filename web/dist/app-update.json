@@ -1,7 +1,7 @@
 {
-  "versionCode": 26,
-  "versionName": "3.4.0",
+  "versionCode": 27,
+  "versionName": "3.4.1",
   "apkUrl": "https://raw.githubusercontent.com/metroomaa-cell/metromaa/main/web/dist/ShakilEcom.apk",
-  "sha256": "24cb8c54bd7dce9074d933b34997b3e65a72052b5722e7fddd25f7a4573f2528",
-  "releaseNotes": "v3.4.0: Keep connected store sessions refreshed during use, preserve the signed-in admin on Android Back, and keep Logout as the explicit sign-out action."
+  "sha256": "1566d8ee0a084f3236f6d26438faa9ac56b0a7492357d445b744a9a78661aa0e",
+  "releaseNotes": "v3.4.1: Updated the Shakil Ecom app icon with the new geometric brand mark."
 }
