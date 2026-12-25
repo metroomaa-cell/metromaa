@@ -1,7 +1,7 @@
 {
-  "versionCode": 24,
-  "versionName": "3.2.0",
+  "versionCode": 25,
+  "versionName": "3.3.0",
   "apkUrl": "https://raw.githubusercontent.com/metroomaa-cell/metromaa/main/web/dist/ShakilEcom.apk",
-  "sha256": "9e9802c1e71e1180017a23c4793bb9d004024b6960f7bf28ac9e1adfd15cda2f",
-  "releaseNotes": "v3.2.0: clearer per-store sign-in state, accurate Shakil Pay Connect payment-log status, corrected payment labels, and Bangla update prompts. Shakil Ecom displays verified payment logs from the connected store; SMS handling remains in Shakil Pay Connect."
+  "sha256": "144cae90a295b1c86cb0994bc8731989b66ade5e0e2d766faaa2f061f620a2d8",
+  "releaseNotes": "v3.3.0: Android notifications for new orders and order, courier, delivery, hold, return, and advance-payment status changes across signed-in stores."
 }
