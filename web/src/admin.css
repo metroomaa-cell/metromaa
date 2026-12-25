@@ -6271,6 +6271,70 @@ button.sa-mini, a.sa-mini { width: auto; height: 32px; padding: 0 11px; font-siz
 .pg-save-btn:disabled{opacity:.6;cursor:wait}
 @media(max-width:680px){.pg-head{align-items:flex-start;flex-direction:column;gap:10px}.pg-head h1{font-size:23px}.pg-provider-head{gap:9px;padding:12px}.pg-provider-mark{flex-basis:34px;width:34px;height:34px}.pg-provider-title small{max-width:48vw}.pg-provider-status{font-size:9px}.pg-provider-body{padding:0 12px 13px}.pg-fields{grid-template-columns:minmax(0,1fr)}.pg-provider-footer{align-items:flex-start;flex-direction:column}.pg-save-btn{width:100%;justify-content:center}.pg-security-note{padding:13px}}
 @media(max-width:520px){.pg-provider-picker{grid-template-columns:minmax(0,1fr);gap:8px}.pg-provider-picker label{grid-column:auto}.pg-provider-picker>span{white-space:normal}.pg-provider-head{flex-wrap:wrap}.pg-provider-status{margin-left:auto}}
+.pg-manual-panel{margin:0 0 18px;padding:18px;border:1px solid rgba(167,139,250,.16);border-radius:12px;background:#13111c}
+.pg-manual-heading{margin:0 0 15px}
+.pg-manual-heading h2{margin:5px 0;color:#f4effb;font-size:18px;letter-spacing:-.02em}
+.pg-manual-heading p{margin:0;color:#9690a1;font-size:11px;line-height:1.55}
+.pg-wallet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+.pg-wallet-card{min-width:0;padding:12px 0;border:0;border-bottom:1px solid rgba(255,255,255,.07);background:transparent}
+.pg-wallet-card-head{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+.pg-wallet-card-head>span{display:flex;flex:0 0 112px;width:112px;height:48px;box-sizing:border-box;align-items:center;justify-content:center;overflow:hidden;padding:6px 10px;border:1px solid #eeeaf1;border-radius:9px;background:#fff}
+.pg-wallet-card-head img{display:block!important;width:auto!important;height:auto!important;max-width:90px!important;max-height:34px!important;flex:0 1 auto;object-fit:contain!important;object-position:center!important}
+.pg-wallet-card-head>div{display:grid;gap:3px}
+.pg-wallet-card-head strong{color:#f5f1fa;font-size:13px}
+.pg-wallet-card-head small{color:#8d8799;font-size:9px}
+.pg-wallet-card .pg-field{margin-top:9px}
+.pg-wallet-card-fields{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(120px,.75fr);gap:8px 10px}
+.pg-wallet-card-fields .pg-qr-field{grid-column:1/-1}
+.pg-qr-field{min-width:0}
+.pg-qr-upload-row{display:flex;align-items:center;gap:10px;margin-top:7px}
+.pg-qr-upload-btn{display:inline-flex;min-height:31px;align-items:center;justify-content:center;padding:0 11px;border:1px solid rgba(167,139,250,.24);border-radius:7px;background:rgba(139,92,246,.09);color:#d6c5ff;font-size:10px;font-weight:650;cursor:pointer}
+.pg-qr-upload-btn:hover{border-color:rgba(167,139,250,.55);background:rgba(139,92,246,.16)}
+.pg-qr-upload-btn.is-uploading{opacity:.65;cursor:wait}
+.pg-qr-upload-btn input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;clip-path:inset(50%)}
+.pg-qr-preview{width:42px;height:42px;object-fit:contain;padding:3px;border:1px solid rgba(167,139,250,.2);border-radius:6px;background:#fff}
+.pg-manual-panel .pg-field :is(input,select,textarea){width:100%;box-sizing:border-box;padding:0 10px;border:1px solid rgba(167,139,250,.18);border-radius:8px;outline:none;background:#100e18;color:#eeeaf5;font:500 11px 'Inter','Hind Siliguri',sans-serif}
+.pg-manual-panel .pg-field :is(input,select){height:36px}
+.pg-manual-panel .pg-field textarea{min-height:67px;padding:9px 10px;resize:vertical;line-height:1.55}
+.pg-manual-panel .pg-field :is(input,select,textarea):focus{border-color:rgba(167,139,250,.58);box-shadow:0 0 0 3px rgba(139,92,246,.1)}
+.pg-instruction-panel{margin-top:13px;padding:14px;border:1px solid rgba(167,139,250,.13);border-radius:11px;background:rgba(7,6,12,.24)}
+.pg-instruction-title{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:11px}
+.pg-instruction-title strong{color:#e9e1f4;font-size:11px}
+.pg-instruction-title small{color:#827c90;font-size:9px}
+.pg-manual-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:13px;padding-top:12px;border-top:1px solid rgba(255,255,255,.06)}
+.pg-manual-footer>span{color:#8d8799;font-size:10px}
+.pg-manual-footer>div{display:flex;align-items:center;gap:8px}
+.pg-webhook-btn{background:transparent;box-shadow:none}
+.pg-app-pairing{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;margin-top:12px;padding:12px;border:1px solid rgba(72,187,133,.18);border-radius:9px;background:rgba(16,185,129,.035)}
+.pg-app-pairing.pg-app-pairing-top{grid-template-columns:minmax(0,1fr) auto auto}
+.pg-connection-check{display:grid;gap:2px;padding:7px 10px;border:1px solid rgba(72,187,133,.26);border-radius:7px;background:rgba(16,185,129,.07);color:#a6dfbf;font-size:10px;font-weight:700;cursor:pointer}
+.pg-connection-check:disabled{opacity:.6;cursor:wait}
+.pg-connection-check small{color:#829589;font-size:8px;font-weight:500}
+.pg-paired-device.is-idle .pg-paired-device-dot{background:#e4a63a}
+.pg-paired-device.is-online .pg-paired-device-dot{background:#48bd89;box-shadow:0 0 8px rgba(72,189,137,.45)}
+.pg-no-paired-device{color:#9aa5b6}
+.pg-connection-help{grid-column:1/-1;margin:0;color:#8f9aab;font-size:9px;line-height:1.5}
+.pg-app-pairing>div:first-child{min-width:0}
+.pg-app-pairing>div:first-child strong{color:#bdebd2;font-size:11px}
+.pg-app-pairing>div:first-child p{margin:3px 0 0;color:#899b90;font-size:9px;line-height:1.5}
+.pg-pairing-result{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding-top:11px;border-top:1px solid rgba(72,187,133,.13)}
+.pg-pairing-qr{display:grid;width:104px;height:104px;flex:0 0 104px;place-items:center;padding:7px;border:1px solid #e7eaf0;border-radius:7px;background:#fff}
+.pg-pairing-qr svg{display:block;width:88px;height:88px}
+.pg-pairing-result>div:last-child{display:grid;gap:4px}
+.pg-pairing-result b{color:#e5f5ec;font-size:11px}
+.pg-pairing-result span{color:#97a59d;font:10px 'Inter','Hind Siliguri',sans-serif}
+.pg-pairing-result small{color:#8c9991;font-size:9px}
+.pg-paired-device{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px solid rgba(72,187,133,.13)}
+.pg-paired-device-dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#48bd89}
+.pg-paired-device>span:nth-child(2){display:grid;gap:2px}
+.pg-paired-device b{color:#e2f3e9;font-size:10px}
+.pg-paired-device small{color:#8c9991;font-size:8px}
+.pg-paired-device button{margin-left:auto;padding:5px 8px;border:1px solid rgba(248,113,113,.2);border-radius:6px;background:rgba(239,68,68,.06);color:#e3948e;font-size:9px}
+@media(max-width:920px){.pg-wallet-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.pg-head{align-items:flex-start;flex-direction:column;gap:10px}.pg-head h1{font-size:23px}.pg-provider-head{gap:9px;padding:12px}.pg-provider-mark{flex-basis:34px;width:34px;height:34px}.pg-provider-title small{max-width:48vw}.pg-provider-status{font-size:9px}.pg-provider-body{padding:0 12px 13px}.pg-fields{grid-template-columns:minmax(0,1fr)}.pg-provider-footer{align-items:flex-start;flex-direction:column}.pg-save-btn{width:100%;justify-content:center}.pg-security-note{padding:13px}}
+@media(max-width:680px){.pg-manual-panel{padding:14px}.pg-wallet-grid{grid-template-columns:minmax(0,1fr)}.pg-wallet-card-fields{grid-template-columns:minmax(0,1fr) minmax(105px,.8fr)}.pg-manual-footer{align-items:stretch;flex-direction:column}.pg-manual-footer>div{align-items:stretch;flex-direction:column}.pg-instruction-title{align-items:flex-start;flex-direction:column;gap:4px}}
+@media(max-width:680px){.pg-app-pairing,.pg-app-pairing.pg-app-pairing-top{grid-template-columns:1fr}.pg-app-pairing>.pg-save-btn,.pg-connection-check{width:100%}.pg-pairing-result{grid-column:auto}.pg-connection-help{grid-column:auto}}
+@media(max-width:520px){.pg-provider-picker{grid-template-columns:minmax(0,1fr);gap:8px}.pg-provider-picker label{grid-column:auto}.pg-provider-picker>span{white-space:normal}.pg-provider-head{flex-wrap:wrap}.pg-provider-status{margin-left:auto}}
 .sa.collapsed .pg-page{width:min(1180px,100%)}
 @media (max-width: 720px) {
   .sa .ogrid-head { font-size: 10.5px !important; }

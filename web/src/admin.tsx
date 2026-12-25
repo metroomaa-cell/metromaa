@@ -21408,17 +21408,42 @@ const PAYMENT_GATEWAY_PROVIDERS = [
 
 function PaymentGatewaysAdmin() {
   const [gateways, setGateways] = useState<Record<string, any> | null>(null);
+  const [manualConfig, setManualConfig] = useState<Record<string, any> | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState('sslcommerz');
   const [busyId, setBusyId] = useState('');
   const [savedId, setSavedId] = useState('');
+  const [manualSaving, setManualSaving] = useState(false);
+  const [manualSaved, setManualSaved] = useState(false);
+  const [qrUploading, setQrUploading] = useState('');
+  const [appPairing, setAppPairing] = useState<{ qrValue: string; expiresAt: number; siteOrigin: string } | null>(null);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairingDevices, setPairingDevices] = useState<Array<{ id: string; label: string; createdAt: string; lastSeenAt?: string | null; lastSmsAt?: string | null; syncEnabled?: boolean; smsPermission?: boolean }>>([]);
+  const [checkingPairing, setCheckingPairing] = useState(false);
+  const [pairingCheckedAt, setPairingCheckedAt] = useState(0);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    aFetch('/admin/payment-gateways').then(async (response) => {
-      if (!response.ok) throw new Error('Could not load gateway settings. Sign in as the owner and try again.');
-      setGateways(await response.json());
-    }).catch((reason) => setError(reason?.message || 'Could not load gateway settings.'));
+    Promise.all([aFetch('/admin/payment-gateways'), aFetch('/admin/advance-guard/stats')]).then(async ([gatewayResponse, paymentResponse]) => {
+      if (!gatewayResponse.ok) throw new Error('Could not load gateway settings. Sign in as the owner and try again.');
+      if (!paymentResponse.ok) throw new Error('Could not load manual payment settings.');
+      const [gatewayData, paymentData] = await Promise.all([gatewayResponse.json(), paymentResponse.json()]);
+      setGateways(gatewayData);
+      setManualConfig(paymentData.config || {});
+    }).catch((reason) => setError(reason?.message || 'Could not load payment settings.'));
   }, []);
+
+  const refreshPairingDevices = async () => {
+    setCheckingPairing(true);
+    try {
+      const response = await aFetch('/admin/payment-sms/devices');
+      const devices = await response.json();
+      if (!response.ok) throw new Error(devices?.error || 'Could not check the app connection.');
+      setPairingDevices(Array.isArray(devices) ? devices : []);
+      setPairingCheckedAt(Date.now());
+    } catch (reason: any) { setError(reason?.message || 'Could not check the app connection.'); }
+    finally { setCheckingPairing(false); }
+  };
+  useEffect(() => { void refreshPairingDevices(); }, []);
 
   const updateGateway = (id: string, updater: (current: any) => any) => setGateways((current) => current ? { ...current, [id]: updater(current[id] || {}) } : current);
   const updateEnvironment = (id: string, environment: 'sandbox' | 'live', field: string, value: string) => updateGateway(id, (current) => {
@@ -21446,7 +21471,58 @@ function PaymentGatewaysAdmin() {
     } finally { setBusyId(''); }
   };
 
-  if (!gateways) return <div className="pg-page"><div className="pg-head"><div><span className="pg-eyebrow">PAYMENTS · PROVIDER SETUP</span><h1>{adminTranslate("Payment Gateways")}</h1><p>{error || 'Loading gateway settings…'}</p></div></div></div>;
+  const saveManualPayments = async () => {
+    if (!manualConfig) return;
+    setManualSaving(true); setManualSaved(false); setError('');
+    try {
+      const latestResponse = await aFetch('/settings');
+      const latest = await latestResponse.json();
+      if (!latestResponse.ok) throw new Error(latest?.error || 'Could not load store settings.');
+      const response = await aFetch('/settings', { method: 'PUT', body: JSON.stringify({ ...latest, advanceGuard: { ...(latest.advanceGuard || {}), ...manualConfig } }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result?.error || 'Could not save manual payment settings.');
+      setManualSaved(true); window.setTimeout(() => setManualSaved(false), 2500);
+    } catch (reason: any) { setError(reason?.message || 'Could not save manual payment settings.'); }
+    finally { setManualSaving(false); }
+  };
+
+  const setManualField = (key: string, value: string) => setManualConfig((current) => current ? { ...current, [key]: value } : current);
+  const uploadWalletQr = async (walletId: string, field: string, file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setError('Choose a QR image file.'); return; }
+    setQrUploading(walletId); setError('');
+    try {
+      const uploaded = await uploadOptimizedImage(file);
+      setManualField(field, uploaded.url);
+    } catch (reason: any) {
+      setError(reason?.message || 'Could not upload the QR image.');
+    } finally { setQrUploading(''); }
+  };
+  const paymentWebhookUrl = `${window.location.origin}/api/payment-sms/ingest`;
+  const createAppPairing = async () => {
+    setPairingBusy(true); setError(''); setAppPairing(null);
+    try {
+      const response = await aFetch('/admin/payment-sms/pairing', { method: 'POST', body: JSON.stringify({}) });
+      const result = await response.json();
+      if (!response.ok || !result?.qrValue) throw new Error(result?.error || 'Could not create app pairing QR.');
+      setAppPairing(result);
+    } catch (reason: any) { setError(reason?.message || 'Could not create app pairing QR.'); }
+    finally { setPairingBusy(false); }
+  };
+  const revokeAppDevice = async (id: string) => {
+    if (!window.confirm('Disconnect this Shakil Pay Connect app? Payment SMS sync from it will stop.')) return;
+    setPairingBusy(true); setError('');
+    try {
+      const response = await aFetch(`/admin/payment-sms/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result?.error || 'Could not disconnect the app.');
+      setPairingDevices((current) => current.filter((device) => device.id !== id));
+    } catch (reason: any) { setError(reason?.message || 'Could not disconnect the app.'); }
+    finally { setPairingBusy(false); }
+  };
+  const copyPaymentWebhook = async () => { try { await navigator.clipboard.writeText(`${paymentWebhookUrl}?secret=${manualConfig?.webhookSecret || ''}`); } catch {} };
+
+  if (!gateways || !manualConfig) return <div className="pg-page"><div className="pg-head"><div><span className="pg-eyebrow">PAYMENTS · PROVIDER SETUP</span><h1>{adminTranslate("Payment Gateways")}</h1><p>{error || 'Loading payment settings…'}</p></div></div></div>;
 
   const selectedProvider = PAYMENT_GATEWAY_PROVIDERS.find((provider) => provider.id === selectedProviderId) || PAYMENT_GATEWAY_PROVIDERS[0];
   const configuredCount = PAYMENT_GATEWAY_PROVIDERS.filter((provider) => {
@@ -21465,12 +21541,56 @@ function PaymentGatewaysAdmin() {
         <span className="pg-owner-badge"><span /> Owner settings</span>
       </header>
 
+      <section className="pg-app-pairing pg-app-pairing-top">
+        <div><strong>Shakil Pay Connect · Android app</strong><p>Generate a one-time QR to pair this Secrate store with the phone that receives payment SMS. QR expires in 2 minutes and works once.</p></div>
+        <button type="button" className="pg-connection-check" disabled={checkingPairing} onClick={() => void refreshPairingDevices()}>{checkingPairing ? 'Checking…' : '↻ Test connection'}{pairingCheckedAt ? <small>Checked {new Date(pairingCheckedAt).toLocaleTimeString()}</small> : null}</button>
+        <button type="button" className="pg-save-btn" disabled={pairingBusy} onClick={() => void createAppPairing()}>{pairingBusy ? 'Creating QR…' : appPairing ? '↻ Generate new QR' : 'Generate app pairing QR'}</button>
+        {appPairing && <div className="pg-pairing-result"><div className="pg-pairing-qr" dangerouslySetInnerHTML={{ __html: qrSvg(appPairing.qrValue) }} /><div><b>Scan with Shakil Pay Connect</b><span>{appPairing.siteOrigin}</span><small>This QR contains a short-lived pairing token. Do not share a screenshot.</small></div></div>}
+        {pairingDevices.length === 0 && <div className="pg-paired-device pg-no-paired-device"><span><b>কোনো ফোন যুক্ত নেই</b><small>QR স্ক্যান করে ফোন যুক্ত হলে এখানে অবস্থা দেখা যাবে।</small></span></div>}
+        {pairingDevices.map((device) => {
+          const seenAt = device.lastSeenAt ? Date.parse(device.lastSeenAt) : 0;
+          const recentlySeen = !!seenAt && Date.now() - seenAt < 35 * 60 * 1000;
+          const online = recentlySeen && device.syncEnabled && device.smsPermission;
+          const status = !seenAt ? 'অ্যাপের প্রথম check-in অপেক্ষায়' : !recentlySeen ? 'Offline · শেষ check-in পুরোনো' : !device.smsPermission ? 'SMS permission নেই' : !device.syncEnabled ? 'যুক্ত আছে · SMS sync বন্ধ' : 'Online · SMS sync চালু';
+          return <div className={`pg-paired-device ${online ? 'is-online' : 'is-idle'}`} key={device.id}><span className="pg-paired-device-dot" /><span><b>{device.label} · {status}</b><small>{seenAt ? `শেষ check-in ${new Date(seenAt).toLocaleString()}` : `যুক্ত হয়েছে ${device.createdAt ? new Date(device.createdAt).toLocaleString() : 'recently'}`}{device.lastSmsAt ? ` · শেষ SMS sync ${new Date(device.lastSmsAt).toLocaleString()}` : ''}</small></span><button type="button" disabled={pairingBusy} onClick={() => void revokeAppDevice(device.id)}>Disconnect</button></div>;
+        })}
+        <p className="pg-connection-help">Test connection সর্বশেষ app heartbeat রিফ্রেশ করে। ফোন অফলাইন হলে status আপডেট হবে তার পরের heartbeat এ; SMS sync-এর জন্য অ্যাপে permission ও sync দুটোই চালু থাকতে হবে।</p>
+      </section>
+
       <section className="pg-security-note">
         <span className="pg-note-icon">⌑</span>
         <div><strong>Start in sandbox</strong><p>Credentials are AES-256-GCM encrypted in persistent server storage and masked here. Keep the server’s private payment key file with its persistent data; without it, saved credentials cannot be decrypted. Adding credentials does not activate checkout yet: each provider still needs its own server-side checkout, IPN/callback, and transaction verification flow.</p></div>
       </section>
 
       {error && <div className="pg-error" role="alert">{error}</div>}
+      <section className="pg-manual-panel">
+        <header className="pg-manual-heading"><span className="pg-eyebrow">PAYMENT SETTINGS</span><h2>Mobile payment accounts</h2><p>These receiver details and payment instructions are shown to customers during checkout.</p></header>
+        <div className="pg-wallet-grid">
+          {[
+            { id: 'bkash', name: 'bKash', number: 'bkashNumber', type: 'bkashType', qr: 'bkashQrImage', logo: '/uploads/mfs-bkash.png', tint: '#e2136e' },
+            { id: 'nagad', name: 'Nagad', number: 'nagadNumber', type: 'nagadType', qr: 'nagadQrImage', logo: '/uploads/mfs-nagad.png', tint: '#ef7917' },
+            { id: 'rocket', name: 'Rocket', number: 'rocketNumber', type: 'rocketType', qr: 'rocketQrImage', logo: '/uploads/mfs-rocket.png', tint: '#873898' },
+          ].map((wallet) => <article className="pg-wallet-card" key={wallet.id}>
+            <header className="pg-wallet-card-head"><span><img src={wallet.logo} alt={`${wallet.name} logo`} /></span><div><strong>{wallet.name}</strong><small>Manual payment</small></div></header>
+            <div className="pg-wallet-card-fields">
+              <label className="pg-field"><span>Receiver number</span><input type="tel" value={manualConfig[wallet.number] || ''} onChange={(event) => setManualField(wallet.number, event.target.value)} placeholder="01XXXXXXXXX" /></label>
+              <label className="pg-field"><span>Account type</span><select value={manualConfig[wallet.type] || 'Personal'} onChange={(event) => setManualField(wallet.type, event.target.value)}><option>Personal</option><option>Merchant</option><option>Agent</option></select></label>
+              <div className="pg-qr-field">
+                <label className="pg-field"><span>Official QR image <small>Optional</small></span><input type="url" value={manualConfig[wallet.qr] || ''} onChange={(event) => setManualField(wallet.qr, event.target.value)} placeholder="Paste QR image URL" /></label>
+                <div className="pg-qr-upload-row">
+                  <label className={`pg-qr-upload-btn ${qrUploading === wallet.id ? 'is-uploading' : ''}`}>
+                    <input type="file" accept="image/*" disabled={!!qrUploading} onChange={(event) => { void uploadWalletQr(wallet.id, wallet.qr, event.target.files?.[0]); event.currentTarget.value = ''; }} />
+                    {qrUploading === wallet.id ? 'Uploading QR…' : '↑ Upload QR image'}
+                  </label>
+                  {manualConfig[wallet.qr] && <img className="pg-qr-preview" src={manualConfig[wallet.qr]} alt={`${wallet.name} QR preview`} />}
+                </div>
+              </div>
+            </div>
+          </article>)}
+        </div>
+        <div className="pg-instruction-panel"><div className="pg-instruction-title"><strong>Customer instructions</strong><small>Shown on the payment page in the matching language</small></div><div className="pg-fields"><label className="pg-field"><span>Bangla</span><textarea rows={3} value={manualConfig.paymentNoteBn || ''} onChange={(event) => setManualField('paymentNoteBn', event.target.value)} /></label><label className="pg-field"><span>English</span><textarea rows={3} value={manualConfig.paymentNoteEn || ''} onChange={(event) => setManualField('paymentNoteEn', event.target.value)} /></label></div></div>
+        <footer className="pg-manual-footer"><span>Only a saved QR URL adds a View QR button to that wallet.</span><div><button type="button" className="pg-save-btn pg-webhook-btn" onClick={() => void copyPaymentWebhook()}>Copy SMS verification webhook</button><button type="button" className="pg-save-btn" disabled={manualSaving} onClick={() => void saveManualPayments()}>{manualSaving ? 'Saving…' : manualSaved ? '✓ Saved' : 'Save payment settings'}</button></div></footer>
+      </section>
       <section className="pg-provider-workspace">
         <div className="pg-provider-picker">
           <label htmlFor="pg-provider-select">Payment provider</label>

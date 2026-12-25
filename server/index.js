@@ -1043,10 +1043,13 @@ function normalizeAdvanceGuardConfig(incoming, existing = {}) {
     highValueThreshold: clamp(src.highValueThreshold ?? base.highValueThreshold, 0, 500000, 0),
     bkashNumber: cleanNum(src.bkashNumber ?? base.bkashNumber),
     bkashType: cleanType(src.bkashType ?? base.bkashType, 'Personal'),
+    bkashQrImage: String(src.bkashQrImage ?? base.bkashQrImage ?? '').trim().slice(0, 500),
     nagadNumber: cleanNum(src.nagadNumber ?? base.nagadNumber),
     nagadType: cleanType(src.nagadType ?? base.nagadType, 'Personal'),
+    nagadQrImage: String(src.nagadQrImage ?? base.nagadQrImage ?? '').trim().slice(0, 500),
     rocketNumber: cleanNum(src.rocketNumber ?? base.rocketNumber),
     rocketType: cleanType(src.rocketType ?? base.rocketType, 'Personal'),
+    rocketQrImage: String(src.rocketQrImage ?? base.rocketQrImage ?? '').trim().slice(0, 500),
     paymentNoteBn: typeof src.paymentNoteBn === 'string' && src.paymentNoteBn.trim()
       ? src.paymentNoteBn.trim().slice(0, 400)
       : (base.paymentNoteBn || 'আপনার অর্ডারটি নিশ্চিত করতে শুধুমাত্র অগ্রিম টাকা নিচের নম্বরে পাঠিয়ে TrxID দিন। বাকি টাকা পণ্য হাতে পেয়ে কুরিয়ারকে দিবেন।'),
@@ -1056,14 +1059,17 @@ function normalizeAdvanceGuardConfig(incoming, existing = {}) {
     whatsappFollowupEnabled: src.whatsappFollowupEnabled !== undefined ? Boolean(src.whatsappFollowupEnabled) : (base.whatsappFollowupEnabled !== false),
     whatsappFollowupMinutes: clamp(src.whatsappFollowupMinutes ?? base.whatsappFollowupMinutes, 1, 120, 5),
     webhookSecret: secret,
+    paymentAppTokens: (Array.isArray(src.paymentAppTokens) ? src.paymentAppTokens : Array.isArray(base.paymentAppTokens) ? base.paymentAppTokens : [])
+      .filter((item) => item && /^[a-f0-9-]{20,80}$/i.test(String(item.id || '')) && /^[a-f0-9]{64}$/i.test(String(item.tokenHash || '')))
+      .slice(-10).map((item) => ({ id: String(item.id), tokenHash: String(item.tokenHash).toLowerCase(), label: String(item.label || 'Shakil Pay Connect').slice(0, 60), createdAt: String(item.createdAt || ''), lastSeenAt: String(item.lastSeenAt || ''), lastSmsAt: String(item.lastSmsAt || ''), syncEnabled: item.syncEnabled === true, smsPermission: item.smsPermission === true })),
   };
 }
 
 function getAdvancePaymentMethods(ag) {
   const methods = [];
-  if (ag.bkashNumber) methods.push({ id: 'bkash', label: 'bKash', labelBn: 'বিকাশ', number: ag.bkashNumber, accountType: ag.bkashType || 'Personal', color: '#E2136E' });
-  if (ag.nagadNumber) methods.push({ id: 'nagad', label: 'Nagad', labelBn: 'নগদ', number: ag.nagadNumber, accountType: ag.nagadType || 'Personal', color: '#F6921E' });
-  if (ag.rocketNumber) methods.push({ id: 'rocket', label: 'Rocket', labelBn: 'রকেট', number: ag.rocketNumber, accountType: ag.rocketType || 'Personal', color: '#8C3494' });
+  if (ag.bkashNumber) methods.push({ id: 'bkash', label: 'bKash', labelBn: 'বিকাশ', number: ag.bkashNumber, accountType: ag.bkashType || 'Personal', color: '#E2136E', qrImage: ag.bkashQrImage || '' });
+  if (ag.nagadNumber) methods.push({ id: 'nagad', label: 'Nagad', labelBn: 'নগদ', number: ag.nagadNumber, accountType: ag.nagadType || 'Personal', color: '#F6921E', qrImage: ag.nagadQrImage || '' });
+  if (ag.rocketNumber) methods.push({ id: 'rocket', label: 'Rocket', labelBn: 'রকেট', number: ag.rocketNumber, accountType: ag.rocketType || 'Personal', color: '#8C3494', qrImage: ag.rocketQrImage || '' });
   return methods;
 }
 
@@ -1373,13 +1379,76 @@ app.post('/api/orders/:id/submit-advance', (req, res) => {
   });
 });
 
-// ShakilEcom App & SMS Forwarder Background Webhook for Auto-Verifying bKash/Nagad TrxID
+// Short-lived, single-use QR pairing for Shakil Pay Connect.
+const paymentSmsPairingTokens = new Map();
+app.post('/api/admin/payment-sms/pairing', adminAuth, requireRole('owner'), (req, res) => {
+  const now = Date.now();
+  for (const [token, pairing] of paymentSmsPairingTokens) if (pairing.expiresAt <= now) paymentSmsPairingTokens.delete(token);
+  const token = randomBytes(32).toString('base64url');
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const siteOrigin = `${forwardedProto === 'https' ? 'https' : 'http'}://${req.get('host')}`;
+  const expiresAt = now + 2 * 60 * 1000;
+  paymentSmsPairingTokens.set(token, { siteOrigin, expiresAt });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, siteOrigin, qrValue: `shakilpay://pair?site=${encodeURIComponent(siteOrigin)}&token=${encodeURIComponent(token)}`, expiresAt });
+});
+
+app.get('/api/admin/payment-sms/devices', adminAuth, requireRole('owner'), (_req, res) => {
+  const settings = getSettings();
+  const ag = normalizeAdvanceGuardConfig(settings.advanceGuard, settings.advanceGuard || {});
+  res.json((ag.paymentAppTokens || []).map(({ id, label, createdAt, lastSeenAt, lastSmsAt, syncEnabled, smsPermission }) => ({ id, label, createdAt, lastSeenAt: lastSeenAt || null, lastSmsAt: lastSmsAt || null, syncEnabled: !!syncEnabled, smsPermission: !!smsPermission })));
+});
+
+app.post('/api/payment-sms/heartbeat', (req, res) => {
+  const settings = getSettings();
+  const ag = normalizeAdvanceGuardConfig(settings.advanceGuard, settings.advanceGuard || {});
+  const providedSecret = String(req.headers['x-webhook-secret'] || '').trim();
+  const providedHash = providedSecret ? createHash('sha256').update(providedSecret).digest('hex') : '';
+  const index = providedHash ? (ag.paymentAppTokens || []).findIndex((item) => timingSafeEqual(Buffer.from(item.tokenHash, 'hex'), Buffer.from(providedHash, 'hex'))) : -1;
+  if (index < 0) return res.status(401).json({ error: 'unauthorized: invalid payment app token' });
+  const paymentAppTokens = ag.paymentAppTokens.map((item, i) => i === index ? { ...item, lastSeenAt: new Date().toISOString(), syncEnabled: req.body?.syncEnabled === true, smsPermission: req.body?.smsPermission === true } : item);
+  saveSettings({ ...settings, advanceGuard: { ...(settings.advanceGuard || {}), paymentAppTokens } });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ ok: true, serverTime: new Date().toISOString() });
+});
+
+app.delete('/api/admin/payment-sms/devices/:id', adminAuth, requireRole('owner'), (req, res) => {
+  const settings = getSettings();
+  const ag = normalizeAdvanceGuardConfig(settings.advanceGuard, settings.advanceGuard || {});
+  const before = ag.paymentAppTokens || [];
+  const paymentAppTokens = before.filter((item) => item.id !== String(req.params.id || ''));
+  if (paymentAppTokens.length === before.length) return res.status(404).json({ error: 'Paired app not found.' });
+  saveSettings({ ...settings, advanceGuard: { ...(settings.advanceGuard || {}), paymentAppTokens } });
+  return res.json({ ok: true });
+});
+
+app.post('/api/payment-sms/pairing/claim', (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  const pairing = paymentSmsPairingTokens.get(token);
+  if (!pairing || pairing.expiresAt <= Date.now()) {
+    if (token) paymentSmsPairingTokens.delete(token);
+    return res.status(410).json({ error: 'Pairing QR is invalid or expired. Generate a new QR from the store admin.' });
+  }
+  paymentSmsPairingTokens.delete(token);
+  const settings = getSettings();
+  const ag = normalizeAdvanceGuardConfig(settings.advanceGuard, settings.advanceGuard || {});
+  const accessToken = randomBytes(32).toString('base64url');
+  const device = { id: randomUUID(), tokenHash: createHash('sha256').update(accessToken).digest('hex'), label: 'Shakil Pay Connect', createdAt: new Date().toISOString() };
+  const paymentAppTokens = [...(ag.paymentAppTokens || []), device].slice(-10);
+  saveSettings({ ...settings, advanceGuard: { ...(settings.advanceGuard || {}), paymentAppTokens } });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ ok: true, siteOrigin: pairing.siteOrigin, webhookUrl: `${pairing.siteOrigin}/api/payment-sms/ingest`, accessToken });
+});
+
+// Shakil Pay Connect SMS Forwarder Background Webhook for Auto-Verifying bKash/Nagad/Rocket TrxID
 app.post('/api/payment-sms/ingest', (req, res) => {
   const settings = getSettings();
   const ag = normalizeAdvanceGuardConfig(settings.advanceGuard, settings.advanceGuard || {});
   const providedSecret = String(req.headers['x-webhook-secret'] || req.query.secret || req.body?.secret || '').trim();
   const isAdminAuthed = !!resolveAuth(req);
-  if (!isAdminAuthed && (!providedSecret || providedSecret !== ag.webhookSecret)) {
+  const providedHash = providedSecret ? createHash('sha256').update(providedSecret).digest('hex') : '';
+  const isPairedApp = !!providedHash && (ag.paymentAppTokens || []).some((item) => timingSafeEqual(Buffer.from(item.tokenHash, 'hex'), Buffer.from(providedHash, 'hex')));
+  if (!isAdminAuthed && (!providedSecret || (providedSecret !== ag.webhookSecret && !isPairedApp))) {
     return res.status(401).json({ error: 'unauthorized: invalid webhook secret or token' });
   }
 
@@ -1392,6 +1461,11 @@ app.post('/api/payment-sms/ingest', (req, res) => {
     ...parsed,
     source: String(req.body?.source || (isAdminAuthed ? 'shakilecom_app' : 'sms_webhook')).slice(0, 40),
   });
+
+  if (isPairedApp) {
+    const paymentAppTokens = (ag.paymentAppTokens || []).map((item) => item.tokenHash === providedHash ? { ...item, lastSeenAt: new Date().toISOString(), lastSmsAt: new Date().toISOString() } : item);
+    saveSettings({ ...settings, advanceGuard: { ...(settings.advanceGuard || {}), paymentAppTokens } });
+  }
 
   let matchedOrderId = record.matchedOrderId || '';
   if (!matchedOrderId && parsed.trxId) {
@@ -1489,8 +1563,9 @@ app.get('/api/admin/advance-guard/stats', adminAuth, (req, res) => {
 
   // Avg courier two-way RTO loss in BD ~ Tk 180 per prevented fake/returned parcel
   const estimatedRtoSavedBdt = abandonedBlockedCount * 180;
+  const { paymentAppTokens, ...safeConfig } = config;
   res.json({
-    config,
+    config: safeConfig,
     stats: {
       totalFlagged,
       verifiedCount,
