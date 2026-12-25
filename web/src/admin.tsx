@@ -32638,6 +32638,7 @@ function WebCallDialer() {
         <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
         {!dialpadOpen ? (
           <div
+            className="sa-phone-launcher"
             onClick={() => setDialpadOpen(true)}
             style={{
               position: 'fixed',
@@ -32989,6 +32990,7 @@ function WebCallDialer() {
       <>
         <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
         <div
+          className="sa-phone-minimized"
           onClick={() => setMinimized(false)}
           style={{
             position: 'fixed',
@@ -33022,6 +33024,7 @@ function WebCallDialer() {
     <>
       <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
       <div
+        className="sa-phone-panel"
         style={{
           position: 'fixed',
           bottom: 18,

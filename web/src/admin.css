@@ -9497,3 +9497,28 @@ body,
   .sa-main .og-cell-score { grid-area: score; }
   .sa-main .og-cell-acts { grid-area: acts; justify-content: flex-end !important; }
 }
+
+/* Mobile admin controls stay clear of the bottom navigation and fit narrow screens. */
+@media (max-width: 860px) {
+  .sa-top-navbar { min-width: 0; overflow: hidden; }
+  .sa-top-nav-left { flex: 0 1 auto; min-width: 0; max-width: 28vw; }
+  .sa-top-nav-right { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: visible; scrollbar-width: none; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  .sa-top-nav-right::-webkit-scrollbar { display: none; }
+  .sa-top-nav-right > * { flex: 0 0 auto; }
+  .sa .sa-main { padding-bottom: calc(158px + env(safe-area-inset-bottom, 0px)) !important; }
+  .sa-bottom-nav { box-shadow: 0 -8px 24px rgba(0, 0, 0, .24); }
+  .sa-phone-launcher, .sa-phone-minimized { bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important; right: 82px !important; max-width: calc(100vw - 154px); padding: 9px 12px !important; z-index: 119 !important; }
+  .saika-floating-orb { bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important; right: 12px !important; z-index: 119 !important; }
+  .sa-phone-panel { bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important; right: 10px !important; width: min(380px, calc(100vw - 20px)) !important; max-height: calc(100dvh - 148px - env(safe-area-inset-bottom, 0px)) !important; overflow-y: auto !important; overscroll-behavior: contain; z-index: 119 !important; }
+  .ed-subnav-bar { align-items: stretch; flex-direction: column; gap: 8px; }
+  .ed-subnav-tabs { width: 100%; max-width: 100%; gap: 16px; padding-bottom: 2px; }
+  .ed-subnav-right { width: 100%; justify-content: space-between; }
+  .ed-subnav-tab:focus-visible, .sa-bnav-btn:focus-visible, .sa-top-navbar button:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 2px; }
+}
+@media (max-width: 420px) {
+  .sa-top-navbar { padding-inline: 8px !important; gap: 6px !important; }
+  .sa-top-nav-left { max-width: 20vw; }
+  .sa-top-nav-right { gap: 6px; }
+  .sa-phone-launcher, .sa-phone-minimized { right: 76px !important; max-width: calc(100vw - 140px); gap: 6px !important; font-size: 11px !important; }
+  .ed-subnav-tabs { gap: 13px; }
+}

@@ -1,7 +1,7 @@
 {
-  "versionCode": 22,
-  "versionName": "3.0.0",
+  "versionCode": 24,
+  "versionName": "3.2.0",
   "apkUrl": "https://raw.githubusercontent.com/metroomaa-cell/metromaa/main/web/dist/ShakilEcom.apk",
-  "sha256": "655c2d86d3edde313d08c0f55304b9ee548b460887097cb10c6d8e8d32d7933d",
-  "releaseNotes": "v3.0.0: Complete Admin Panel by default + 24/7 Native Android Foreground Call Service (receive & make SIP calls even when minimized/locked with native ringtone, full-screen lockscreen alert, and Earpiece/Speakerphone toggle) + 1-tap Store Switcher & background bKash/Nagad SMS auto-verification."
+  "sha256": "9e9802c1e71e1180017a23c4793bb9d004024b6960f7bf28ac9e1adfd15cda2f",
+  "releaseNotes": "v3.2.0: clearer per-store sign-in state, accurate Shakil Pay Connect payment-log status, corrected payment labels, and Bangla update prompts. Shakil Ecom displays verified payment logs from the connected store; SMS handling remains in Shakil Pay Connect."
 }

@@ -1081,6 +1081,7 @@ export function SecrateAiAssistant() {
          ========================================================================= */}
       {!open && showFloatingOrb && (
         <div
+          className="saika-floating-orb"
           onClick={async () => {
             playWakeChime();
             manualDisconnectedRef.current = false;
