@@ -2579,12 +2579,14 @@ export function Admin() {
       return sessionStorage.getItem('sa_admin_nav') || 'dashboard';
     } catch { return 'dashboard'; }
   });
+  const adminBackUrlRef = useRef(typeof window !== 'undefined' ? window.location.href : '/wp-admin');
   useEffect(() => {
     try {
       sessionStorage.setItem('sa_admin_nav', nav);
       if (window.location.hash !== '#' + nav) {
-        window.history.replaceState(null, '', '#' + nav);
+        window.history.replaceState(window.history.state, '', '#' + nav);
       }
+      adminBackUrlRef.current = window.location.href;
     } catch {}
   }, [nav]);
   useEffect(() => {
@@ -2595,6 +2597,22 @@ export function Admin() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+  useEffect(() => {
+    if (!authed) return;
+    adminBackUrlRef.current = window.location.href;
+    const keepAdminOpen = () => {
+      // Android/browser Back can leave the admin WebView and make it look logged out.
+      // Keep the authenticated admin route in place; sign-out remains an explicit action.
+      try {
+        window.history.pushState({ ...(window.history.state || {}), saAdminBackGuard: true }, '', adminBackUrlRef.current);
+      } catch {}
+    };
+    try {
+      window.history.pushState({ ...(window.history.state || {}), saAdminBackGuard: true }, '', adminBackUrlRef.current);
+    } catch {}
+    window.addEventListener('popstate', keepAdminOpen);
+    return () => window.removeEventListener('popstate', keepAdminOpen);
+  }, [authed]);
   const [store, setStore] = useState(() => getAdminDefaultStore());
   const [brandIcon, setBrandIcon] = useState('');
   const [brandLogo, setBrandLogo] = useState('');
@@ -2606,16 +2624,36 @@ export function Admin() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const prevTotal = useRef<number | null>(null);
   useEffect(() => {
-    const onLogout = () => { setAuthed(false); setMe(null); };
+    const onLogout = () => {
+      try { localStorage.removeItem('dot_admin_exp'); } catch {}
+      setAuthed(false);
+      setMe(null);
+    };
     window.addEventListener('admin-logout', onLogout);
     return () => window.removeEventListener('admin-logout', onLogout);
   }, []);
+  const logoutAdmin = () => {
+    try {
+      const token = localStorage.getItem(KEY) || '';
+      if (token) {
+        fetch('/api/admin/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-admin-token': token },
+          keepalive: true,
+        }).catch(() => {});
+      }
+      localStorage.removeItem(KEY);
+      localStorage.removeItem('dot_admin_exp');
+    } catch {}
+    setAuthed(false);
+    setMe(null);
+  };
   useEffect(() => {
     if (!authed) return;
     fetch('/api/settings').then((r) => r.json()).then((s) => applyAdminSettings(s, setStore, setBrandIcon, setBrandLogo)).catch(() => {});
     const onSettingsUpdated = (e: any) => applyAdminSettings(e?.detail || {}, setStore, setBrandIcon, setBrandLogo);
     window.addEventListener('store-settings-updated', onSettingsUpdated);
-    aFetch('/admin/me').then((r) => (r.ok ? r.json() : null)).then((m) => { if (m) setMe(m); else { localStorage.removeItem(KEY); setAuthed(false); } }).catch(() => {});
+    aFetch('/admin/me').then((r) => (r.ok ? r.json() : null)).then((m) => { if (m) setMe(m); }).catch(() => {});
     return () => window.removeEventListener('store-settings-updated', onSettingsUpdated);
   }, [authed]);
   useEffect(() => {
@@ -3701,7 +3739,7 @@ export function Admin() {
             <span className="sa-foot-icon">↗</span>
             <span className="sa-btn-label"> {adminText('View store')}</span>
           </a>
-          <button onClick={() => { localStorage.removeItem(KEY); setAuthed(false); }} title={adminTranslate("Log out")}>
+          <button onClick={logoutAdmin} title={adminTranslate("Log out")}>
             <span className="sa-foot-icon">🚪</span>
             <span className="sa-btn-label"> {adminText('Log out')}</span>
           </button>
@@ -3785,7 +3823,7 @@ export function Admin() {
           onNotificationClick={() => window.dispatchEvent(new CustomEvent('toggle-staff-notifications'))}
           user={me}
           onViewStore={() => window.open('/', '_blank')}
-          onLogout={() => { localStorage.removeItem(KEY); setAuthed(false); }}
+          onLogout={logoutAdmin}
         />
         <main className="sa-main">
         {cur === 'dashboard' && <Dashboard onNav={(tab) => {
@@ -3871,8 +3909,7 @@ export function Admin() {
       {me?.mustChangePassword && role !== 'owner' && (
         <ForcePasswordChangeModal
           onDone={() => {
-            localStorage.removeItem(KEY);
-            setAuthed(false);
+            logoutAdmin();
           }}
         />
       )}

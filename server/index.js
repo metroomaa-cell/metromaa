@@ -2524,8 +2524,20 @@ function resolveAuth(req) {
   }
   const nowMs = Date.now();
   const prevActiveMs = session.lastActive ? new Date(session.lastActive).getTime() : 0;
+  let shouldPersist = false;
+  // Use a rolling 72-hour window for active sessions so routine admin use does not
+  // expire unexpectedly. Explicit logout, account suspension, or prolonged inactivity
+  // still invalidates the session.
+  const refreshWindowMs = 5 * 60 * 1000;
+  if (!session.expiresAt || (session.expiresAt - nowMs) < (SESSION_TTL_MS - refreshWindowMs)) {
+    session.expiresAt = nowMs + SESSION_TTL_MS;
+    shouldPersist = true;
+  }
   if (!prevActiveMs || (nowMs - prevActiveMs) > 60000) {
     session.lastActive = new Date(nowMs).toISOString();
+    shouldPersist = true;
+  }
+  if (shouldPersist) {
     persistAdminSessions();
   }
   return session;
