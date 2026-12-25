@@ -6591,6 +6591,78 @@ button.sa-mini, a.sa-mini { width: auto; height: 32px; padding: 0 11px; font-siz
   .sa .wa-inbox-workspace.is-chat-open{height:calc(100dvh - 220px)}
 }
 
+/* Compact, aligned order filters on narrow admin screens. */
+@media (max-width: 600px) {
+  .sa .sa-orders-filter-panel {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 12px !important;
+    gap: 12px !important;
+  }
+
+  .sa .sa-orders-filter-panel .sa-orders-status-filters {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px !important;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sa .sa-orders-filter-panel .sa-orders-status-filters > button {
+    box-sizing: border-box;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    min-height: 38px;
+    height: auto !important;
+    padding: 7px 10px !important;
+    border-radius: 10px !important;
+    font-size: 11px !important;
+    line-height: 1.2;
+    text-align: left;
+  }
+
+  .sa .sa-orders-filter-panel .sa-orders-status-filters > button > span:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .sa .sa-orders-filter-panel .sa-orders-status-filters .sa-filter-count {
+    flex: 0 0 auto;
+    margin: 0 !important;
+    min-width: 20px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .07) !important;
+    text-align: center;
+    line-height: 1.2;
+  }
+
+  .sa .sa-orders-filter-panel .sa-rightctl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px !important;
+    padding-top: 10px !important;
+  }
+
+  .sa .sa-orders-filter-panel .sa-rightctl > * {
+    box-sizing: border-box;
+    flex: 1 1 calc(50% - 4px) !important;
+    min-width: 0;
+    min-height: 38px;
+  }
+}
+
+@media (max-width: 360px) {
+  .sa .sa-orders-filter-panel .sa-orders-status-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Floating phone status follows the selected theme and stays reachable on mobile. */
 .sa-phone-status:focus-visible{outline:3px solid rgba(139,92,246,.55);outline-offset:3px}
 .sa.sa-light .sa-phone-status{background:rgba(255,255,255,.97)!important;backdrop-filter:blur(12px);box-shadow:0 6px 20px rgba(38,27,52,.14)!important}
